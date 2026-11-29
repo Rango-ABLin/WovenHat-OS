@@ -417,7 +417,9 @@ pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 subtle = { version = "2.6", default-features = false }
 zeroize = { version = "1.8", default-features = false }
 ed25519-compact = { version = "2.6", default-features = false }
-sha2 = { version = "0.10.9", default-features = false, features = ["force-soft"] }
+# The scalar backend avoids the vector-shaped emulation in the default
+# software compressor on the kernel's no-SIMD x86_64 target.
+sha2 = { version = "0.10.9", default-features = false, features = ["force-soft-compact"] }
 rsa = { version = "0.9.9", default-features = false, features = ["sha2"] }
 p256 = { version = "0.13.2", default-features = false, features = ["ecdsa"] }
 [lints.rust]

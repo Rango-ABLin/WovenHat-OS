@@ -15913,7 +15913,7 @@ pub fn seek(descriptor: u64, offset: u64) -> Result<u64, Error> {
 /// accounts file: `name:salt-hex:hash-hex`. No PIN is ever stored.
 pub mod accounts {
     use pbkdf2::pbkdf2_hmac;
-    use sha2::Sha256;
+    use sha2::{compress256, digest::generic_array::GenericArray, Sha256};
 
     pub const MAX_NAME: usize = 16;
     pub const MAX_SALT: usize = 32;
@@ -15944,8 +15944,68 @@ pub mod accounts {
 
     /// `PBKDF2-HMAC-SHA256(pin, salt, PBKDF2_ITERATIONS)`.
     pub fn hash_pin(salt: &[u8], pin: &[u8]) -> [u8; 32] {
+        if salt.len() <= MAX_SALT && pin.len() <= MAX_PIN {
+            return hash_bounded_pin(salt, pin);
+        }
         let mut out = [0u8; 32];
         pbkdf2_hmac::<Sha256>(pin, salt, PBKDF2_ITERATIONS, &mut out);
+        out
+    }
+
+    // For account inputs, each HMAC message fits in one SHA-256 block after
+    // the keyed prefix. Reuse the padded blocks and let RustCrypto handle
+    // compression. The work factor and PBKDF2 output are identical.
+    fn hash_bounded_pin(salt: &[u8], pin: &[u8]) -> [u8; 32] {
+        const IV: [u32; 8] = [
+            0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+            0x5be0cd19,
+        ];
+        fn keyed_state(pin: &[u8], pad: u8) -> [u32; 8] {
+            let mut block = [pad; 64];
+            for (key, byte) in block.iter_mut().zip(pin) {
+                *key ^= byte;
+            }
+            compress(IV, &block)
+        }
+        fn padded(payload_len: usize) -> [u8; 64] {
+            let mut block = [0; 64];
+            block[payload_len] = 0x80;
+            block[56..].copy_from_slice(&(((64 + payload_len) as u64) * 8).to_be_bytes());
+            block
+        }
+        fn compress(mut state: [u32; 8], block: &[u8; 64]) -> [u32; 8] {
+            compress256(
+                &mut state,
+                core::slice::from_ref(GenericArray::from_slice(block)),
+            );
+            state
+        }
+        fn write_digest(digest: [u32; 8], output: &mut [u8]) {
+            for (word, bytes) in digest.into_iter().zip(output.chunks_exact_mut(4)) {
+                bytes.copy_from_slice(&word.to_be_bytes());
+            }
+        }
+
+        let inner = keyed_state(pin, 0x36);
+        let outer = keyed_state(pin, 0x5c);
+        let mut first = padded(salt.len() + 4);
+        first[..salt.len()].copy_from_slice(salt);
+        first[salt.len()..salt.len() + 4].copy_from_slice(&1u32.to_be_bytes());
+        let mut inner_block = padded(32);
+        let mut outer_block = padded(32);
+        write_digest(compress(inner, &first), &mut outer_block[..32]);
+        let mut digest = compress(outer, &outer_block);
+        let mut result = digest;
+        for _ in 1..PBKDF2_ITERATIONS {
+            write_digest(digest, &mut inner_block[..32]);
+            write_digest(compress(inner, &inner_block), &mut outer_block[..32]);
+            digest = compress(outer, &outer_block);
+            for (word, next) in result.iter_mut().zip(digest) {
+                *word ^= next;
+            }
+        }
+        let mut out = [0; 32];
+        write_digest(result, &mut out);
         out
     }
 
@@ -20194,6 +20254,12 @@ mod tests {
         let mut reference = [0u8; 32];
         pbkdf2_hmac::<Sha256>(b"bc", b"a", accounts::PBKDF2_ITERATIONS, &mut reference);
         assert_eq!(accounts::hash_pin(b"a", b"bc"), reference);
+        let salt = [0xa5; accounts::MAX_SALT];
+        let pin = [0x39; accounts::MAX_PIN];
+        pbkdf2_hmac::<Sha256>(&pin, &salt, accounts::PBKDF2_ITERATIONS, &mut reference);
+        assert_eq!(accounts::hash_pin(&salt, &pin), reference);
+        pbkdf2_hmac::<Sha256>(b"", b"", accounts::PBKDF2_ITERATIONS, &mut reference);
+        assert_eq!(accounts::hash_pin(b"", b""), reference);
         let mut one_round = Sha256::new();
         one_round.update(b"a");
         one_round.update(b"bc");

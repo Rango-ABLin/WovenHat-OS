@@ -12222,3 +12222,28 @@ WUAB record in one WovenFS journal transaction. Stage 27.5 target Clippy
 passes with the packaged update fixture. The shared Stage 31/WovenWeb
 reservation has no recorded release. QEMU replay remains pending.
 Source reservation released.
+
+## Codex - owner-requested interactive desktop QEMU (2026-11-29) - ACTIVE
+
+The owner explicitly requested a visible QEMU session for hands-on OS testing.
+Preflight found no running QEMU, Cargo or rustc process, so the unreleased
+2026-11-28 Stage 31/WovenWeb reservation is treated as stale. This run owns the
+serialized QEMU lane until the interactive window closes. It uses the existing
+`RUN-DESKTOP.ps1` hardware-demo build path with 2 CPUs, 5 GiB RAM, WHPX and a
+single VirtIO-VGA display; logs and a private read-only boot-image snapshot are
+kept under a fresh `target/desktop-interactive-*` directory. This is exploratory
+testing, not acceptance evidence, and no source or assertion is being changed.
+
+## Codex - desktop and sign-in repair (2026-11-29)
+
+The interactive QEMU process has exited. Continuing the recorded P0 desktop
+diagnosis at the owner's request, with the shared QEMU lane reserved for one
+desktop validation chain. Preserve the PIN policy and desktop gate budgets.
+
+The pre-change 1-CPU TCG desktop run completed the Files refresh and
+remaining desktop journey, then failed its sign-in budget at 22.10 s.
+Repaint-only changes reduced sign-in to 21.46 s. The upstream scalar
+SHA-256 backend reduced that to 20.49 s. All three reports are retained
+under audit-artifacts/desktop-signin-{current,repair,scalar}-20261129*
+with the 20 s limit intact. Testing bounded PIN block reuse against the
+same gate with the published PBKDF2 implementation as a reference.

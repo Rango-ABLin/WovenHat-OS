@@ -5514,3 +5514,15 @@ architecture TLSDESC access to the same variable. Ring 3 requires both to read
 `audit-artifacts/stage11.2-tls-{1,2,4}cpu-17954969*`, `17954970*`; malformed,
 unaligned, oversized, missing-resolver, startup, and stale-generation cases
 remain fail-closed at existing validation or syscall boundaries.
+
+### Sign-in repaint and PIN derivation
+
+WovenShell invalidates the account card for account selection and displayed
+date changes. PIN edits invalidate the prompt and masked-dot strip. The lock
+renderer clips composition to each damaged rectangle, including cursor bounds.
+The local account KDF uses the same PBKDF2-HMAC-SHA256 format and work factor
+for existing credentials. For bounded account inputs, libwoven precomputes the
+keyed SHA-256 states and reuses the padded blocks across iterations with the
+RustCrypto compressor. Inputs outside the account bounds use the generic
+PBKDF2 implementation.
+

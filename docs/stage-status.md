@@ -1,5 +1,20 @@
 # Stage status
 
+## WovenShell sign-in latency and repaint scope - 2026-11-29
+
+PIN edits redraw the prompt and masked dots. Cursor motion redraws the old
+and new cursor bounds. The sign-in clock sample invalidates the card when the
+displayed date changes, and clock comparisons ignore hidden seconds.
+The kernel selects RustCrypto's scalar SHA-256 backend for its no-SIMD target.
+Bounded account inputs reuse fixed SHA-256 message blocks during
+PBKDF2-HMAC-SHA256, preserving the 100,000 rounds and existing digest format.
+Reference tests cover the existing vector, maximum-size and empty inputs.
+The TCG standard-VGA desktop gate passes on 1/2/4 CPUs with sign-in at
+12.08/11.68/11.98 s (1-CPU baseline 22.10 s, limit 20 s), including the
+WovenFiles keyboard refresh framebuffer check on every run.
+Evidence: `audit-artifacts/desktop-signin-fixed-block-20261129-{1,2,4}cpu`.
+VirtIO-VGA and inherited sign-in checks are in progress.
+
 ## WovenUpdate atomic staging - 2026-11-28
 
 Signed candidate bytes and the matching alternate WUAB record now share a

@@ -432,7 +432,7 @@ fn login_wallpaper(x: i32, y: i32, height: i32) -> u32 {
 /// when the clock could not be read. Returns the bytes and their length.
 fn clock_text(time: Option<DateTime>, seconds: bool) -> ([u8; 8], usize) {
     let digits = |value: u8| [b'0' + value / 10 % 10, b'0' + value % 10];
-    let text = match time {
+    let mut text = match time {
         Some(time) => {
             let [h0, h1] = digits(time.hour);
             let [m0, m1] = digits(time.minute);
@@ -441,7 +441,9 @@ fn clock_text(time: Option<DateTime>, seconds: bool) -> ([u8; 8], usize) {
         }
         None => *b"--:--:--",
     };
-    (text, if seconds { 8 } else { 5 })
+    let length = if seconds { 8 } else { 5 };
+    text[length..].fill(0);
+    (text, length)
 }
 
 /// Login-screen date in an unambiguous, fixed-width form.
@@ -1000,9 +1002,7 @@ impl Desktop {
     }
 
     /// The sign-in card: one bounded region that owns every lock-screen
-    /// element (avatar, title, account pills, prompt, entry dots). All lock
-    /// damage is unioned with this rect because the content is re-laid-out
-    /// per state change, not incrementally repainted.
+    /// elements that change when a different account is selected.
     fn lock_card_area(&self) -> Area {
         let middle = self.height / 2;
         self.screen()
@@ -1018,7 +1018,9 @@ impl Desktop {
 
     /// The prompt and masked PIN dots change independently of the wallpaper.
     fn lock_input_area(&self) -> Area {
-        self.lock_card_area()
+        let card = self.lock_card_area();
+        let top = self.height / 2 + 26;
+        card.intersect(Area::new(card.x, top, card.width, 42))
     }
 
     /// The taskbar sits flush at the bottom edge of the screen. Keep this as a
@@ -4374,14 +4376,10 @@ impl Desktop {
         // A single repaint can take many ticks in software; snapshot once so a
         // slow compose does not burn through a resize grace window by itself.
         let now = libwoven::ticks();
-        // Locked, nothing but the lock screen is drawn: no window, no
-        // notification, no pointer. Repaint the whole card, not just the
-        // damaged sub-region: the sign-in content is re-laid-out on every
-        // state change (prompt, account selection, entry dots), so a
-        // smaller damage rect would leave pixels from the previous layout
-        // behind.
+        // Recompose the lock scene inside the requested damage. Account
+        // selection invalidates the card, while PIN edits invalidate only
+        // the prompt and dots. Cursor movement damages its old and new bounds.
         if self.locked {
-            let area = area.union(self.lock_card_area()).intersect(self.screen());
             painter.draw(area, |canvas| self.render_lock(canvas));
             let cursor = self.cursor_area().intersect(area);
             if !cursor.is_empty() {
@@ -5838,15 +5836,20 @@ impl Desktop {
             }
         }
         let time = libwoven::clock().ok();
-        if clock_text(time, self.seconds) != clock_text(self.time, self.seconds) {
-            self.time = time;
-            // The lock screen's clock is in the middle of the screen.
+        if self.locked && self.mode == LockMode::SignIn {
+            if date_text(time) != date_text(self.time) {
+                dirty = dirty.union(self.lock_card_area());
+            }
+        } else if clock_text(time, self.seconds && !self.locked)
+            != clock_text(self.time, self.seconds && !self.locked)
+        {
             dirty = dirty.union(if self.locked {
-                self.screen()
+                self.lock_card_area()
             } else {
                 self.clock_area()
             });
         }
+        self.time = time;
         if self
             .toast
             .as_ref()
