@@ -7,7 +7,7 @@ returns to the text terminal. With --stage 20.2 hello-gui is embedded too and
 runs as desktop applications: windows, taskbar entries, the tray and
 notifications, driven by real pointer and keyboard input.
 """
-import argparse, json, os, shutil, subprocess, sys
+import argparse, json, os, re, shutil, subprocess, sys
 from pathlib import Path
 APP='wovenhat-woven-shell'
 STAGES={
@@ -51,7 +51,7 @@ def vfs_node_capacity(config_path: Path) -> int:
     """Read the real VFS per-file limit rather than maintaining a stale copy."""
     source = config_path.read_text(encoding='utf-8')
     match = re.search(
-        r'^\\s*pub const VFS_NODE_CAPACITY:\\s*usize\\s*=\\s*(\\d+)\\s*(?:\\*\\s*(\\d+))?\\s*;',
+        r'^\s*pub const VFS_NODE_CAPACITY:\s*usize\s*=\s*(\d+)\s*(?:\*\s*(\d+))?\s*;',
         source, re.MULTILINE,
     )
     if match is None:

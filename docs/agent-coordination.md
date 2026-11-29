@@ -12247,3 +12247,19 @@ SHA-256 backend reduced that to 20.49 s. All three reports are retained
 under audit-artifacts/desktop-signin-{current,repair,scalar}-20261129*
 with the 20 s limit intact. Testing bounded PIN block reuse against the
 same gate with the published PBKDF2 implementation as a reference.
+
+The fixed-block build passed the unchanged real-QEMU desktop journey on
+1/2/4 CPUs with both standard VGA and VirtIO-VGA. All six Files keyboard
+refresh framebuffer checks passed, and sign-in ranged from 11.55 to 12.08 s.
+Stage 20.12's preflight had a missing import and a double-escaped regex.
+With those repaired it reports the shell ELF at 267,576 bytes against its
+262,144-byte bound. The old gate remains open. Stage 24.5 kernel identity
+acceptance passed at 1/2/4 CPUs with exit 33. Evidence is in
+`audit-artifacts/stage24.5-{1,2,4}cpu-17959843*` (the 1-CPU log is
+`stage24.5-1cpu-1795984289839583600`).
+
+Final workspace tests, 10 desktop harness tests, and warning-denying host,
+identity-feature and shell Clippy passed. The final 1-CPU VirtIO-VGA
+rerun passed at 13.78 s with the Files refresh framebuffer check.
+Repository-wide formatting still reports existing update_service.rs drift.
+The full Windows preservation launcher was not rerun. QEMU lane released.

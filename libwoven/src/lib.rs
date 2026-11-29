@@ -15981,8 +15981,8 @@ pub mod accounts {
             state
         }
         fn write_digest(digest: [u32; 8], output: &mut [u8]) {
-            for (word, bytes) in digest.into_iter().zip(output.chunks_exact_mut(4)) {
-                bytes.copy_from_slice(&word.to_be_bytes());
+            for (word, bytes) in digest.into_iter().zip(output.as_chunks_mut::<4>().0) {
+                *bytes = word.to_be_bytes();
             }
         }
 

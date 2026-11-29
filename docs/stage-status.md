@@ -13,7 +13,14 @@ The TCG standard-VGA desktop gate passes on 1/2/4 CPUs with sign-in at
 12.08/11.68/11.98 s (1-CPU baseline 22.10 s, limit 20 s), including the
 WovenFiles keyboard refresh framebuffer check on every run.
 Evidence: `audit-artifacts/desktop-signin-fixed-block-20261129-{1,2,4}cpu`.
-VirtIO-VGA and inherited sign-in checks are in progress.
+The VirtIO-VGA desktop gate also passes on 1/2/4 CPUs with sign-in at
+11.55/11.94/12.02 s and the Files refresh check passing throughout.
+Evidence: `audit-artifacts/desktop-signin-fixed-block-20261129-virtio-{1,2,4}cpu`.
+Stage 20.12 remains blocked at its ELF-size preflight (267,576 bytes versus
+262,144). The preflight now parses the configured limit correctly.
+Stage 24.5 kernel identity acceptance passes at 1/2/4 CPUs.
+The final 1-CPU VirtIO-VGA rerun after Clippy cleanup passed at 13.78 s.
+Evidence: `audit-artifacts/desktop-signin-final-20261129-virtio-1cpu`.
 
 ## WovenUpdate atomic staging - 2026-11-28
 

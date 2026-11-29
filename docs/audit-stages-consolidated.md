@@ -4,6 +4,20 @@ Generated from historical stage-audit records on 2026-10-25. Each source path is
 
 ---
 
+## Desktop sign-in and Files refresh - 2026-11-29
+
+The initial standard-VGA 1-CPU TCG run took 22.10 s to sign in. The repaint
+and PIN-derivation repairs brought the six standard-VGA and VirtIO-VGA
+1/2/4-CPU runs to 11.55–12.08 s against the existing 20 s budget. Each full
+desktop journey passed, including the Files keyboard refresh framebuffer
+check. Stage 24.5 passes at 1/2/4 CPUs. Workspace and desktop-harness tests,
+host all-target Clippy, kernel identity-feature Clippy, and shell target
+Clippy passed. The final 1-CPU VirtIO-VGA rerun passed at 13.78 s after
+Clippy cleanup. The Stage 20.12 harness now parses the configured shell image
+bound and reports its 267,576-byte image above the 262,144-byte limit.
+The full Windows preservation chain was not rerun. Result paths are listed
+in `docs/stage-status.md`.
+
 ## Stage 10.7 launcher alternate-root repair - 2026-11-26
 
 With D: absent, the unmodified launcher rejected an explicitly chosen C:
