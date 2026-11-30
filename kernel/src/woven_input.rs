@@ -266,24 +266,14 @@ pub fn publish(event: Event) -> bool {
     if crate::session::console_active() {
         return QUEUE.lock().push(event);
     }
-    let pointer = match event {
-        Event::PointerAbsolute { x, y } => Some((x, y)),
-        _ => None,
-    };
-    #[cfg(feature = "pointer-mixed-test")]
-    if let Some((x, y)) = pointer {
+    if let Event::PointerAbsolute { x, y } = event {
         ABSOLUTE_POINTER_ACTIVE.store(true, Ordering::Relaxed);
         let count = ABSOLUTE_REPORTS.fetch_add(1, Ordering::Relaxed) + 1;
         #[cfg(feature = "pointer-mixed-test")]
         crate::serial::write_line(format_args!("[PTR] absolute x={x} y={y} count={count}"));
         #[cfg(not(feature = "pointer-mixed-test"))]
-        let _ = count;
-    } else if matches!(event, Event::PointerMove { .. }) {
-        #[cfg(feature = "pointer-mixed-test")]
-        let (dx, dy) = match event {
-            Event::PointerMove { dx, dy } => (dx, dy),
-            _ => (0, 0),
-        };
+        let _ = (x, y, count);
+    } else if let Event::PointerMove { dx, dy } = event {
         if ABSOLUTE_POINTER_ACTIVE.load(Ordering::Relaxed) {
             // Swallowed, not a capacity drop: intentionally discarded so it
             // cannot fight the absolute device's position for the same motion.
@@ -293,11 +283,13 @@ pub fn publish(event: Event) -> bool {
                 "[PTR] relative swallowed dx={dx} dy={dy} count={count}"
             ));
             #[cfg(not(feature = "pointer-mixed-test"))]
-            let _ = count;
+            let _ = (dx, dy, count);
             return true;
         }
         #[cfg(feature = "pointer-mixed-test")]
         crate::serial::write_line(format_args!("[PTR] relative delivered dx={dx} dy={dy}"));
+        #[cfg(not(feature = "pointer-mixed-test"))]
+        let _ = (dx, dy);
     }
     let mut focus = FOCUS.lock();
     if focus.owner.is_some() {

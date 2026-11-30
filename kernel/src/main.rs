@@ -4645,8 +4645,11 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
             qemu_test_exit_failure();
         }
         serial::write_line(format_args!("[S13.12] driver bring-up: PASSED"));
+        #[cfg(not(feature = "pointer-mixed-test"))]
         qemu_test_exit_success();
     }
+    #[cfg(feature = "pointer-mixed-test")]
+    pointer_mixed_source_wait();
     #[cfg(feature = "stage13-6-test")]
     {
         if !xhci::self_test() || !xhci::probe() {
@@ -9600,6 +9603,19 @@ fn run_hello_gui(
 /// 203-205. It must finish through the controller's completion interrupt,
 /// and a client without AudioPlayback must be refused. The harness records
 /// QEMU's audio output and checks the waveform.
+#[cfg(feature = "pointer-mixed-test")]
+fn pointer_mixed_source_wait() {
+    serial::write_line(format_args!("[PTR] mixed-source ready"));
+    let mut keep_running = true;
+    while keep_running {
+        // The volatile read keeps the loop opaque to constant folding, so the
+        // boot path after the gate call remains reachable to the compiler.
+        core::hint::black_box(&mut keep_running);
+        task::yield_now();
+    }
+}
+
+/// Stage 13.15: WovenAudio playback from Ring 3.
 #[cfg(feature = "stage13-15-test")]
 fn stage13_15_self_test() -> bool {
     fn step(name: &str, ok: bool) -> bool {
