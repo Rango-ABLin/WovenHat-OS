@@ -240,6 +240,56 @@ fn glyph_cache_counters_distinguish_cold_fill_from_warm_hit() {
 }
 
 #[test]
+#[ignore = "run alone in release mode to measure timings"]
+fn glyph_cache_cold_warm_timing() {
+    use libwoven::graphics::glyph_cache_counters;
+    use std::time::Instant;
+
+    let bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../assets/fonts/NotoSans-Regular.ttf"
+    ))
+    .expect("production font");
+    let face = TrueTypeFace::from_bytes(&bytes).expect("validate font");
+    let mut cold = [0u32; 64 * 32];
+    let mut warm = [0u32; 64 * 32];
+    let mut cold_ns = Vec::new();
+    let mut warm_ns = Vec::new();
+    for size in 12..=24 {
+        let before = glyph_cache_counters();
+        let draw = |pixels: &mut [u32]| {
+            pixels.fill(0);
+            let mut canvas = Canvas::new(pixels, 0, 0, 64, 32).expect("canvas");
+            let start = Instant::now();
+            let advance = canvas.draw_text_proportional(2, 2, "Q", 0x00ff_ffff, &face, size);
+            let elapsed = start.elapsed().as_nanos();
+            assert!(advance > 0);
+            elapsed
+        };
+        cold_ns.push(draw(&mut cold));
+        let filled = glyph_cache_counters();
+        assert_eq!(filled.1 - before.1, 1);
+        for _ in 0..32 {
+            warm_ns.push(draw(&mut warm));
+            assert_eq!(cold, warm);
+        }
+        let reused = glyph_cache_counters();
+        assert_eq!(reused.0 - filled.0, 32);
+        assert_eq!(reused.1, filled.1);
+    }
+    for (kind, mut values) in [("cold", cold_ns), ("warm", warm_ns)] {
+        values.sort_unstable();
+        println!(
+            "glyph_cache {kind}: samples={} median_ns={} p95_ns={} max_ns={}",
+            values.len(),
+            values[values.len() / 2],
+            values[(values.len() * 95).div_ceil(100) - 1],
+            values[values.len() - 1]
+        );
+    }
+}
+
+#[test]
 fn drawing_advances_by_real_glyph_width_not_a_fixed_cell() {
     let bytes = fixture();
     let face = TrueTypeFace::from_bytes(&bytes).expect("fixture face");
