@@ -25,9 +25,13 @@ class WallpaperOracleContractTests(unittest.TestCase):
         self.assertIn("use tokens::*;", source)
         self.assertIn("pub const WEAVE_PITCH: i32 = 220;", tokens)
         self.assertIn("pub const WEAVE_TINT_OPACITY: u8 = 4;", tokens)
-        self.assertIn("((x + y) / WEAVE_PITCH) % 2 == 0", wallpaper)
-        self.assertIn("blend(tint, base, WEAVE_TINT_OPACITY)", wallpaper)
-        self.assertNotIn("x % WEAVE_PITCH", wallpaper)
+        # The renderer factors the diagonal parity and tint blend into helpers
+        # shared by the desktop and login wallpaper; check those helpers.
+        self.assertIn("weave_band(x, y)", wallpaper)
+        self.assertIn("fn weave_band(x: i32, y: i32) -> usize {", source)
+        self.assertIn("((x + y) / WEAVE_PITCH) % 2 != 0", source)
+        self.assertIn("blend(tint, base, WEAVE_TINT_OPACITY)", source)
+        self.assertNotIn("x % WEAVE_PITCH", source)
 
     def test_stage20_oracles_are_not_stale_checkerboards(self):
         source = KERNEL.read_text(encoding="utf-8")

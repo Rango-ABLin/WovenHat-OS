@@ -1,5 +1,56 @@
 # Stage status
 
+## WovenGraphics Next G0 progress - 2026-11-30 - PARTIAL (BOUNDED SOFTWARE/QEMU)
+
+Worked in the primary tree only; the separate `C:\g0` branch and its owner's
+uncommitted desktop tuning were not touched.
+
+- **Runtime telemetry (gate F)**: fixed the unreachable `missed_vblanks`
+  counter in `compositor.rs` (it was inside the mutually exclusive
+  `now < next_present_tick` branch), added a bounded read-only
+  `compositor::FrameTelemetry` record behind syscall 253, the
+  `libwoven::frame_metrics()` wrapper, and shell markers that label the three
+  stages honestly: software submission (guest repaint ticks), virtual
+  completion (guest present ticks plus host QMP frame observations), and
+  physical presentation (`unavailable` — QEMU has no panel/VBlank clock). The
+  desktop harness now reports `samples`/P99 via `frame_timing_summary` and
+  parses the new markers; host parser tests pass. A real 1-CPU VirtIO-GPU boot
+  recorded 26 telemetry samples and the honest stage labels.
+- **Pointer jitter / reconnect (gate E)**: added bounded absolute/relative
+  source counters and a `[S13.16P]` latch-retirement self-test, plus a new
+  `scripts/test-pointer-mixed-input.py` gate that boots with both an i8042
+  PS/2 mouse and a USB tablet on xHCI and verifies absolute arming, relative
+  swallowing and held-button drag at 1/2/4 CPUs (all PASS, exit 0). Device
+  detach is explicitly NOT claimed: QEMU `device_del` is not guest-observable
+  without an input-device hotplug path; the kernel retirement path is covered
+  by the self-test instead.
+- **Font benchmarks**: added saturating glyph-cache hit/miss counters and a
+  deterministic host benchmark test proving a cold fill misses and a warm draw
+  hits without rasterizing again. Bitmap-fallback ink assertions for `S`, `g`
+  and `@` remain in `libwoven/tests/typography.rs` (9/9 pass).
+- **GPU recovery / security (gates H/I)**: the injected-failure recovery gate
+  `test-stage20-14-single-output.py --recovery` passes at 1/2/4 CPUs with
+  `[S20.14R] VirtIO presentation recovery: PASSED`; the compositor authority,
+  delegation and damage gates (19.4/19.7/19.9/19.11/19.12) pass at 1/2/4 CPUs.
+  QMP-level device-level GPU reset/readd is NOT implemented (no guest-visible
+  reset path), and Stage 19.14 at 2 CPUs currently fails its 8x8→16x16 scaled
+  blit pixel check while 1/4 CPUs pass — an open defect, not weakened.
+- **Modified-build qualification (gates G/J)**: all six rows of
+  `test-desktop-qualification.py --accelerator whpx` (std/virtio-vga × 1/2/4
+  CPUs) PASS with the sign-in baseline enforced at 0 changed pixels. Cross-
+  display frame differences were investigated: exactly 104 pixels in
+  `[1236,770,1245,783]` on every non-sign-in frame — the live clock region —
+  and Settings frames additionally differ in the app region; those frames are
+  deferred in the baseline manifest and are not stable oracles. No baseline
+  tolerance was changed.
+- Fixed a stale host wallpaper oracle that still expected the old inline
+  diagonal formula after the shell factored it into `weave_band`; the oracle
+  still checks pitch, parity and tint without grid seams.
+
+Full serialized `RUN-STAGE10.7.ps1` exits 0; all-targets Clippy and workspace
+tests pass. Native GPU, physical presentation latency, input-device hotplug,
+and production trust gates remain external/open.
+
 ## Package manager and update system gates restored - 2026-11-30 - ACCEPTED (BOUNDED SOFTWARE/QEMU)
 
 The package/update implementation was already substantial: WPKG v1 format and
