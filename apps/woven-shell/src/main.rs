@@ -1791,7 +1791,15 @@ impl Desktop {
     fn render_desktop(&self, canvas: &mut Canvas<'_>) {
         self.render_desktop_background(canvas);
         self.paint_desktop_icons(canvas);
-        if !self.auto_hide.is_hidden() {
+        let tile = Area::new(
+            canvas.x(),
+            canvas.y(),
+            canvas.width() as i32,
+            canvas.height() as i32,
+        );
+        // Taskbar decorations stay within the bottom strip. Avoid running
+        // its icon and glyph rasterizers for the rest of the desktop.
+        if !self.auto_hide.is_hidden() && !tile.intersect(self.taskbar()).is_empty() {
             self.paint_taskbar_content(canvas);
         }
     }
@@ -6413,6 +6421,28 @@ fn main(args: Args) -> ! {
                 b"woven-shell: present ticks=",
                 libwoven::format_u64(present_ticks, &mut present_digits),
             ]);
+            if let Ok(frame) = libwoven::frame_metrics() {
+                let mut last_digits = [0u8; 20];
+                let mut skipped_digits = [0u8; 20];
+                let mut missed_digits = [0u8; 20];
+                log(&[
+                    b"woven-shell: frame telemetry abi=",
+                    libwoven::format_u64(frame.abi as u64, &mut last_digits),
+                    b" last_present=",
+                    libwoven::format_u64(frame.last_present_tick, &mut skipped_digits),
+                    b" skipped=",
+                    libwoven::format_u64(frame.skipped_frames, &mut missed_digits),
+                ]);
+                let mut missed_digits = [0u8; 20];
+                let mut interval_digits = [0u8; 20];
+                log(&[
+                    b"woven-shell: frame telemetry missed=",
+                    libwoven::format_u64(frame.missed_vblanks, &mut missed_digits),
+                    b" swap_interval=",
+                    libwoven::format_u64(frame.swap_interval as u64, &mut interval_digits),
+                    b" physical_present=unavailable",
+                ]);
+            }
             if let Ok(metrics) = libwoven::process_metrics() {
                 let mut abi_digits = [0u8; 20];
                 let mut cpu_digits = [0u8; 20];

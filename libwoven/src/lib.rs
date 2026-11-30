@@ -480,6 +480,8 @@ pub mod graphics {
         busy: core::sync::atomic::AtomicBool,
         entries: core::cell::UnsafeCell<[RasterGlyphCacheEntry; GLYPH_CACHE_CAPACITY]>,
         next: core::sync::atomic::AtomicUsize,
+        hits: AtomicU64,
+        misses: AtomicU64,
     }
 
     // SAFETY: access to entries is serialized by busy. The cache contains no
@@ -492,7 +494,18 @@ pub mod graphics {
             [EMPTY_RASTER_GLYPH_CACHE_ENTRY; GLYPH_CACHE_CAPACITY],
         ),
         next: core::sync::atomic::AtomicUsize::new(0),
+        hits: AtomicU64::new(0),
+        misses: AtomicU64::new(0),
     };
+
+    /// Bounded cache counters for cold/warm benchmarks. Both are saturating
+    /// and read with acquire ordering; no glyph bytes are exposed.
+    pub fn glyph_cache_counters() -> (u64, u64) {
+        (
+            RASTER_GLYPH_CACHE.hits.load(Ordering::Acquire),
+            RASTER_GLYPH_CACHE.misses.load(Ordering::Acquire),
+        )
+    }
 
     struct SystemFaceCache {
         busy: core::sync::atomic::AtomicBool,
@@ -7354,9 +7367,11 @@ pub mod graphics {
                     advance: entry.advance,
                     bearing_x: entry.bearing_x,
                 };
+                RASTER_GLYPH_CACHE.hits.fetch_add(1, Ordering::Relaxed);
                 RASTER_GLYPH_CACHE.busy.store(false, Ordering::Release);
                 return Some(cells);
             }
+            RASTER_GLYPH_CACHE.misses.fetch_add(1, Ordering::Relaxed);
             RASTER_GLYPH_CACHE.busy.store(false, Ordering::Release);
         }
 
@@ -12784,6 +12799,7 @@ pub mod syscall {
     pub const PROCESS_METRICS: u64 = 246;
     /// output versioned guest-wide performance metrics (56 bytes)
     pub const SYSTEM_METRICS: u64 = 247;
+    pub const FRAME_METRICS: u64 = 253;
     /// output versioned read-only system status (12 bytes): abi_version,
     /// online, ipv4[4], then (version 2) audio_ready, volume_percent and
     /// reserved[4]. Telemetry only; no capability required.
@@ -15475,6 +15491,39 @@ pub fn system_metrics() -> Result<SystemMetrics, Error> {
         allocated_frames: u64::from_le_bytes(bytes[32..40].try_into().unwrap_or([0; 8])),
         remaining_frames: u64::from_le_bytes(bytes[40..48].try_into().unwrap_or([0; 8])),
         heap_allocated_bytes: u64::from_le_bytes(bytes[48..56].try_into().unwrap_or([0; 8])),
+    })
+}
+
+/// Bounded read-only frame telemetry. Physical presentation is explicitly
+/// unmeasured: QEMU offers no panel clock, so `physical_present_ticks` is
+/// always zero rather than a guessed value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameMetrics {
+    pub abi: u32,
+    pub last_present_tick: u64,
+    pub skipped_frames: u64,
+    pub missed_vblanks: u64,
+    pub swap_interval: u32,
+    pub physical_present_ticks: u64,
+}
+
+pub fn frame_metrics() -> Result<FrameMetrics, Error> {
+    let mut bytes = [0u8; 48];
+    check(unsafe {
+        syscall::invoke(
+            syscall::FRAME_METRICS,
+            bytes.as_mut_ptr() as u64,
+            bytes.len() as u64,
+            0,
+        )
+    })?;
+    Ok(FrameMetrics {
+        abi: u32::from_le_bytes(bytes[0..4].try_into().unwrap_or([0; 4])),
+        last_present_tick: u64::from_le_bytes(bytes[8..16].try_into().unwrap_or([0; 8])),
+        skipped_frames: u64::from_le_bytes(bytes[16..24].try_into().unwrap_or([0; 8])),
+        missed_vblanks: u64::from_le_bytes(bytes[24..32].try_into().unwrap_or([0; 8])),
+        swap_interval: u32::from_le_bytes(bytes[32..36].try_into().unwrap_or([0; 4])),
+        physical_present_ticks: u64::from_le_bytes(bytes[40..48].try_into().unwrap_or([0; 8])),
     })
 }
 

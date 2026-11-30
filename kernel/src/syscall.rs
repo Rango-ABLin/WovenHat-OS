@@ -465,6 +465,8 @@ pub enum Number {
     ProcessMetrics = 246,
     /// output versioned guest-wide counters (56 bytes) -> 0 or ERROR
     SystemMetrics = 247,
+    /// user pointer to a bounded compositor::FrameTelemetry record
+    FrameMetrics = 253,
     /// output versioned read-only link status (12 bytes) -> 0 or ERROR.
     /// Telemetry only: no capability, socket authority or device identity.
     SystemStatus = 248,
@@ -2079,6 +2081,25 @@ fn sys_system_metrics(user_out: u64, capacity: u64) -> u64 {
     crate::paging::copy_to_current_user(user_out, bytes).map_or(SYSCALL_ERROR, |_| 0)
 }
 
+/// Capability-free read-only frame telemetry. Physical presentation is
+/// explicitly unmeasured under QEMU; the record grants no display authority.
+fn sys_frame_metrics(user_out: u64, capacity: u64) -> u64 {
+    let Ok(capacity) = usize::try_from(capacity) else {
+        return SYSCALL_ERROR;
+    };
+    if capacity < core::mem::size_of::<crate::compositor::FrameTelemetry>() {
+        return SYSCALL_ERROR;
+    }
+    let metrics = crate::compositor::frame_telemetry();
+    let bytes = unsafe {
+        core::slice::from_raw_parts(
+            (&metrics as *const crate::compositor::FrameTelemetry).cast::<u8>(),
+            core::mem::size_of::<crate::compositor::FrameTelemetry>(),
+        )
+    };
+    crate::paging::copy_to_current_user(user_out, bytes).map_or(SYSCALL_ERROR, |_| 0)
+}
+
 /// The bounded, capability-free telemetry record behind syscall 248. Version 2
 /// adds audio readiness and the kernel's last applied output level (percent)
 /// to the version-1 link summary. It still excludes the MAC address and grants
@@ -3282,6 +3303,7 @@ pub extern "C" fn wovenhat_syscall_dispatch(
         value if value == Number::ProcessInfo as u64 => sys_process_info(arg0, arg1),
         value if value == Number::ProcessMetrics as u64 => sys_process_metrics(arg0, arg1),
         value if value == Number::SystemMetrics as u64 => sys_system_metrics(arg0, arg1),
+        value if value == Number::FrameMetrics as u64 => sys_frame_metrics(arg0, arg1),
         value if value == Number::SystemStatus as u64 => sys_system_status(arg0, arg1),
         value if value == Number::SpawnCommand as u64 => sys_spawn_command(arg0, arg1),
         value if value == Number::MmapFileShared as u64 => {

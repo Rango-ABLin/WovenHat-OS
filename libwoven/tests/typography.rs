@@ -206,6 +206,40 @@ fn proportional_path_never_drops_complex_real_glyphs() {
 }
 
 #[test]
+fn glyph_cache_counters_distinguish_cold_fill_from_warm_hit() {
+    use libwoven::graphics::glyph_cache_counters;
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../assets/fonts/NotoSans-Regular.ttf"
+    );
+    let bytes = std::fs::read(path).expect("production font asset");
+    let face = TrueTypeFace::from_bytes(&bytes).expect("production font must validate");
+    // Scale 13 is not used by the other typography tests, so its first draw
+    // in this process is a guaranteed cold cache fill.
+    let mut pixels = [0u32; 64 * 24];
+    let mut canvas = Canvas::new(&mut pixels, 0, 0, 64, 24).expect("canvas");
+    let (_hits_before, misses_before) = glyph_cache_counters();
+    canvas.draw_text_proportional(2, 2, "Q", 0x00ff_ffff, &face, 13);
+    let (hits_cold, misses_cold) = glyph_cache_counters();
+    canvas.draw_text_proportional(2, 2, "Q", 0x00ff_ffff, &face, 13);
+    let (hits_warm, misses_warm) = glyph_cache_counters();
+    assert!(
+        misses_cold > misses_before,
+        "first draw must miss the cache and rasterize"
+    );
+    assert_eq!(
+        hits_warm - hits_cold,
+        1,
+        "second draw must hit the filled cache slot"
+    );
+    assert_eq!(
+        misses_warm - misses_cold,
+        0,
+        "second draw must not rasterize again"
+    );
+}
+
+#[test]
 fn drawing_advances_by_real_glyph_width_not_a_fixed_cell() {
     let bytes = fixture();
     let face = TrueTypeFace::from_bytes(&bytes).expect("fixture face");

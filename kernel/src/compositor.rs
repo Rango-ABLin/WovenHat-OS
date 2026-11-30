@@ -329,14 +329,18 @@ pub fn present() -> Result<usize, Error> {
         let now = ticks();
         if now < state.next_present_tick {
             state.skipped_frames = state.skipped_frames.saturating_add(1);
-            if now
+            return Ok(0);
+        }
+        // A late presentation is only observable when the deadline has passed
+        // and this call is actually allowed to present. The previous check was
+        // inside the `now < next_present_tick` branch and could never fire.
+        if state.next_present_tick != 0
+            && now
                 > state
                     .next_present_tick
                     .saturating_add(state.min_present_interval_ticks)
-            {
-                state.missed_vblanks = state.missed_vblanks.saturating_add(1);
-            }
-            return Ok(0);
+        {
+            state.missed_vblanks = state.missed_vblanks.saturating_add(1);
         }
     }
 
@@ -357,6 +361,45 @@ pub fn present() -> Result<usize, Error> {
 
     state.damage.clear();
     Ok(written)
+}
+
+/// Bounded read-only frame telemetry. Every field is a value copied out at the
+/// syscall boundary; no pointer is retained. `physical_present_ticks` is always
+/// zero: QEMU has no measurable physical panel, and claiming one would be
+/// dishonest.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameTelemetry {
+    pub abi: u32,
+    pub last_present_tick: u64,
+    pub skipped_frames: u64,
+    pub missed_vblanks: u64,
+    pub swap_interval: u32,
+    pub physical_present_ticks: u64,
+}
+
+pub const FRAME_TELEMETRY_ABI: u32 = 1;
+
+pub fn frame_telemetry() -> FrameTelemetry {
+    let guard = STATE.lock();
+    let Some(state) = guard.as_ref() else {
+        return FrameTelemetry {
+            abi: FRAME_TELEMETRY_ABI,
+            last_present_tick: 0,
+            skipped_frames: 0,
+            missed_vblanks: 0,
+            swap_interval: 1,
+            physical_present_ticks: 0,
+        };
+    };
+    FrameTelemetry {
+        abi: FRAME_TELEMETRY_ABI,
+        last_present_tick: state.last_present_tick,
+        skipped_frames: state.skipped_frames,
+        missed_vblanks: state.missed_vblanks,
+        swap_interval: state.swap_interval,
+        physical_present_ticks: 0,
+    }
 }
 
 /// Tick count at the last successful presentation; 0 if none yet or the

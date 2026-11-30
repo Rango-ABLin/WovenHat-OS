@@ -15,6 +15,35 @@ SPEC.loader.exec_module(MODULE)
 
 
 class DesktopQualificationTests(unittest.TestCase):
+    def test_frame_timing_summary_has_samples_and_nearest_rank_tails(self):
+        summary = MODULE.frame_timing_summary([10, 20, 30, 40, 50, 60, 70, 80, 90, 100])
+        self.assertEqual(summary["samples"], 10)
+        self.assertEqual(summary["min"], 100.0)
+        self.assertEqual(summary["median"], 550.0)
+        self.assertEqual(summary["p95"], 1000.0)
+        self.assertEqual(summary["p99"], 1000.0)
+        self.assertEqual(summary["max"], 1000.0)
+
+    def test_phase7_metrics_labels_three_render_stages_honestly(self):
+        with tempfile.TemporaryDirectory() as directory:
+            serial = Path(directory) / "serial.log"
+            serial.write_text(
+                "woven-shell: repaint ticks=10\n"
+                "woven-shell: present ticks=3\n"
+                "woven-shell: frame telemetry abi=1 last_present=123 skipped=4\n"
+                "woven-shell: frame telemetry missed=2 swap_interval=1 "
+                "physical_present=unavailable\n",
+                encoding="utf-8",
+            )
+            metrics = MODULE.phase7_metrics(serial)
+        stages = metrics["render_stages"]
+        self.assertIn("software", stages["software_submission"])
+        self.assertIn("virtual", stages["virtual_completion"])
+        self.assertIn("unavailable", stages["physical_presentation"])
+        self.assertEqual(metrics["frame_telemetry_samples"][0]["skipped"], 4)
+        self.assertEqual(metrics["pacing_summary"]["missed_vblanks_max"], 2)
+        self.assertEqual(metrics["repaint_summary_ms"]["samples"], 1)
+
     def ppm(self, pixels: bytes, header: bytes = b"P6\n4 2\n255\n") -> bytes:
         return header + pixels
 

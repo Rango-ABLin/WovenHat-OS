@@ -4600,6 +4600,11 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
             serial::write_line(format_args!("[S13.16] report-protocol HID input: FAILED"));
             qemu_test_exit_failure();
         }
+        if !woven_input::pointer_source_self_test() {
+            serial::write_line(format_args!("[S13.16P] pointer source latch: FAILED"));
+            qemu_test_exit_failure();
+        }
+        serial::write_line(format_args!("[S13.16P] pointer source latch: PASSED"));
         serial::write_line(format_args!("[S13.16] report-protocol HID input: PASSED"));
         qemu_test_exit_success();
     }

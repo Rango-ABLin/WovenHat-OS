@@ -1042,6 +1042,24 @@ def write_result(output: Path, result: dict[str, Any]) -> None:
     (output / "result.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
+def frame_timing_summary(ticks: list[int], tick_rate_hz: int = 100) -> dict[str, int | float]:
+    """Nearest-rank tails in milliseconds using the guest clock's real resolution."""
+    ordered = sorted(ticks)
+    scale = 1000.0 / tick_rate_hz
+
+    def percentile(rank: int) -> float:
+        return round(ordered[(len(ordered) * rank + 99) // 100 - 1] * scale, 3)
+
+    return {
+        "samples": len(ordered),
+        "min": round(ordered[0] * scale, 3),
+        "median": round(statistics.median(ordered) * scale, 3),
+        "p95": percentile(95),
+        "p99": percentile(99),
+        "max": round(ordered[-1] * scale, 3),
+    }
+
+
 def phase7_metrics(serial_path: Path) -> dict[str, Any]:
     """Summarize compositor repaint evidence without inventing scanout data."""
     text = serial_path.read_text(encoding="utf-8", errors="replace")
@@ -1093,6 +1111,25 @@ def phase7_metrics(serial_path: Path) -> dict[str, Any]:
             text,
         )
     ]
+    frame_telemetry = [
+        {
+            "abi": int(abi),
+            "last_present": int(last),
+            "skipped": int(skipped),
+        }
+        for abi, last, skipped in re.findall(
+            r"woven-shell: frame telemetry abi=(\d+) last_present=(\d+) skipped=(\d+)",
+            text,
+        )
+    ]
+    pacing_telemetry = [
+        {"missed": int(missed), "swap_interval": int(interval)}
+        for missed, interval in re.findall(
+            r"woven-shell: frame telemetry missed=(\d+) swap_interval=(\d+) "
+            r"physical_present=unavailable",
+            text,
+        )
+    ]
     result: dict[str, Any] = {
         "tick_rate_hz": 100,
         "recompose_samples": len(recomposes),
@@ -1111,6 +1148,16 @@ def phase7_metrics(serial_path: Path) -> dict[str, Any]:
         "present_ms": [round(value * 10.0, 3) for value in presents],
         "process_metrics_samples": process_metrics,
         "system_metrics_samples": system_metrics,
+        "frame_telemetry_samples": frame_telemetry,
+        "pacing_telemetry_samples": pacing_telemetry,
+        "render_stages": {
+            # Software submission: guest CPU time spent recomposing the frame.
+            "software_submission": "software submission: guest repaint ticks measured before compositor_present",
+            # Virtual completion: guest present call and host QMP framebuffer capture.
+            "virtual_completion": "virtual completion: guest present ticks plus host frame_*_ms in timings_ms",
+            # Physical presentation is not measurable in QEMU; never relabel the proxy.
+            "physical_presentation": "unavailable (no physical panel or VBlank clock in QEMU)",
+        },
         "measurement_limits": {
             "input_to_frame_ms": "host QMP input-to-capture proxy is recorded in timings_ms",
             "cpu": "current WovenShell scheduler runtime is exposed in guest timer ticks; this is process CPU accounting, not whole-guest utilization",
@@ -1149,25 +1196,15 @@ def phase7_metrics(serial_path: Path) -> dict[str, Any]:
             "heap_bytes_max": max(sample["heap_bytes"] for sample in system_metrics),
         }
     if active_recomposes:
-        ordered = sorted(active_recomposes)
-        p95_index = min(len(ordered) - 1, max(0, (len(ordered) * 95 + 99) // 100 - 1))
-        result["active_recompose_summary_ms"] = {
-            "min": round(min(ordered) * 10.0, 3),
-            "median": round(statistics.median(ordered) * 10.0, 3),
-            "p95": round(ordered[p95_index] * 10.0, 3),
-            "max": round(max(ordered) * 10.0, 3),
-        }
+        result["active_recompose_summary_ms"] = frame_timing_summary(active_recomposes)
     if repaints:
-        result["repaint_summary_ms"] = {
-            "min": round(min(repaints) * 10.0, 3),
-            "median": round(statistics.median(repaints) * 10.0, 3),
-            "max": round(max(repaints) * 10.0, 3),
-        }
+        result["repaint_summary_ms"] = frame_timing_summary(repaints)
     if presents:
-        result["present_summary_ms"] = {
-            "min": round(min(presents) * 10.0, 3),
-            "median": round(statistics.median(presents) * 10.0, 3),
-            "max": round(max(presents) * 10.0, 3),
+        result["present_summary_ms"] = frame_timing_summary(presents)
+    if pacing_telemetry:
+        result["pacing_summary"] = {
+            "missed_vblanks_max": max(sample["missed"] for sample in pacing_telemetry),
+            "swap_intervals": sorted({sample["swap_interval"] for sample in pacing_telemetry}),
         }
     return result
 

@@ -1,7 +1,7 @@
 // Keyboard, pointer, scroll, touch, pen and game-controller events are
 // production (Stage 13.16); the device-kind table belongs to the Stage 13.7
 // probe.
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::irq_lock::IrqMutex as Mutex;
 
@@ -20,6 +20,50 @@ const INPUT_QUEUE_CAPACITY: usize = 128;
 /// `RUN-DESKTOP.ps1`) -- it is the one device whose position cannot drift
 /// from the host's.
 static ABSOLUTE_POINTER_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Bounded diagnostics for mixed-source input: absolute reports observed,
+/// relative reports swallowed by the latch, and explicit latch retirements.
+static ABSOLUTE_REPORTS: AtomicU64 = AtomicU64::new(0);
+static RELATIVE_SWALLOWED: AtomicU64 = AtomicU64::new(0);
+#[cfg_attr(
+    not(feature = "stage13-16-test"),
+    expect(dead_code, reason = "diagnostics read by the stage13-16 self-test")
+)]
+static LATCH_RETIREMENTS: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PointerSourceTelemetry {
+    pub absolute_reports: u64,
+    pub relative_swallowed: u64,
+    pub latch_active: bool,
+    pub latch_retirements: u64,
+}
+
+#[cfg_attr(
+    not(feature = "stage13-16-test"),
+    expect(dead_code, reason = "diagnostics read by the stage13-16 self-test")
+)]
+pub fn pointer_source_telemetry() -> PointerSourceTelemetry {
+    PointerSourceTelemetry {
+        absolute_reports: ABSOLUTE_REPORTS.load(Ordering::Acquire),
+        relative_swallowed: RELATIVE_SWALLOWED.load(Ordering::Acquire),
+        latch_active: ABSOLUTE_POINTER_ACTIVE.load(Ordering::Acquire),
+        latch_retirements: LATCH_RETIREMENTS.load(Ordering::Acquire),
+    }
+}
+
+/// Retire the absolute-source latch. A device-detach path must call this so a
+/// removed tablet cannot keep swallowing a still-attached relative mouse.
+#[cfg_attr(
+    not(feature = "stage13-16-test"),
+    expect(dead_code, reason = "diagnostics used by the stage13-16 self-test")
+)]
+pub fn retire_absolute_pointer_source() -> bool {
+    let was_active = ABSOLUTE_POINTER_ACTIVE.swap(false, Ordering::AcqRel);
+    if was_active {
+        LATCH_RETIREMENTS.fetch_add(1, Ordering::Relaxed);
+    }
+    was_active
+}
 
 #[cfg(feature = "stage13-7-test")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -222,14 +266,38 @@ pub fn publish(event: Event) -> bool {
     if crate::session::console_active() {
         return QUEUE.lock().push(event);
     }
-    if matches!(event, Event::PointerAbsolute { .. }) {
+    let pointer = match event {
+        Event::PointerAbsolute { x, y } => Some((x, y)),
+        _ => None,
+    };
+    #[cfg(feature = "pointer-mixed-test")]
+    if let Some((x, y)) = pointer {
         ABSOLUTE_POINTER_ACTIVE.store(true, Ordering::Relaxed);
-    } else if matches!(event, Event::PointerMove { .. })
-        && ABSOLUTE_POINTER_ACTIVE.load(Ordering::Relaxed)
-    {
-        // Swallowed, not a capacity drop: intentionally discarded so it
-        // cannot fight the absolute device's position for the same motion.
-        return true;
+        let count = ABSOLUTE_REPORTS.fetch_add(1, Ordering::Relaxed) + 1;
+        #[cfg(feature = "pointer-mixed-test")]
+        crate::serial::write_line(format_args!("[PTR] absolute x={x} y={y} count={count}"));
+        #[cfg(not(feature = "pointer-mixed-test"))]
+        let _ = count;
+    } else if matches!(event, Event::PointerMove { .. }) {
+        #[cfg(feature = "pointer-mixed-test")]
+        let (dx, dy) = match event {
+            Event::PointerMove { dx, dy } => (dx, dy),
+            _ => (0, 0),
+        };
+        if ABSOLUTE_POINTER_ACTIVE.load(Ordering::Relaxed) {
+            // Swallowed, not a capacity drop: intentionally discarded so it
+            // cannot fight the absolute device's position for the same motion.
+            let count = RELATIVE_SWALLOWED.fetch_add(1, Ordering::Relaxed) + 1;
+            #[cfg(feature = "pointer-mixed-test")]
+            crate::serial::write_line(format_args!(
+                "[PTR] relative swallowed dx={dx} dy={dy} count={count}"
+            ));
+            #[cfg(not(feature = "pointer-mixed-test"))]
+            let _ = count;
+            return true;
+        }
+        #[cfg(feature = "pointer-mixed-test")]
+        crate::serial::write_line(format_args!("[PTR] relative delivered dx={dx} dy={dy}"));
     }
     let mut focus = FOCUS.lock();
     if focus.owner.is_some() {
@@ -248,6 +316,41 @@ pub fn publish(event: Event) -> bool {
     let pushed = QUEUE.lock().push(event);
     drop(focus);
     pushed
+}
+
+#[cfg(feature = "stage13-16-test")]
+pub fn pointer_source_self_test() -> bool {
+    // The test owns the focus queue for this check: no desktop is running in
+    // the isolated input gate.
+    let before = pointer_source_telemetry();
+    let _ = publish(Event::PointerAbsolute { x: 100, y: 100 });
+    let armed = pointer_source_telemetry();
+    if !armed.latch_active || armed.absolute_reports <= before.absolute_reports {
+        return false;
+    }
+    let _ = publish(Event::PointerMove { dx: 5, dy: -3 });
+    let swallowed = pointer_source_telemetry();
+    if swallowed.relative_swallowed <= armed.relative_swallowed {
+        return false;
+    }
+    if !retire_absolute_pointer_source() {
+        return false;
+    }
+    let retired = pointer_source_telemetry();
+    if retired.latch_active || retired.latch_retirements <= before.latch_retirements {
+        return false;
+    }
+    // After retirement the relative source must be delivered again.
+    let _ = publish(Event::PointerMove { dx: 7, dy: 7 });
+    let resumed = pointer_source_telemetry();
+    crate::serial::write_line(format_args!(
+        "[S13.16P] absolute={} swallowed={} retired={} latch_active={}",
+        resumed.absolute_reports,
+        resumed.relative_swallowed,
+        resumed.latch_retirements,
+        resumed.latch_active
+    ));
+    resumed.relative_swallowed == swallowed.relative_swallowed && !resumed.latch_active
 }
 
 /// Grant input focus to `owner`, or return it to the terminal with `None`.

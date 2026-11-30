@@ -12337,3 +12337,27 @@ pixel output, and projected 3D wallpaper path. Check QEMU lane before testing.
 Flat scanline shade reuse implemented. Shell Clippy, the Canvas coordinate
 test and desktop harness unit tests pass. Another QEMU run occupies the lane.
 Framebuffer and timing acceptance remain open. Source reservation released.
+
+## Codex - wallpaper guest comparison
+
+Reserved the serialized QEMU lane for matching baseline and tuned desktop
+qualification runs. The baseline isolates wallpaper shading on the current
+source rather than reverting unrelated clock, identity, and compositor work.
+
+The 2-CPU WHPX/VirtIO-VGA desktop comparison passed on both variants.
+Tuned variant also skips taskbar painting outside taskbar tiles.
+Active repaint plus present was 445 → 400 ms median and 870 → 700 ms P95.
+Sign-in pixels matched exactly. Nine other frames differed only at clock
+digits; Settings frames had additional application-region differences.
+Comparison: `audit-artifacts/wallpaper-guest-compare-20261130/comparison.json`.
+Shell release Clippy passed. QEMU lane released.
+
+## Codex - WovenGraphics Next G0
+
+Working on graphics-next/g0-foundation in C:/g0 from 381876c2. The primary
+tree's desktop tuning is preserved separately. Reserving one serialized
+desktop baseline chain after checking that no QEMU process remains.
+
+All six clean-baseline desktop rows passed, as did two 2-CPU VirtIO-VGA
+candidate runs. Evidence is in C:/g0/audit-artifacts. The G0 branch is at
+16c8b898 and remains partial. QEMU lane released.
