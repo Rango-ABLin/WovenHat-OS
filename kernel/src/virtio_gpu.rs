@@ -357,20 +357,18 @@ impl Gpu {
 
     /// Confirm device quiescence and release every DMA page this GPU owns.
     ///
-    /// Returns whether the device acknowledged the reset handshake. Pages are
-    /// released either way: on a removed device the BAR no longer responds,
-    /// which is itself proof that the device cannot issue further DMA, while
-    /// the pages are still kernel memory that must return to the allocator.
+    /// If reset cannot be confirmed, retain the frames. PCI config-space
+    /// absence alone does not establish that outstanding DMA has drained.
     pub fn shutdown(self) -> bool {
-        // A removed function must not receive a status write: its BAR may no
-        // longer be backed. Absence is itself quiescence.
-        let quiesced = !Self::device_present() || self.transport.quiesce().is_ok();
+        if !Self::device_present() || self.transport.quiesce().is_err() {
+            return false;
+        }
         for head in self.heads.into_iter().flatten() {
             head.release();
         }
         self.buffers.release();
         self.control.release();
-        quiesced
+        true
     }
 
     /// Report the negotiated display and optional 3D capability.

@@ -268,13 +268,7 @@ impl Transport {
         };
         let common = transport.common;
         // Reset, then acknowledge.
-        common.write8(0x14, 0)?;
-        for _ in 0..POLL_LIMIT {
-            if common.read8(0x14)? == 0 {
-                break;
-            }
-            core::hint::spin_loop();
-        }
+        transport.quiesce()?;
         common.write8(0x14, STATUS_ACKNOWLEDGE)?;
         common.write8(0x14, STATUS_ACKNOWLEDGE | STATUS_DRIVER)?;
         let offered = {
