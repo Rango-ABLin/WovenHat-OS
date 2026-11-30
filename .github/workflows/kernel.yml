@@ -1128,6 +1128,21 @@ jobs:
           # tracked lockfiles: the CI runner resolves them only for this job.
           (cd apps/hello-gui && cargo --config net.offline=false fetch)
           (cd apps/woven-shell && cargo --config net.offline=false fetch)
+          # vendor/bootloader builds its UEFI loader with a nested `cargo install
+          # bootloader-x86_64-uefi --version <pkg version>`, which offline mode
+          # cannot resolve from an empty registry. Prefetch that exact version
+          # via a throwaway crate so the offline nested install finds it cached.
+          boot_version=$(sed -n 's/^version = "\(.*\)"/\1/p' vendor/bootloader/Cargo.toml | head -1)
+          prefetch="$RUNNER_TEMP/uefi-bootloader-prefetch"
+          mkdir -p "$prefetch/src"
+          printf '[package]\nname = "uefi-prefetch"\nversion = "0.0.0"\nedition = "2021"\n\n[dependencies]\nbootloader-x86_64-uefi = "=%s"\n' "$boot_version" > "$prefetch/Cargo.toml"
+          : > "$prefetch/src/lib.rs"
+          cargo --config net.offline=false fetch --manifest-path "$prefetch/Cargo.toml"
+          # The nested install resolves with the crate's own Cargo.lock, which
+          # pins different versions than a fresh resolve; fetch that exact graph.
+          published_lock=$(ls "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/"bootloader-x86_64-uefi-$boot_version"/Cargo.lock | head -1)
+          cp "$published_lock" "$prefetch/Cargo.lock"
+          cargo --config net.offline=false fetch --manifest-path "$prefetch/Cargo.toml"
       - name: Install QEMU and OVMF
         run: sudo apt-get update && sudo apt-get install --yes qemu-system-x86 ovmf
       - name: Stage 17-19 display, client surface and compositor acceptance

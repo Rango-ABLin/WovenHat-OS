@@ -15,7 +15,7 @@ class CxxLifecycleContracts(unittest.TestCase):
         self.lifecycle_second = (ROOT / "tools/wovenweb-cxx-probe/src/lifecycle_second.cpp").read_text()
         self.c_abi = (ROOT / "tools/wovenweb-cxx-probe/src/c_abi.c").read_text()
         self.runtime_c_abi = (ROOT / "tools/runtime-fixtures/c-abi.c").read_text()
-        self.runtime_c_linker = (ROOT / "tools/runtime-fixtures/link.x").read_text()
+        self.runtime_c_linker = (ROOT / "tools/runtime-fixtures/c-abi-link.x").read_text()
         self.harness = (ROOT / "scripts/test-wovenweb-cxx-qemu.py").read_text()
         self.workflow = (ROOT / ".github/workflows/wovenweb-sdk.yml").read_text()
 
@@ -56,6 +56,7 @@ class CxxLifecycleContracts(unittest.TestCase):
         self.assertIn("__syscall1(WH_LINUX_EXIT", self.runtime_c_abi)
         self.assertNotIn("int $0x80", self.runtime_c_abi)
         self.assertIn("ENTRY(_start)", self.runtime_c_linker)
+        self.assertNotIn("PT_TLS", self.runtime_c_linker)
         self.assertIn("WOVENHAT_RUNTIME_C_ABI_ELF", self.harness)
         self.assertIn("rust_lld()", self.harness)
         self.assertIn("--runtime-c-output", self.harness)

@@ -68,7 +68,7 @@ def main():
         NETWORK.run_build(["cargo", "build", "--release", "--locked"], probe, app_env, out / "probe-build.log")
         env["WOVENHAT_WEB_CXX_PROBE_IMAGE"] = str(probe / "target/x86_64-unknown-none/release/wovenweb-cxx-probe")
         c_fixture = root / "tools/runtime-fixtures/c-abi.c"
-        c_linker = root / "tools/runtime-fixtures/link.x"
+        c_linker = root / "tools/runtime-fixtures/c-abi-link.x"
         runtime_c_output = args.runtime_c_output or out
         runtime_c_output.mkdir(parents=True, exist_ok=True)
         c_object = runtime_c_output / "runtime-c-abi.o"
@@ -120,7 +120,7 @@ def main():
         image = NETWORK.build_image(root, env, "wovenweb-cxx-test", out / "kernel-build.log")
     if not image.is_file():
         raise RuntimeError("boot image does not exist")
-    sources = ["kernel/src/task.rs", "kernel/src/userspace.rs", "kernel/src/vm_generation.rs", "kernel/src/vm_handoff.rs"] + ["libwoven/src/lib.rs", "libwoven/src/heap.rs", "libwoven/src/heap_allocator.rs", "kernel/src/wovenweb_cxx_gate.rs", "tools/runtime-fixtures/c-abi.c", "tools/runtime-fixtures/link.x", "tools/wovenweb-cxx-probe/src/main.rs", "tools/wovenweb-cxx-probe/src/fixture.hpp", "tools/wovenweb-cxx-probe/src/fixture.cpp", "tools/wovenweb-cxx-probe/src/dispatch.cpp", "tools/wovenweb-cxx-probe/src/tls.cpp", "tools/wovenweb-cxx-probe/src/lifecycle.cpp", "tools/wovenweb-cxx-probe/src/c_abi.c", "tools/wovenweb-cxx-probe/build.rs", "tools/wovenweb-cxx-probe/link.x", "tools/wovenweb-cxx-probe/Cargo.toml"]
+    sources = ["kernel/src/task.rs", "kernel/src/userspace.rs", "kernel/src/vm_generation.rs", "kernel/src/vm_handoff.rs"] + ["libwoven/src/lib.rs", "libwoven/src/heap.rs", "libwoven/src/heap_allocator.rs", "kernel/src/wovenweb_cxx_gate.rs", "tools/runtime-fixtures/c-abi.c", "tools/runtime-fixtures/c-abi-link.x", "tools/wovenweb-cxx-probe/src/main.rs", "tools/wovenweb-cxx-probe/src/fixture.hpp", "tools/wovenweb-cxx-probe/src/fixture.cpp", "tools/wovenweb-cxx-probe/src/dispatch.cpp", "tools/wovenweb-cxx-probe/src/tls.cpp", "tools/wovenweb-cxx-probe/src/lifecycle.cpp", "tools/wovenweb-cxx-probe/src/c_abi.c", "tools/wovenweb-cxx-probe/build.rs", "tools/wovenweb-cxx-probe/link.x", "tools/wovenweb-cxx-probe/Cargo.toml"]
     provenance = {"image_sha256": sha(image), "source_sha256": {file: sha(root / file) for file in sources}}
     provenance["compiler"] = compiler
     (out / "provenance.json").write_text(json.dumps(provenance, indent=2))
