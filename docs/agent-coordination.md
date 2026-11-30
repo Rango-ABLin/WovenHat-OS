@@ -12276,3 +12276,14 @@ QEMU 1/2/4 CPUs all reach compositor handoff with the oversized embedded
 shell, then fail the existing initial Ada-selected frame assertion.
 Evidence: `audit-artifacts/stage20-12-embedded-shell-20261130`.
 Stage 20.12 remains open; the serialized QEMU lane is released.
+
+## Codex - Stage 20.12 sign-in highlights (2026-11-30)
+
+Reserved Stage 20.12's visual oracle, login control geometry, and serialized
+QEMU lane. Keep the credential, lock, logout, teardown, and timing assertions.
+
+Stage 20.12 passes on 1/2/4 CPUs (exit 33) with the current visual oracle,
+account click geometry and authenticated Quick Settings Sign out action.
+Workspace tests, both focused Python harness suites, and host, feature and
+shell Clippy pass. Existing formatter drift outside this change remains.
+Full Windows preservation launcher not rerun. QEMU lane released.

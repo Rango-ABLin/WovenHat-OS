@@ -903,8 +903,14 @@ impl Desktop {
     }
 
     fn login_account_area(&self, index: usize) -> Area {
-        Area::new(self.width / 2 - 90, self.height / 2 - 41 + index as i32 * 10, 180, 10)
-            .intersect(self.screen())
+        let row = i32::from(TypeRole::Subtitle.line_height_px());
+        Area::new(
+            self.width / 2 - 90,
+            self.height / 2 - 24 + index as i32 * row,
+            180,
+            row,
+        )
+        .intersect(self.screen())
     }
 
     fn login_submit_area(&self) -> Area {
@@ -2614,7 +2620,6 @@ impl Desktop {
     /// uncatchable termination request before the kernel session is closed;
     /// closing revokes inherited credentials immediately, even while a child
     /// is completing scheduler-owned teardown.
-    #[allow(dead_code)]
     fn logout(&mut self) -> Area {
         let _ = self.close_panels();
         self.cancel_pointer_gesture();
@@ -3168,6 +3173,13 @@ impl Desktop {
         )
     }
 
+    fn qs_sign_out_area_at(&self, panel: Area) -> Option<Area> {
+        self.session.map(|_| {
+            let footer = self.qs_footer_area_at(panel);
+            Area::new(panel.x + QS_PADDING, footer.y + 8, 64, 24)
+        })
+    }
+
     fn qs_summary<'a>(&self, buf: &'a mut [u8; 32]) -> &'a str {
         let mut len = 0usize;
         let net: &[u8] = match self.status.network {
@@ -3599,7 +3611,12 @@ impl Desktop {
         );
         let mut bat_buf = [0u8; 32];
         let bat_text = self.qs_footer_status(&mut bat_buf);
-        canvas.draw_text_system(x + QS_PADDING, footer.y + 14, bat_text, theme_muted());
+        if let Some(sign_out) = self.qs_sign_out_area_at(area) {
+            canvas.draw_text_system(x + QS_PADDING, y + 26, bat_text, theme_muted());
+            self.draw_qs_footer_button(canvas, sign_out, "Sign out");
+        } else {
+            canvas.draw_text_system(x + QS_PADDING, footer.y + 14, bat_text, theme_muted());
+        }
 
         let btn_y = footer.y + 8;
         let btn_h = 24;
@@ -5299,13 +5316,6 @@ impl Desktop {
                     if !panel.contains(x, y) {
                         return self.close_panels();
                     }
-                    // Grid actions
-                    for (index, &action) in QS_ACTION_ORDER.iter().enumerate().take(QS_ACTIONS) {
-                        let cell = self.qs_action_area_at(panel, index);
-                        if cell.contains(x, y) {
-                            return self.qs_activate_action(action);
-                        }
-                    }
                     // Footer buttons are painted over the lower rows on short
                     // screens, so their hit targets must also win.
                     let footer = self.qs_footer_area_at(panel);
@@ -5324,6 +5334,12 @@ impl Desktop {
                     let lock = Area::new(lock_x, btn_y, lock_w, btn_h);
                     let restart = Area::new(restart_x, btn_y, restart_w, btn_h);
                     let power = Area::new(power_x, btn_y, power_w, btn_h);
+                    if self
+                        .qs_sign_out_area_at(panel)
+                        .is_some_and(|area| area.contains(x, y))
+                    {
+                        return self.logout();
+                    }
                     if settings.contains(x, y) {
                         if let Some(index) = (0..self.app_count)
                             .find(|&i| self.apps[i].is_some_and(|a| a.name() == b"WovenSettings"))
@@ -5340,6 +5356,13 @@ impl Desktop {
                     }
                     if power.contains(x, y) {
                         return self.power(false);
+                    }
+                    // Grid actions
+                    for (index, &action) in QS_ACTION_ORDER.iter().enumerate().take(QS_ACTIONS) {
+                        let cell = self.qs_action_area_at(panel, index);
+                        if cell.contains(x, y) {
+                            return self.qs_activate_action(action);
+                        }
                     }
                     // Brightness slider
                     let bslider = self.qs_slider_area_at(panel, 0);

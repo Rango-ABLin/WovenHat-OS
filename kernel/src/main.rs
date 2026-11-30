@@ -11175,14 +11175,10 @@ fn stage20_13_self_test() -> bool {
 /// Rows are compared with the kernel's own rendering.
 #[cfg(feature = "stage20-12-test")]
 fn stage20_12_self_test() -> bool {
-    use crate::display::{blend_pixel, rgb, Surface};
+    use crate::display::{rgb, Surface};
     use sha2::Sha256;
 
-    const WALLPAPER_TOP: u32 = rgb(11, 29, 58);
-    const WALLPAPER_BOTTOM: u32 = rgb(16, 78, 82);
     const WHITE: u32 = rgb(255, 255, 255);
-    const BLACK: u32 = rgb(0, 0, 0);
-    const TASKBAR: u32 = rgb(10, 18, 30);
     const UNSET: u32 = 0x0100_0000;
 
     fn step(name: &str, ok: bool) -> bool {
@@ -11203,204 +11199,6 @@ fn stage20_12_self_test() -> bool {
                 return false;
             }
             task::yield_now();
-        }
-    }
-    fn wallpaper(x: i32, y: i32, height: i32) -> u32 {
-        let span = (height - 1).max(1);
-        let t = (y.clamp(0, span) * 255 / span) as u8;
-        let base = blend_pixel(WALLPAPER_BOTTOM, WALLPAPER_TOP, t);
-        // Independent expectation for WovenShell's 220px diagonal weave.
-        let band = ((x + y) / 220) % 2 == 0;
-        let tint = if band { WHITE } else { BLACK };
-        blend_pixel(tint, base, 6)
-    }
-
-    /// Independently recomputes the wallpaper colour at a screen pixel once
-    /// the whole desktop background is 3D-projected as a floor receding
-    /// into the distance (bottom edge at `height` anchored, top edge at `0`
-    /// receded and narrowed) -- the same transform
-    /// `render_desktop_background` applies, reimplemented from scratch
-    /// (camera projection, triangle rasterization, barycentric source-
-    /// coordinate interpolation) so this test catches real divergence
-    /// rather than trusting shared code. `None` means the point falls in
-    /// the narrow gap neither projected triangle covers, where the flat
-    /// formula applies instead (painted first, underneath).
-    fn projected_wallpaper(x: i32, y: i32, width: i32, height: i32) -> Option<u32> {
-        fn edge(ax: i32, ay: i32, bx: i32, by: i32, px: i32, py: i32) -> i64 {
-            i64::from(bx - ax) * i64::from(py - ay) - i64::from(by - ay) * i64::from(px - ax)
-        }
-        fn project(screen_x: i32, screen_y: i32, wx: i64, wy: i64, wz: i64) -> Option<(i32, i32)> {
-            const FOCAL: i64 = 200 << 16;
-            const DISTANCE: i64 = 200 << 16;
-            let eye_z = wz + DISTANCE;
-            if eye_z <= 0 {
-                return None;
-            }
-            let scale = |c: i64| -> i64 { c * FOCAL / (eye_z * 65536) };
-            Some((
-                screen_x.saturating_add(scale(wx) as i32),
-                screen_y.saturating_add(scale(wy) as i32),
-            ))
-        }
-        fn interpolate(a: i64, b: i64, c: i64, wa: i64, wb: i64, wc: i64, total: i64) -> i64 {
-            if total == 0 {
-                return a;
-            }
-            (a * wa + b * wb + c * wc + total / 2) / total
-        }
-        const TILT_DEPTH: i64 = 70 << 16;
-        let half_width = i64::from(width / 2) << 16;
-        let half_height = (i64::from(height - 1) << 16) / 2;
-        let (cx, cy) = (width / 2, height / 2);
-        let top_left = project(cx, cy, -half_width, -half_height, TILT_DEPTH)?;
-        let top_right = project(cx, cy, half_width, -half_height, TILT_DEPTH)?;
-        let bottom_left = project(cx, cy, -half_width, half_height, 0)?;
-        let bottom_right = project(cx, cy, half_width, half_height, 0)?;
-        let barycentric =
-            |a: (i32, i32), b: (i32, i32), c: (i32, i32)| -> Option<(i64, i64, i64)> {
-                let area = edge(a.0, a.1, b.0, b.1, c.0, c.1);
-                if area == 0 {
-                    return None;
-                }
-                let wa = edge(b.0, b.1, c.0, c.1, x, y);
-                let wb = edge(c.0, c.1, a.0, a.1, x, y);
-                let wc = edge(a.0, a.1, b.0, b.1, x, y);
-                let inside = if area > 0 {
-                    wa >= 0 && wb >= 0 && wc >= 0
-                } else {
-                    wa <= 0 && wb <= 0 && wc <= 0
-                };
-                if inside {
-                    Some((wa.abs(), wb.abs(), wc.abs()))
-                } else {
-                    None
-                }
-            };
-        let (w, h) = (i64::from(width), i64::from(height));
-        if let Some((wa, wb, wc)) = barycentric(top_left, top_right, bottom_left) {
-            let total = wa + wb + wc;
-            let sx = interpolate(0, w, 0, wa, wb, wc, total) as i32;
-            let sy = interpolate(0, 0, h, wa, wb, wc, total) as i32;
-            return Some(wallpaper(sx, sy, height));
-        }
-        if let Some((wa, wb, wc)) = barycentric(top_right, bottom_right, bottom_left) {
-            let total = wa + wb + wc;
-            let sx = interpolate(w, w, 0, wa, wb, wc, total) as i32;
-            let sy = interpolate(0, h, h, wa, wb, wc, total) as i32;
-            return Some(wallpaper(sx, sy, height));
-        }
-        None
-    }
-    fn expected_wallpaper(x: i32, y: i32, width: i32, height: i32) -> u32 {
-        projected_wallpaper(x, y, width, height).unwrap_or_else(|| wallpaper(x, y, height))
-    }
-
-    /// Independently recomputes the taskbar colour at a screen pixel once
-    /// the whole taskbar is 3D-projected (bottom edge anchored, top edge
-    /// receded and narrowed) as a tilted, textured card -- the same
-    /// transform `render_taskbar_3d` applies, reimplemented from scratch.
-    /// `flat` is the caller's own independent reconstruction of the flat
-    /// 2D taskbar content at an absolute screen pixel (what the texture
-    /// contains at that position); `None` means the point falls in the
-    /// gap neither projected triangle covers, where the flat content
-    /// (painted first, underneath) shows through directly.
-    fn projected_taskbar(
-        x: i32,
-        y: i32,
-        width: i32,
-        top: i32,
-        taskbar_height: i32,
-        flat: impl Fn(i32, i32) -> u32,
-    ) -> Option<u32> {
-        fn edge(ax: i32, ay: i32, bx: i32, by: i32, px: i32, py: i32) -> i64 {
-            i64::from(bx - ax) * i64::from(py - ay) - i64::from(by - ay) * i64::from(px - ax)
-        }
-        fn project(screen_x: i32, screen_y: i32, wx: i64, wy: i64, wz: i64) -> Option<(i32, i32)> {
-            const FOCAL: i64 = 200 << 16;
-            const DISTANCE: i64 = 200 << 16;
-            let eye_z = wz + DISTANCE;
-            if eye_z <= 0 {
-                return None;
-            }
-            let scale = |c: i64| -> i64 { c * FOCAL / (eye_z * 65536) };
-            Some((
-                screen_x.saturating_add(scale(wx) as i32),
-                screen_y.saturating_add(scale(wy) as i32),
-            ))
-        }
-        fn interpolate_uv(a: i64, b: i64, c: i64, wa: i64, wb: i64, wc: i64, total: i64) -> i64 {
-            if total == 0 {
-                return a;
-            }
-            ((a * wa + b * wb + c * wc + total / 2) / total).clamp(0, 255)
-        }
-        const TILT_DEPTH: i64 = 30 << 16;
-        let half_width = i64::from(width / 2) << 16;
-        let half_height = (i64::from(taskbar_height - 1) << 16) / 2;
-        // Matches `render_taskbar_3d`'s `top_half_width`: the exact inverse
-        // of DISTANCE/(DISTANCE+depth) for this fixed 30-on-200 tilt, so the
-        // receded top edge still spans the full taskbar width on screen.
-        let top_half_width = half_width * 23 / 20;
-        let (cx, cy) = (width / 2, top + taskbar_height / 2);
-        let top_left = project(cx, cy, -top_half_width, -half_height, TILT_DEPTH)?;
-        let top_right = project(cx, cy, top_half_width, -half_height, TILT_DEPTH)?;
-        let bottom_left = project(cx, cy, -half_width, half_height, 0)?;
-        let bottom_right = project(cx, cy, half_width, half_height, 0)?;
-        let barycentric =
-            |a: (i32, i32), b: (i32, i32), c: (i32, i32)| -> Option<(i64, i64, i64)> {
-                let area = edge(a.0, a.1, b.0, b.1, c.0, c.1);
-                if area == 0 {
-                    return None;
-                }
-                let wa = edge(b.0, b.1, c.0, c.1, x, y);
-                let wb = edge(c.0, c.1, a.0, a.1, x, y);
-                let wc = edge(a.0, a.1, b.0, b.1, x, y);
-                let inside = if area > 0 {
-                    wa >= 0 && wb >= 0 && wc >= 0
-                } else {
-                    wa <= 0 && wb <= 0 && wc <= 0
-                };
-                if inside {
-                    Some((wa.abs(), wb.abs(), wc.abs()))
-                } else {
-                    None
-                }
-            };
-        let sample = |u: i64, v: i64| {
-            let sx = (u * i64::from(width - 1) / 255) as i32;
-            let sy = top + (v * i64::from(taskbar_height - 1) / 255) as i32;
-            flat(sx, sy)
-        };
-        if let Some((wa, wb, wc)) = barycentric(top_left, top_right, bottom_left) {
-            let total = wa + wb + wc;
-            let u = interpolate_uv(0, 255, 0, wa, wb, wc, total);
-            let v = interpolate_uv(0, 0, 255, wa, wb, wc, total);
-            return Some(sample(u, v));
-        }
-        if let Some((wa, wb, wc)) = barycentric(top_right, bottom_right, bottom_left) {
-            let total = wa + wb + wc;
-            let u = interpolate_uv(255, 255, 0, wa, wb, wc, total);
-            let v = interpolate_uv(0, 255, 255, wa, wb, wc, total);
-            return Some(sample(u, v));
-        }
-        None
-    }
-    fn expected_taskbar(
-        x: i32,
-        y: i32,
-        width: i32,
-        top: i32,
-        taskbar_height: i32,
-        height: i32,
-        flat: impl Fn(i32, i32) -> u32,
-    ) -> u32 {
-        // Outside the taskbar's own projected quad, `render_taskbar_3d`'s
-        // fallback paints the (also 3D-projected) desktop background, not
-        // the flat taskbar content -- the same gap-filling pattern as
-        // every other 3D surface.
-        match projected_taskbar(x, y, width, top, taskbar_height, &flat) {
-            Some(color) => color,
-            None => expected_wallpaper(x, y, width, height),
         }
     }
     fn packet(dx: i16, screen_dy: i16, left: bool) -> bool {
@@ -11525,43 +11323,43 @@ fn stage20_12_self_test() -> bool {
     // oracle independent of shell-private layout helpers.
     let top = height - 24;
     let middle = height / 2;
-    let line = |y0: i32, text: &str| {
-        let x0 = (width - crate::font::text_width(text) as i32) / 2;
-        let mut mask = Surface::new(width as usize, 7);
-        let bounds = mask.bounds();
-        mask.fill_rect(bounds, UNSET);
-        mask.draw_text(x0, 0, text, WHITE);
-        (y0..y0 + 7).all(|y| {
-            (0..width).all(|x| {
-                // The sign-in content sits on a frosted card over the
-                // projected wallpaper. Verify the independently rendered
-                // glyph mask here; the interaction and identity-state
-                // assertions below verify the complete authentication path.
-                mask.pixel(x, y - y0) != Some(WHITE) || compositor::pixel(x, y) == Ok(WHITE)
-            })
-        })
-    };
-    let text_at = |x0: i32, y0: i32, text: &str| {
+    use libwoven::design_system::{SemanticPalette, TypeRole};
+    let palette = SemanticPalette::DARK;
+    let glyphs_at = |x0: i32, y0: i32, text: &str, ink: u32, rows: i32| {
         let width = crate::font::text_width(text) as i32;
         let mut mask = Surface::new(width.max(1) as usize, 7);
         let bounds = mask.bounds();
         mask.fill_rect(bounds, UNSET);
         mask.draw_text(0, 0, text, WHITE);
-        (y0..y0 + 7).all(|y| {
+        (y0..y0 + rows).all(|y| {
             (x0..x0 + width).all(|x| {
-                mask.pixel(x - x0, y - y0) != Some(WHITE) || compositor::pixel(x, y) == Ok(WHITE)
+                mask.pixel(x - x0, y - y0) != Some(WHITE) || compositor::pixel(x, y) == Ok(ink)
             })
         })
     };
-    let sign_in = |first: &str, second: &str, prompt: &str| {
-        line(middle - 52, "Sign in")
-            && line(middle - 38, first)
-            && line(middle - 28, second)
-            && line(middle - 4, prompt)
+    let center = |text: &str| width / 2 - crate::font::text_width(text) as i32 / 2;
+    let text_at = |x, y, text| glyphs_at(x, y, text, palette.text, 7);
+    let pin_prompt =
+        |text: &str, rows| glyphs_at(center(text), middle + 26, text, palette.text_muted, rows);
+    let row = i32::from(TypeRole::Subtitle.line_height_px());
+    let account_y = |index: i32| middle - 24 + index * row;
+    let sign_in = |selected: usize, prompt: &str| {
+        text_at(center("Sign in"), middle - 56, "Sign in")
+            && ["ada", "lin"].into_iter().enumerate().all(|(index, name)| {
+                let y = account_y(index as i32);
+                let x = center(name);
+                let chosen = index == selected;
+                let ink = if chosen { palette.on_accent } else { palette.text };
+                let fill = compositor::pixel(x - 5, y + row / 2);
+                glyphs_at(x, y, name, ink, 7)
+                    && fill.is_ok_and(|color| (color == palette.accent) == chosen)
+            })
+            // The submit button overlays the bottom of the centered prompt.
+            && pin_prompt(prompt, 4)
     };
     if !step(
         "the desktop opens at the sign-in screen, ada chosen",
-        until(1000, || sign_in("> ada", "  lin", "Enter PIN")),
+        until(1000, || sign_in(0, "Enter PIN")),
     ) {
         return false;
     }
@@ -11592,7 +11390,7 @@ fn stage20_12_self_test() -> bool {
     ) {
         return false;
     }
-    let avatar_sample = (width / 2, middle - 70);
+    let avatar_sample = (width / 2 + 16, middle - 92);
     let contrast_on = keys(&[0x3e])
         && until(500, || {
             compositor::pixel(avatar_sample.0, avatar_sample.1) == Ok(rgb(255, 255, 0))
@@ -11607,16 +11405,18 @@ fn stage20_12_self_test() -> bool {
     }
     if !step(
         "pointer chooses lin",
-        move_by(0, -26) && click() && until(500, || sign_in("  ada", "> lin", "Enter PIN")),
+        move_by(0, account_y(1) - middle + row / 2)
+            && click()
+            && until(500, || sign_in(1, "Enter PIN")),
     ) {
         return false;
     }
     if !step(
         "Tab navigation cycles accounts",
         keys(&[0x0f])
-            && until(500, || sign_in("> ada", "  lin", "Enter PIN"))
+            && until(500, || sign_in(0, "Enter PIN"))
             && keys(&[0x0f])
-            && until(500, || sign_in("  ada", "> lin", "Enter PIN")),
+            && until(500, || sign_in(1, "Enter PIN")),
     ) {
         return false;
     }
@@ -11630,30 +11430,27 @@ fn stage20_12_self_test() -> bool {
     let before = failures();
     let refused = keys(&[0x02, 0x03, 0x04, 0x05, 0x1c])
         && until(PIN_CHECK_TICKS, || failures() > before)
-        && until(500, || sign_in("  ada", "> lin", "Wrong PIN"));
+        && until(500, || sign_in(1, "Wrong PIN"));
     if !step("ada's PIN is refused for lin", refused) {
         return false;
     }
     // lin's name sits left of the Quick Settings button, on the taskbar.
-    let button = (width - 54 - 5 * 20, top + 4);
+    let button = (width - 4 - (8 * crate::font::ADVANCE + 6) - 8 * 20, top + 4);
     // Left of the workspace switcher (Stage 20.13), itself 6 left of the
     // Quick Settings button.
     let name_x = button.0 - 6 - (4 * 14 - 2) - 6 - crate::font::text_width("lin") as i32;
     let name_shown = || {
-        // Production chrome uses the antialiased system face, so glyph-edge
-        // pixels are blends rather than the kernel bitmap font's pure white.
-        // This region is reserved for the account name and otherwise contains
-        // only the flat taskbar fill.
-        let taskbar = |x, y| blend_pixel(TASKBAR, wallpaper(x, y, height), 216);
-        compositor::pixel(name_x - 2, top + 12) == Ok(taskbar(name_x - 2, top + 12))
-            && (top + 9..top + 18).any(|y| {
-                (name_x..name_x + crate::font::text_width("lin") as i32)
-                    .any(|x| compositor::pixel(x, y) != Ok(taskbar(x, y)))
-            })
+        glyphs_at(
+            name_x,
+            top + (24 - crate::font::WIDTH as i32) / 2,
+            "lin",
+            rgb(243, 246, 251),
+            7,
+        )
     };
     // A successful verification clears lin's recorded failures.
     let signed_in = keys(&[0x0a, 0x09, 0x08, 0x07])
-        && move_by(0, 65)
+        && move_by(0, middle + 39 - account_y(1) - row / 2)
         && click()
         && until(PIN_CHECK_TICKS, || failures() == 0)
         && until(1000, name_shown);
@@ -11684,11 +11481,10 @@ fn stage20_12_self_test() -> bool {
         return false;
     }
 
-    // Lock through Quick Settings: the lock screen wants lin's PIN. The
-    // twelve-row panel (title plus eleven actions) opens above the taskbar;
-    // action row 5 is "Lock screen".
-    let panel_y = top - 2 - (12 * 14 + 2);
-    let lock_row = (width - 4 - 164 + 28, panel_y + 1 + (1 + 5) * 14 + 7);
+    // The panel ends eight pixels above the taskbar. The footer reserves
+    // 40 px plus 12 px of padding; buttons are centered 20 px into it.
+    let footer_y = top - 8 - 40 - 12 + 20;
+    let lock_row = (width - 8 - 12 - 54 - 6 - 58 - 6 - 20, footer_y);
     // Use the public absolute-pointer path for deterministic bottom-edge
     // selection; the relative PS/2 path above remains covered by account
     // selection and the graphical submit button.
@@ -11696,7 +11492,13 @@ fn stage20_12_self_test() -> bool {
         && until(500, || !woven_input::pending(shell.as_u64()))
         && click_at(lock_row.0, lock_row.1, width, height)
         && until(1000, || {
-            line(middle - 34, "Locked") && line(middle - 4, "Enter PIN")
+            glyphs_at(
+                center("Locked"),
+                middle - 60,
+                "Locked",
+                palette.text_muted,
+                7,
+            ) && pin_prompt("Enter PIN", 7)
         });
     if !step(
         "lock suspends inherited session authority",
@@ -11709,7 +11511,7 @@ fn stage20_12_self_test() -> bool {
     let lock_checks = locked
         && keys(&[0x02, 0x03, 0x04, 0x05, 0x1c])
         && until(PIN_CHECK_TICKS, || failures() > 0)
-        && until(500, || line(middle - 4, "Wrong PIN"))
+        && until(500, || pin_prompt("Wrong PIN", 7))
         && keys(&[0x0a, 0x09, 0x08, 0x07, 0x1c])
         && until(PIN_CHECK_TICKS, || failures() == 0)
         && until(1000, name_shown);
@@ -11727,14 +11529,13 @@ fn stage20_12_self_test() -> bool {
         return false;
     }
 
-    // Log out through Quick Settings. Row 7 is the new session-termination
-    // action. The child must lose its identity immediately and complete
-    // scheduler-owned teardown before another account can use the desktop.
-    let logout_row = (width - 4 - 164 + 28, panel_y + 1 + (1 + 7) * 14 + 7);
+    // Sign out through the left footer button. The child must lose its
+    // identity and tear down before another account can use the desktop.
+    let logout_row = (width - 8 - 360 + 12 + 32, footer_y);
     let logged_out = click_at(button.0 + 8, button.1 + 8, width, height)
         && until(500, || !woven_input::pending(shell.as_u64()))
         && click_at(logout_row.0, logout_row.1, width, height)
-        && until(1000, || sign_in("> ada", "  lin", "Enter PIN"));
+        && until(1000, || sign_in(0, "Enter PIN"));
     if !step("logout returns to account selection", logged_out) {
         return false;
     }
@@ -11767,7 +11568,7 @@ fn stage20_12_self_test() -> bool {
     let second_logout = click_at(button.0 + 8, button.1 + 8, width, height)
         && until(500, || !woven_input::pending(shell.as_u64()))
         && click_at(logout_row.0, logout_row.1, width, height)
-        && until(1000, || sign_in("> ada", "  lin", "Enter PIN"));
+        && until(1000, || sign_in(0, "Enter PIN"));
     if !step(
         "a second logout revokes the fresh session and resets sign-in",
         second_logout

@@ -1,5 +1,15 @@
 # Stage status
 
+## Stage 20.12 current sign-in and Quick Settings UI - 2026-11-30
+
+The gate checks the selected account pill and both account labels, pointer
+and Tab selection, high contrast, and the current PIN prompt and Lock control.
+Quick Settings exposes Sign out and prioritizes footer controls on short displays.
+The full Stage 20.12 guest journey passes on 1/2/4 CPUs, including both
+session cycles, inherited authority, child teardown, and compositor release.
+Workspace tests and host, Stage 20.12 kernel, and shell Clippy pass.
+Evidence: `audit-artifacts/stage20-12-current-highlights-20261130`.
+
 ## Stage 20.12 embedded-shell preflight - 2026-11-30
 
 Stage 20.12 passes its embedded WovenShell bytes directly to the kernel ELF

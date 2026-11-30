@@ -4,6 +4,15 @@ Generated from historical stage-audit records on 2026-10-25. Each source path is
 
 ---
 
+## Stage 20.12 sign-in highlights and session controls - 2026-11-30
+
+The independent framebuffer check follows the selected-account pill, label
+ink and current login controls. Clicks select the visible account rows.
+Quick Settings restores authenticated Sign out and honors visible footer
+controls over overlapping grid cells. The guest passes its full sign-in,
+lock, unlock, two sign-out cycles, and compositor-release journey at 1/2/4
+CPUs. Serial and QEMU logs: `audit-artifacts/stage20-12-current-highlights-20261130`.
+
 ## Stage 20.12 embedded shell preflight - 2026-11-30
 
 Stage 20.12 boots its embedded 267,576-byte shell directly through the

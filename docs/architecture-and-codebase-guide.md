@@ -5523,6 +5523,12 @@ ordinary VFS per-file bound applies to shell fixtures installed as VFS
 files. Stage 20.12 checks the embedded file before build and relies on the
 kernel ELF loader to validate and map it.
 
+Account rows use the sign-in subtitle line height for both rendering and
+pointer selection. Stage 20.12 checks the selected pill fill and glyph colors
+on both account rows. Quick Settings shows Sign out for an authenticated
+session and sends it through the existing kernel-backed logout path. Footer
+controls take hit-testing priority over overlapping grid cells on short displays.
+
 WovenShell invalidates the account card for account selection and displayed
 date changes. PIN edits invalidate the prompt and masked-dot strip. The lock
 renderer clips composition to each damaged rectangle, including cursor bounds.
