@@ -1,12 +1,55 @@
 # Stage status
 
+## Package manager and update system gates restored - 2026-11-30 - ACCEPTED (BOUNDED SOFTWARE/QEMU)
+
+The package/update implementation was already substantial: WPKG v1 format and
+signature, WSTC v2 catalog with journaled install/remove/rollback/recovery, the
+Ring-3 `woven.package` and `woven.update` brokers, syscall 217/239, dual-copy
+WUAB records and atomic slot+record staging all exist. This increment closed
+the concrete release-chain defect and refreshed evidence, rather than
+reimplementing those subsystems.
+
+`scripts/test-stage22-5-package-transactions.py` had a merge-regression: a
+duplicate WPKG invocation with a stray `--` argument, and a reference to an
+undefined `package_env`. It is now a single correct invocation using the
+packager's own `wpkg_env`. The stale `tools/wupd-packager/README.md` claim that
+the privileged update service was "not-yet-complete" was corrected to describe
+the implemented service and the genuinely open bootloader/power-loss/slot-size
+work. Applied the pending rustfmt fix in `kernel/src/update_service.rs`.
+
+Fresh evidence at 1/2/4 CPUs, all PASS with exit 33 and required markers:
+Stage 22.5 package transactions (the previously broken release-chain gate),
+21.1 packages, 21.6 store, 22.3 package broker, 27.1 A/B rollback, 27.2 durable
+update records, and 27.5 recovery. Host package contracts 13/13, workspace
+tests, all-targets Clippy, and the serialized `RUN-STAGE10.7.ps1` chain pass.
+
+Still open (not claimed): production boot-target/WUAB handoff and real
+three-strike attempts outside test cfg, production-sized (>4 KiB) update slots,
+catalog list/query and batch-install wiring, userspace boot lifecycle commands,
+destructive recovery, production signing custody, physical media/power-loss,
+and independent review.
+
 ## Flat wallpaper render tuning
 
 Flat desktop and login tiles reuse two weave colors per scanline. This
 preserves the existing gradient, tint, theme and dimming formulas and keeps
 the projected 3D path. Release shell Clippy, the Canvas coordinate test and
-the ten desktop harness unit tests pass. The QEMU lane is in use, so fresh
-framebuffer comparisons and performance measurements are pending.
+the ten desktop harness unit tests pass. A host comparison of the original
+and tuned raster paths found zero differing pixels across five cases.
+Median 1280×800 wallpaper raster time was 10.5819 → 1.5336 ms for the
+desktop and 1.9568 → 1.4963 ms for sign-in. The source and raw measurements
+are in `audit-artifacts/wallpaper-comparison-20261130`.
+
+The matching 2-CPU WHPX/VirtIO-VGA desktop qualification pair passed with
+per-pixel baseline shading and with scanline shading plus off-taskbar tile
+culling. Initial shell composition took 46 → 4 guest ticks. Active
+repaint-plus-present median was 445 → 400 ms, P95 870 → 700 ms (30 samples
+each). Host post-sign-in frame readiness was 467 → 212 ms. The sign-in
+capture matched all pixels. Nine other captures differed only in the clock
+digit region. The two Settings captures also differed inside that app.
+One run per variant, with mixed host app-timing changes. Frames, timing and
+comparison are under `audit-artifacts/wallpaper-guest-20261130-{before,after}`
+and `audit-artifacts/wallpaper-guest-compare-20261130`.
 
 ## Desktop clock polling and identity hardening
 
