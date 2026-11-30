@@ -12310,3 +12310,30 @@ UEFI bootloader successfully with nested `--offline`. Offline policy,
 assertions and timeouts are unchanged. No QEMU chain was started locally while
 other owners used the serialized lane. Stage 29 native classification remains
 Tier 2 with zero native passes.
+
+## Codex - current interactive desktop session
+
+Launching the current hardware-demo build at the owner's request. Preflight
+found no QEMU, Cargo or rustc process. The interactive VM uses the desktop
+launcher with a private boot snapshot and unique logs. Keep the serialized
+QEMU lane clear until the interactive VM closes.
+
+## Codex - desktop clock and identity review
+
+Working in WovenShell clock sampling and kernel identity syscall/session code.
+The current interactive QEMU lane remains reserved. Host and compile checks
+only while that VM is active.
+
+Clock sampling, PIN buffer zeroization and binding-slot publication and
+retirement fixes are in the working tree. Warning-denying host, identity
+feature and shell Clippy passed. QEMU was occupied by another run, so fresh
+desktop and SMP identity acceptance remain pending. Source reservation released.
+
+## Codex - flat wallpaper render tuning
+
+Working in WovenShell wallpaper composition. Preserve the existing theme,
+pixel output, and projected 3D wallpaper path. Check QEMU lane before testing.
+
+Flat scanline shade reuse implemented. Shell Clippy, the Canvas coordinate
+test and desktop harness unit tests pass. Another QEMU run occupies the lane.
+Framebuffer and timing acceptance remain open. Source reservation released.

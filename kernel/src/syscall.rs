@@ -4,7 +4,7 @@ use core::{
 };
 
 use crate::config::{MAX_IO_SIZE, MAX_PATH_SIZE};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 global_asm!(
     ".global wovenhat_syscall_entry",
@@ -4292,7 +4292,7 @@ fn sys_accounts_change_pin(user_buffer: u64, length: u64) -> u64 {
         crate::audit::record(actor, crate::audit::Action::AccountChangePin, 0, false);
         return SYSCALL_ERROR;
     }
-    let mut buffer = [0u8; MAX_BUFFER];
+    let mut buffer = Zeroizing::new([0u8; MAX_BUFFER]);
     if crate::paging::copy_from_current_user(user_buffer, &mut buffer[..length]).is_err() {
         crate::audit::record(actor, crate::audit::Action::AccountChangePin, 0, false);
         return SYSCALL_ERROR;
@@ -4339,7 +4339,7 @@ fn sys_identity_open(user_buffer: u64, length: u64) -> u64 {
     if length == 0 || length > MAX_BUFFER {
         return SYSCALL_ERROR;
     }
-    let mut buffer = [0u8; MAX_BUFFER];
+    let mut buffer = Zeroizing::new([0u8; MAX_BUFFER]);
     if crate::paging::copy_from_current_user(user_buffer, &mut buffer[..length]).is_err() {
         return SYSCALL_ERROR;
     }
@@ -4389,7 +4389,7 @@ fn sys_identity_password_action(session: u64, user_buffer: u64, length: u64, ele
     if length == 0 || length > MAX_BUFFER {
         return SYSCALL_ERROR;
     }
-    let mut buffer = [0u8; MAX_BUFFER];
+    let mut buffer = Zeroizing::new([0u8; MAX_BUFFER]);
     if crate::paging::copy_from_current_user(user_buffer, &mut buffer[..length]).is_err() {
         return SYSCALL_ERROR;
     }

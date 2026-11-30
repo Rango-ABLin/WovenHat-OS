@@ -5529,6 +5529,16 @@ on both account rows. Quick Settings shows Sign out for an authenticated
 session and sends it through the existing kernel-backed logout path. Footer
 controls take hit-testing priority over overlapping grid cells on short displays.
 
+Flat wallpaper tiles reuse the two weave colors computed for each scanline.
+The login tile applies dimming to those two colors before painting. The 3D
+path still evaluates the wallpaper at projected source coordinates.
+
+The shell samples the RTC once per second for the date or minutes and at
+the quarter-second frame cadence when the desktop shows seconds. Rendering
+animations can continue between clock samples. Kernel identity syscalls wipe
+their copied PIN inputs on return. Session creation publishes each binding
+under the binding guard while the authority remains locked (rank 4 then 5).
+
 WovenShell invalidates the account card for account selection and displayed
 date changes. PIN edits invalidate the prompt and masked-dot strip. The lock
 renderer clips composition to each damaged rectangle, including cursor bounds.

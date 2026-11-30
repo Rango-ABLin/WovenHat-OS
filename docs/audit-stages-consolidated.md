@@ -4,6 +4,21 @@ Generated from historical stage-audit records on 2026-10-25. Each source path is
 
 ---
 
+## Desktop clock and identity review
+
+The interactive WHPX serial trace contains 48 recompose samples, including
+idle samples. The nearest-rank P95 was 384 guest ticks and the maximum was
+1,456 ticks. The samples mix workflows and do not isolate a cause.
+WovenShell now separates RTC polling from its animation cadence.
+
+Identity review found non-atomic binding-slot publication and copied PINs
+left in kernel syscall frames. Binding insertion now selects and fills a
+slot under the same guard, retirement checks the owner and session before
+clearing a slot, and PIN input arrays wipe on every scope exit.
+Further review should cover lockout accounting under concurrent
+requests, owner teardown during authentication, and moving expensive
+credential verification outside the IRQ-disabled authority section.
+
 ## Stage 20.12 sign-in highlights and session controls - 2026-11-30
 
 The independent framebuffer check follows the selected-account pill, label

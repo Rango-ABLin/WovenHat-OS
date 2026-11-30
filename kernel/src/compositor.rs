@@ -1468,8 +1468,20 @@ pub fn presentation_self_test() -> bool {
         })
     }
 
+    // This sequence asserts exact damage counts from consecutive presents.
+    // Frame pacing would legitimately return Ok(0) for the second present, so
+    // disable it for the deterministic sequence and restore it on every exit.
+    struct PacingGuard(u32);
+    impl Drop for PacingGuard {
+        fn drop(&mut self) {
+            set_swap_interval(self.0);
+        }
+    }
+    let previous_swap_interval = swap_interval();
     reset();
     init(DEFAULT_WIDTH, DEFAULT_HEIGHT);
+    let _pacing_guard = PacingGuard(previous_swap_interval);
+    set_swap_interval(0);
 
     let Some((screen_width, screen_height)) =
         crate::terminal::with_framebuffer(|_, info| (info.width, info.height))
@@ -1564,6 +1576,7 @@ pub fn presentation_self_test() -> bool {
 
     user_graphics::release_owner(owner);
     reset();
+    set_swap_interval(previous_swap_interval);
     true
 }
 

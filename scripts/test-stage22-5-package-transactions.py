@@ -73,26 +73,8 @@ def main() -> int:
         Path(wpkg_env["CARGO_TARGET_DIR"]) / "debug"
         / ("wovenhat-wpkg-packager.exe" if os.name == "nt" else "wovenhat-wpkg-packager")
     )
-    subprocess.run(
-        [
-            str(packager_binary),
-            "--",
-            str(elf),
-            str(fixture),
-            "--name",
-            "fixture",
-            "--version",
-            "1",
-        ],
-        cwd=root,
-        env=wpkg_env,
-        check=True,
-    )
-    host_binary = Path(package_env["CARGO_TARGET_DIR"]) / "debug" / (
-        "wovenhat-wpkg-packager.exe" if os.name == "nt" else "wovenhat-wpkg-packager"
-    )
     packager_command = [
-        str(host_binary),
+        str(packager_binary),
         str(elf),
         str(fixture),
         "--name",
@@ -106,7 +88,7 @@ def main() -> int:
         packager = subprocess.run(
             packager_command,
             cwd=root,
-            env=package_env,
+            env=wpkg_env,
             stdout=log,
             stderr=subprocess.STDOUT,
             check=False,

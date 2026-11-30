@@ -1,5 +1,21 @@
 # Stage status
 
+## Flat wallpaper render tuning
+
+Flat desktop and login tiles reuse two weave colors per scanline. This
+preserves the existing gradient, tint, theme and dimming formulas and keeps
+the projected 3D path. Release shell Clippy, the Canvas coordinate test and
+the ten desktop harness unit tests pass. The QEMU lane is in use, so fresh
+framebuffer comparisons and performance measurements are pending.
+
+## Desktop clock polling and identity hardening
+
+The shell reads the hardware clock on a bounded cadence independent of
+animation. Identity binding publication and retirement are guarded against
+slot reuse. PIN syscall buffers wipe on scope exit. Workspace tests and
+host and feature lint checks passed. Fresh desktop timing and SMP identity acceptance remain open
+while another QEMU run occupies the shared lane.
+
 ## Stage 20.12 current sign-in and Quick Settings UI - 2026-11-30
 
 The gate checks the selected account pill and both account labels, pointer

@@ -367,11 +367,6 @@ pub(crate) fn release_owner(owner: u64) {
 
 pub(crate) fn open(owner: u64, name: &[u8], password: &[u8]) -> Result<SessionId, Error> {
     check_lockout(name)?;
-    let binding_slot = BINDINGS
-        .lock()
-        .iter()
-        .position(Option::is_none)
-        .ok_or(Error::Full)?;
     let (session, view) = {
         let mut authority = AUTHORITY.lock();
         let authority = authority.as_mut().ok_or(Error::NotReady)?;
@@ -393,10 +388,19 @@ pub(crate) fn open(owner: u64, name: &[u8], password: &[u8]) -> Result<SessionId
             Err(error) => return Err(Error::Identity(error)),
         };
         let view = authority.view(session).map_err(Error::Identity)?;
+        {
+            // Publish before releasing the authority. Select and fill the
+            // slot under one guard so concurrent opens cannot reuse it.
+            let mut bindings = BINDINGS.lock();
+            let Some(slot) = bindings.iter_mut().find(|slot| slot.is_none()) else {
+                authority.close_session(session).map_err(Error::Identity)?;
+                return Err(Error::Full);
+            };
+            *slot = Some(binding(session, owner, name));
+        }
         (session, view)
     };
     clear_failures(name);
-    BINDINGS.lock()[binding_slot] = Some(binding(session, owner, name));
     if apply_view(owner, view).is_err() {
         let _ = close(owner, session);
         return Err(Error::Task);
@@ -476,7 +480,12 @@ pub(crate) fn close(owner: u64, session: SessionId) -> Result<(), Error> {
             .close_session(session)
             .map_err(Error::Identity)?;
     }
-    BINDINGS.lock()[slot] = None;
+    {
+        let mut bindings = BINDINGS.lock();
+        if bindings[slot].is_some_and(|entry| entry.session == session && entry.owner == owner) {
+            bindings[slot] = None;
+        }
+    }
     if crate::task::current_process_id() != owner
         || !crate::task::set_current_identity(crate::task::Credentials::USERSPACE, None, false)
     {

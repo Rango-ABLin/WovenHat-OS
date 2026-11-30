@@ -52,6 +52,28 @@ def firmware_drive_args(firmware, firmware_vars, out):
     return drives
 
 
+def qemu_command(qemu, firmware, firmware_vars, out, mode, cpus, image):
+    """Assemble the complete QEMU command, including exactly one VARS drive."""
+    serial = out / 'serial.log'
+    command = [str(qemu), '-accel', 'tcg,tb-size=128', '-machine',
+               'pc' if mode == 'absent' else 'q35', '-m', '4G', '-smp', str(cpus),
+               '-display', 'none', '-serial', f'file:{serial}', '-no-reboot',
+               '-device', 'isa-debug-exit,iobase=0xf4,iosize=0x04',
+               *firmware_drive_args(firmware, firmware_vars, out),
+               '-drive', f'if=none,id=boot,format=raw,readonly=on,file={image}',
+               '-device', 'virtio-blk-pci,drive=boot,bootindex=1']
+    if mode in ('devices', 'production', 'restart'):
+        command += ['-drive', f'if=none,id=nvme0,format=raw,file={out / "nvme.img"}',
+                    '-device', 'nvme,drive=nvme0,serial=WOVENHAT1312',
+                    # q35's own AHCI controller (00:1f.2); its first port is ide.0.
+                    '-drive', f'if=none,id=sata0,format=raw,file={out / "sata.img"}',
+                    '-device', 'ide-hd,drive=sata0,bus=ide.0',
+                    '-device', 'qemu-xhci,id=xhci', '-device', 'usb-kbd,bus=xhci.0',
+                    '-audiodev', 'none,id=wh_audio', '-device', 'intel-hda,id=hda',
+                    '-device', 'hda-duplex,bus=hda.0,audiodev=wh_audio']
+    return command
+
+
 def outcomes(log):
     """The first bring-up's outcome per driver (the gate runs it twice)."""
     seen = {}
@@ -76,10 +98,6 @@ def main():
         parser.error('QEMU and firmware files must exist')
     out = root / 'audit-artifacts' / f'stage13.12-{args.mode}-{args.cpus}cpu-{time.time_ns()}'
     out.mkdir(parents=True)
-    vars_copy = None
-    if args.firmware_vars is not None:
-        vars_copy = out / 'OVMF_VARS.fd'
-        shutil.copyfile(args.firmware_vars, vars_copy)
     production = args.mode == 'production'
     build_command = ['cargo', 'run', '--quiet']
     if args.mode == 'restart':
@@ -92,27 +110,12 @@ def main():
         print(build.stderr, file=sys.stderr)
         return 1
     serial = out / 'serial.log'
-    machine = 'pc' if args.mode == 'absent' else 'q35'
-    command = [str(qemu), '-accel', 'tcg,tb-size=128', '-machine', machine, '-m', '4G', '-smp', str(args.cpus),
-               '-display', 'none', '-serial', f'file:{serial}', '-no-reboot',
-               '-device', 'isa-debug-exit,iobase=0xf4,iosize=0x04',
-               *firmware_drive_args(firmware, args.firmware_vars, out),
-               '-drive', f'if=none,id=boot,format=raw,readonly=on,file={build.stdout.strip()}',
-               '-device', 'virtio-blk-pci,drive=boot,bootindex=1']
-    if vars_copy is not None:
-        command += ['-drive', f'if=pflash,unit=1,format=raw,file={vars_copy}']
+    command = qemu_command(qemu, firmware, args.firmware_vars, out, args.mode,
+                           args.cpus, Path(build.stdout.strip()))
     if args.mode in ('devices', 'production', 'restart'):
         for name in ('nvme', 'sata'):
             with (out / f'{name}.img').open('wb') as image:
                 image.truncate(16 * 1024 * 1024)
-        command += ['-drive', f'if=none,id=nvme0,format=raw,file={out / "nvme.img"}',
-                    '-device', 'nvme,drive=nvme0,serial=WOVENHAT1312',
-                    # q35's own AHCI controller (00:1f.2); its first port is ide.0.
-                    '-drive', f'if=none,id=sata0,format=raw,file={out / "sata.img"}',
-                    '-device', 'ide-hd,drive=sata0,bus=ide.0',
-                    '-device', 'qemu-xhci,id=xhci', '-device', 'usb-kbd,bus=xhci.0',
-                    '-audiodev', 'none,id=wh_audio', '-device', 'intel-hda,id=hda',
-                    '-device', 'hda-duplex,bus=hda.0,audiodev=wh_audio']
     flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
     errors = []
     with (out / 'qemu.log').open('w') as output:

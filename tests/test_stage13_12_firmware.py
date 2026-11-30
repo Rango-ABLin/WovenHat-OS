@@ -52,6 +52,31 @@ class Stage1312FirmwareTests(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 DRIVERS.firmware_drive_args(root / "CODE.fd", root / "missing.fd", root)
 
+    def test_assembled_command_has_exactly_one_writable_vars_drive(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            code, template, out = root / "CODE.fd", root / "VARS.fd", root / "run"
+            code.write_bytes(b"code")
+            template.write_bytes(b"original-vars")
+            out.mkdir()
+            command = DRIVERS.qemu_command(
+                root / "qemu-system-x86_64", code, template, out, "restart", 1,
+                root / "boot.img",
+            )
+            vars_drives = [
+                arg for arg in command
+                if arg.startswith("if=pflash,unit=1,")
+            ]
+            code_drives = [
+                arg for arg in command
+                if arg.startswith("if=pflash,unit=0,")
+            ]
+            self.assertEqual(len(vars_drives), 1)
+            self.assertEqual(len(code_drives), 1)
+            self.assertIn(str(out / "OVMF_VARS.fd"), vars_drives[0])
+            self.assertNotIn("readonly=on", vars_drives[0])
+            self.assertEqual(template.read_bytes(), b"original-vars")
+
     def test_cli_documents_release_firmware_vars_option(self):
         result = subprocess.run(
             [sys.executable, str(SCRIPT), "--help"],

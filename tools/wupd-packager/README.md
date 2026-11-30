@@ -11,6 +11,9 @@ are present. Release runs must set `WOVENHAT_APP_RELEASE_MODE=1`,
 `WOVENHAT_APP_TRUSTED_PUBLIC_KEY_HEX`; mismatches fail closed.
 
 This tool produces a signed candidate only. It does not install an image,
-select a boot slot, persist update state, or perform rollback. Those remain
-the responsibility of the not-yet-complete privileged update service and boot
-integration.
+select a boot slot, persist update state, or perform rollback. The privileged
+update service is implemented: it verifies the WUPD envelope, atomically
+commits the staged slot bytes with the alternate WUAB record, and exposes
+stage/activate/boot-succeeded/boot-failed/query over syscall 239 and the
+`woven.update` IPC broker. Bootloader consumption of the WUAB record, physical
+power-loss recovery and production-sized slot images remain open.

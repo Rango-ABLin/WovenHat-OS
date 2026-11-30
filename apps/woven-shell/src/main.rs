@@ -404,28 +404,50 @@ fn log(parts: &[&[u8]]) {
 /// gradient with a basket-weave texture over it, alternating faint diagonal
 /// light and dark bands at the `WEAVE_PITCH` interval.
 fn wallpaper(x: i32, y: i32, height: i32) -> u32 {
-    let span = (height - 1).max(1);
-    let t = (y.clamp(0, span) * 255 / span) as u8;
-    let base = if high_contrast() {
-        0
-    } else {
-        blend(WALLPAPER_BOTTOM, WALLPAPER_TOP, t)
-    };
-    let band = ((x + y) / WEAVE_PITCH) % 2 == 0;
-    let tint = if band { WEAVE } else { WEAVE_SHADE };
-    blend(tint, base, WEAVE_TINT_OPACITY)
+    weave_color(wallpaper_base(y, height, high_contrast()), weave_band(x, y))
 }
 
 /// The login wallpaper remains decorative and theme-neutral. High contrast
 /// applies to the opaque login card and controls, so toggling it needs only a
 /// bounded card repaint rather than a full framebuffer transition.
 fn login_wallpaper(x: i32, y: i32, height: i32) -> u32 {
+    weave_color(wallpaper_base(y, height, false), weave_band(x, y))
+}
+
+fn wallpaper_base(y: i32, height: i32, contrast: bool) -> u32 {
+    if contrast {
+        return 0;
+    }
     let span = (height - 1).max(1);
     let t = (y.clamp(0, span) * 255 / span) as u8;
-    let base = blend(WALLPAPER_BOTTOM, WALLPAPER_TOP, t);
-    let band = ((x + y) / WEAVE_PITCH) % 2 == 0;
-    let tint = if band { WEAVE } else { WEAVE_SHADE };
+    blend(WALLPAPER_BOTTOM, WALLPAPER_TOP, t)
+}
+
+fn weave_band(x: i32, y: i32) -> usize {
+    usize::from(((x + y) / WEAVE_PITCH) % 2 != 0)
+}
+
+fn weave_color(base: u32, band: usize) -> u32 {
+    let tint = if band == 0 { WEAVE } else { WEAVE_SHADE };
     blend(tint, base, WEAVE_TINT_OPACITY)
+}
+
+/// Flat tiles visit each scanline in order. Compute its two weave colors
+/// once and reuse them for all pixels, including tiles clipped to damage.
+fn shade_flat_wallpaper(canvas: &mut Canvas<'_>, height: i32, contrast: bool, dimmed: bool) {
+    let mut previous_y = None;
+    let mut colors = [0; 2];
+    canvas.shade(|x, y| {
+        if previous_y != Some(y) {
+            let base = wallpaper_base(y, height, contrast);
+            colors = [weave_color(base, 0), weave_color(base, 1)];
+            if dimmed {
+                colors = colors.map(|color| blend(rgb(0, 0, 0), color, LOCK_DIM));
+            }
+            previous_y = Some(y);
+        }
+        colors[weave_band(x, y)]
+    });
 }
 
 /// Clock text for `time`: `HH:MM`, or `HH:MM:SS` with `seconds`, and dashes
@@ -778,6 +800,7 @@ struct Desktop {
     seconds: bool,
     /// The time on screen, `None` if the clock could not be read.
     time: Option<DateTime>,
+    clock_next_sample: u64,
     windows: [Option<Window>; MAX_WINDOWS],
     /// The current workspace's window slots bottom to top; the last is
     /// focused.
@@ -931,6 +954,7 @@ impl Desktop {
         height: 0,
         seconds: false,
         time: None,
+        clock_next_sample: 0,
         windows: [None; MAX_WINDOWS],
         stack: [0; MAX_WINDOWS],
         stacked: 0,
@@ -1701,7 +1725,14 @@ impl Desktop {
     /// The desktop background: the wallpaper.
     fn render_desktop_background(&self, canvas: &mut Canvas<'_>) {
         let height = self.height;
-        self.render_floor_3d(canvas, |x, y| wallpaper(x, y, height));
+        if self.three_d {
+            let contrast = high_contrast();
+            self.render_floor_3d(canvas, |x, y| {
+                weave_color(wallpaper_base(y, height, contrast), weave_band(x, y))
+            });
+        } else {
+            shade_flat_wallpaper(canvas, height, high_contrast(), false);
+        }
     }
 
     fn desktop_icon_area(&self, index: usize) -> Area {
@@ -2422,9 +2453,13 @@ impl Desktop {
     /// prompt, and a masked dot per digit typed, all centred.
     fn render_lock(&self, canvas: &mut Canvas<'_>) {
         let height = self.height;
-        self.render_floor_3d(canvas, |x, y| {
-            blend(rgb(0, 0, 0), login_wallpaper(x, y, height), LOCK_DIM)
-        });
+        if self.three_d {
+            self.render_floor_3d(canvas, |x, y| {
+                blend(rgb(0, 0, 0), login_wallpaper(x, y, height), LOCK_DIM)
+            });
+        } else {
+            shade_flat_wallpaper(canvas, height, false, true);
+        }
         let middle = self.height / 2;
         let catalog = shell_catalog(self.language);
         // The sign-in pilot consumes the shared design system directly: one
@@ -5858,21 +5893,31 @@ impl Desktop {
                 }
             }
         }
-        let time = libwoven::clock().ok();
-        if self.locked && self.mode == LockMode::SignIn {
-            if date_text(time) != date_text(self.time) {
-                dirty = dirty.union(self.lock_card_area());
-            }
-        } else if clock_text(time, self.seconds && !self.locked)
-            != clock_text(self.time, self.seconds && !self.locked)
-        {
-            dirty = dirty.union(if self.locked {
-                self.lock_card_area()
+        if now >= self.clock_next_sample {
+            let seconds = self.seconds && !self.locked;
+            // Animation frames do not need an RTC read. Keep quarter-second
+            // sampling for a clock with seconds and one-second sampling otherwise.
+            let period = if seconds {
+                FRAME_PERIOD
             } else {
-                self.clock_area()
-            });
+                libwoven::time::TICKS_PER_SECOND
+            };
+            self.clock_next_sample = now.saturating_add(period);
+            let time = libwoven::clock().ok();
+            let changed = if self.locked && self.mode == LockMode::SignIn {
+                date_text(time) != date_text(self.time)
+            } else {
+                clock_text(time, seconds) != clock_text(self.time, seconds)
+            };
+            if changed {
+                dirty = dirty.union(if self.locked {
+                    self.lock_card_area()
+                } else {
+                    self.clock_area()
+                });
+            }
+            self.time = time;
         }
-        self.time = time;
         if self
             .toast
             .as_ref()

@@ -131,7 +131,10 @@ pub fn stage_package(package: &[u8], now: u64) -> Result<usize, Error> {
     crate::wfs::write_vfs_paths_atomic(
         &[
             (UPDATE_SLOT_PATHS[slot], candidate.image),
-            (crate::update::UPDATE_RECORD_PATHS[1 - snapshot.copy], &record),
+            (
+                crate::update::UPDATE_RECORD_PATHS[1 - snapshot.copy],
+                &record,
+            ),
         ],
         now,
     )
