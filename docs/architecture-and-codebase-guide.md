@@ -5527,6 +5527,11 @@ After a nonempty lease-holder present succeeds, the compositor records a
 guest software completion tick under its state guard. That timestamp is
 distinct from physical scanout, which is unavailable in this interface.
 
+VirtIO automatic recovery permits one reprobe per attachment. Failure
+after that budget switches to the firmware framebuffer and expands damage
+to the whole surface. Old DMA allocations stay reserved until a safe
+device-quiescence and reclamation contract is available.
+
 Account rows use the sign-in subtitle line height for both rendering and
 pointer selection. Stage 20.12 checks the selected pill fill and glyph colors
 on both account rows. Quick Settings shows Sign out for an authenticated

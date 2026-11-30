@@ -12371,3 +12371,12 @@ Final Stage 19.14 and fault-injected VirtIO recovery at 1/2/4 CPUs passed.
 All six WHPX desktop rows passed. The Settings differences were live time
 digits. Release glyph-cache timing, workspace tests and Clippy pass.
 Remaining device lifecycle and telemetry limits are in stage status. QEMU lane released.
+
+## Codex - G0 bounded VirtIO recovery
+
+Working in compositor presentation recovery; reserving serialized QEMU
+validation. DMA ownership and device hotplug remain separate boundaries.
+
+Two-injection recovery and normal scanout pixels pass on 1/2/4 CPUs.
+Workspace tests and recovery-feature/all-target Clippy pass.
+QEMU lane released. G0 stays partial.

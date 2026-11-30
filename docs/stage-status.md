@@ -1,5 +1,29 @@
 # Stage status
 
+## G0 follow-up: bounded VirtIO automatic recovery
+
+Automatic presentation recovery now permits one rebuild per GPU
+attachment. A failed retry or subsequent presentation failure switches to
+the existing firmware framebuffer path and invalidates the whole surface.
+This stops repeated automatic DMA allocation while the allocator retains
+the old pages. It does not reclaim DMA pages or qualify device detach.
+
+The recovery gate now requires a nonempty GPU present after the first
+injected failure and a nonempty framebuffer write with the GPU output
+detached from the compositor on the second. It passes on 1/2/4 CPUs:
+`audit-artifacts/stage20.14s-1cpu-1796040352546406200`,
+`stage20.14s-2cpu-1796040390291178600`, and
+`stage20.14s-4cpu-1796040417941479800`.
+
+The separate normal single-output pixel gate passes on 1/2/4 CPUs
+(`stage20.14s-1cpu-1796040474031981600`,
+`stage20.14s-2cpu-1796040616865123700`,
+`stage20.14s-4cpu-1796040640272418600`). Workspace tests and
+warning-denying host and recovery-feature Clippy pass. G0 remains partial.
+The xHCI input worker still discards non-transfer events. A guest unplug
+and reconnect gate needs port-state handling, safe endpoint retirement and
+re-enumeration. GPU device detach and safe DMA reclamation are also open.
+
 ## G0 follow-up: scaled presentation, glyph timing and frame evidence
 
 Stage 19.14 now waits for the existing software pacing deadline before

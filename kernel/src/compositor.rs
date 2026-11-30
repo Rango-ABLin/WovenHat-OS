@@ -127,6 +127,12 @@ struct State {
         feature = "stage20-14b-test"
     ))]
     gpu: Option<GpuOutputs>,
+    #[cfg(any(
+        not(feature = "qemu-test"),
+        feature = "stage20-14-test",
+        feature = "stage20-14b-test"
+    ))]
+    gpu_recovery_attempted: bool,
 }
 
 /// The heads of a multi-scanout virtio-gpu, each `width` x `height`
@@ -170,6 +176,12 @@ impl State {
                 feature = "stage20-14b-test"
             ))]
             gpu: None,
+            #[cfg(any(
+                not(feature = "qemu-test"),
+                feature = "stage20-14-test",
+                feature = "stage20-14b-test"
+            ))]
+            gpu_recovery_attempted: false,
         };
         // A compositor without an initial fill reads as transparent-looking
         // zeros, which the test cannot distinguish from "a client blitted
@@ -501,21 +513,21 @@ fn present_state(state: &mut State) -> Result<usize, Error> {
         // A transient device/queue failure must not strand the desktop with
         // an owned but unusable scanout. Reprobe and rebuild the bounded
         // resources once, then retry the same damage without clearing it.
-        return match present_gpu(state) {
-            Ok(written) => Ok(written),
-            Err(_) => {
-                match recover_gpu_outputs_in_state(state) {
-                    Ok(()) => present_gpu(state),
-                    Err(_) => {
-                        // Keep the desktop visible if the device cannot be
-                        // reprobed: the UEFI framebuffer remains the
-                        // authoritative CPU fallback.
-                        state.gpu = None;
-                        present_framebuffer(state)
-                    }
+        if let Ok(written) = present_gpu(state) {
+            return Ok(written);
+        }
+        // Backing pages cannot yet be reclaimed. Allow one automatic
+        // rebuild per attachment, then keep using the software fallback.
+        if !state.gpu_recovery_attempted {
+            state.gpu_recovery_attempted = true;
+            if recover_gpu_outputs_in_state(state).is_ok() {
+                if let Ok(written) = present_gpu(state) {
+                    return Ok(written);
                 }
             }
-        };
+        }
+        state.gpu = None;
+        state.damage.add(state.surface.bounds());
     }
     present_framebuffer(state)
 }
@@ -672,8 +684,8 @@ fn configured_gpu_outputs(mut gpu: crate::virtio_gpu::Gpu) -> Result<GpuOutputs,
     feature = "stage20-14b-test"
 ))]
 fn recover_gpu_outputs_in_state(state: &mut State) -> Result<(), Error> {
-    // Drop the failed transport and all resource backing before probing. The
-    // next device instance owns fresh queues and fresh generation state.
+    // Discard the software handles. The DMA allocator retains the old
+    // pages; probing resets the device before configuring fresh queues.
     state.gpu = None;
     let gpu = crate::virtio_gpu::Gpu::probe().map_err(|_| Error::NoDisplay)?;
     state.gpu = Some(configured_gpu_outputs(gpu)?);
@@ -699,6 +711,7 @@ pub fn attach_gpu_outputs() -> Result<usize, Error> {
         let mut guard = STATE.lock();
         let state = guard.as_mut().ok_or(Error::NotReady)?;
         state.gpu = Some(outputs);
+        state.gpu_recovery_attempted = false;
         state.scale
     };
     rescale_to(scale, None)?;
@@ -717,10 +730,26 @@ pub fn recovery_self_test() -> bool {
         return false;
     }
     INJECT_GPU_FAILURE.store(true, Ordering::Release);
-    let recovered = present().is_ok();
+    let recovered = present().is_ok_and(|pixels| pixels > 0)
+        && STATE.lock().as_ref().is_some_and(|state| {
+            state.gpu.is_some() && state.gpu_recovery_attempted
+        });
+    {
+        let mut guard = STATE.lock();
+        let Some(state) = guard.as_mut() else {
+            return false;
+        };
+        state.next_present_tick = 0;
+        state.damage.add(state.surface.bounds());
+    }
+    INJECT_GPU_FAILURE.store(true, Ordering::Release);
+    let fell_back = present().is_ok_and(|pixels| pixels > 0)
+        && STATE.lock().as_ref().is_some_and(|state| {
+            state.gpu.is_none() && state.gpu_recovery_attempted
+        });
     deactivate_display();
     reset();
-    recovered
+    recovered && fell_back
 }
 
 /// Stage 20.14S acceptance: exercise the production compositor through a
