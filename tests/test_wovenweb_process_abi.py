@@ -25,6 +25,12 @@ class ProcessAbiContracts(unittest.TestCase):
         self.assertIn("skip(args.len()).take(env.len())", self.userspace)
         self.assertIn("let envp_null = envp + (env.len() as u64) * 8;", self.userspace)
 
+    def test_pointer_area_reserves_environment_words_and_aux_vector(self):
+        self.assertIn(
+            "let pointer_words = 1 + args.len() + 1 + env.len() + 1 + auxv.len();",
+            self.userspace,
+        )
+
     def test_only_an_explicit_loader_api_can_opt_into_environment_delivery(self):
         self.assertIn("pub fn load_elf_with_argv_env(", self.userspace)
         self.assertIn("linker::load_with_env(bytes, args, env)", self.userspace)

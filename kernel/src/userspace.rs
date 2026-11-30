@@ -4744,7 +4744,7 @@ pub fn setup_argv_env_stack(
         AT_NULL,
         0,
     ];
-    let pointer_words = 1 + args.len() + 1 + 1 + auxv.len();
+    let pointer_words = 1 + args.len() + 1 + env.len() + 1 + auxv.len();
     let pointer_bytes = pointer_words * 8;
     let mut rsp = strings_start.checked_sub(pointer_bytes as u64)?;
     rsp &= !0xfu64;
