@@ -12287,3 +12287,26 @@ account click geometry and authenticated Quick Settings Sign out action.
 Workspace tests, both focused Python harness suites, and host, feature and
 shell Clippy pass. Existing formatter drift outside this change remains.
 Full Windows preservation launcher not rerun. QEMU lane released.
+
+## OpenCode - CI repair closure (2026-11-30)
+
+Continued CI diagnosis without starting a local acceptance chain. Runs at
+`ea24d93c` and `592c7b18` exposed three real defects: missing nested UEFI
+dependency prefetch, a zero-length `PT_TLS` in the no-TLS C ABI fixture, and
+the S11.5 initial stack omitting `env.len()` from the pointer-word reservation
+after the aux vector was added. The first two were committed in `592c7b18`;
+the bounded stack fix and its static contract were committed in `4df851c0`.
+Warning-denying feature/all-target Clippy, `cargo test --workspace --locked
+--offline`, 294 Python host tests, YAML parsing and `git diff --check` pass.
+Repository-wide formatting still reports pre-existing `update_service.rs`
+drift, which is outside this repair.
+
+`desktop-compositor` still failed at `592c7b18` and `e860c933` because the
+prefetch block omitted rust-src's `library/Cargo.lock`, which pins the
+target-only `r-efi 5.3.0` needed by `-Zbuild-std`; that exact lockfile fetch is
+now added to the same prefetch step. A clean-room `CARGO_HOME` reproduction
+downloaded `r-efi 5.3.0` from that lockfile and then installed the vendored
+UEFI bootloader successfully with nested `--offline`. Offline policy,
+assertions and timeouts are unchanged. No QEMU chain was started locally while
+other owners used the serialized lane. Stage 29 native classification remains
+Tier 2 with zero native passes.

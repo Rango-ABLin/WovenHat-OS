@@ -1143,6 +1143,10 @@ jobs:
           published_lock=$(ls "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/"bootloader-x86_64-uefi-$boot_version"/Cargo.lock | head -1)
           cp "$published_lock" "$prefetch/Cargo.lock"
           cargo --config net.offline=false fetch --manifest-path "$prefetch/Cargo.toml"
+          # -Zbuild-std resolves the standard library from rust-src's own
+          # lockfile, which pins target-only crates (for example r-efi 5.3.0)
+          # that are not in the bootloader dependency graph.
+          cargo --config net.offline=false fetch --locked --manifest-path "$(rustc --print sysroot)/lib/rustlib/src/rust/library/Cargo.toml"
       - name: Install QEMU and OVMF
         run: sudo apt-get update && sudo apt-get install --yes qemu-system-x86 ovmf
       - name: Stage 17-19 display, client surface and compositor acceptance
