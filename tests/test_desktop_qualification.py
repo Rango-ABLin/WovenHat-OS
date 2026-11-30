@@ -15,6 +15,25 @@ SPEC.loader.exec_module(MODULE)
 
 
 class DesktopQualificationTests(unittest.TestCase):
+    def test_g0_frame_trace_preserves_fields_and_caps_records(self):
+        with tempfile.TemporaryDirectory() as directory:
+            serial = Path(directory) / "serial.log"
+            serial.write_text("".join(
+                f"woven-shell: g0 frame seq={seq} start_tick=20 dirty_rects=2 "
+                "dirty_area_sum=70 present_pixels=120\n"
+                for seq in range(1, 131)
+            ), encoding="utf-8")
+            trace = MODULE.phase7_metrics(serial)["g0_frame_trace"]
+            self.assertEqual(len(trace), 128)
+            self.assertEqual(trace[-1]["sequence"], 128)
+            self.assertEqual(trace[0], {
+                "sequence": 1,
+                "start_tick": 20,
+                "dirty_rectangles": 2,
+                "dirty_area_sum_pixels": 70,
+                "present_returned_pixels": 120,
+            })
+
     def test_frame_timing_summary_has_samples_and_nearest_rank_tails(self):
         summary = MODULE.frame_timing_summary([10, 20, 30, 40, 50, 60, 70, 80, 90, 100])
         self.assertEqual(summary["samples"], 10)

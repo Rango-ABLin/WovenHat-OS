@@ -12380,3 +12380,15 @@ validation. DMA ownership and device hotplug remain separate boundaries.
 Two-injection recovery and normal scanout pixels pass on 1/2/4 CPUs.
 Workspace tests and recovery-feature/all-target Clippy pass.
 QEMU lane released. G0 stays partial.
+
+## Codex - G0 VirtIO reset acknowledgement
+
+Checking reset acknowledgement in the GPU transport. No DMA pages are
+returned to the allocator by this change. Reserving the QEMU recovery lane.
+
+Integrated with concurrent `69fad7bb`: initial negotiation and shutdown
+share the bounded reset acknowledgement check. Shutdown retains DMA pages
+when the device is absent or reset fails. Recovery passed at 1/2/4 CPUs.
+The optional 128-record frame trace passed a 2-CPU desktop run with 34
+records. Thirteen parser/harness tests and shell/feature Clippy passed.
+QEMU lane released.

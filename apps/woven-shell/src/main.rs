@@ -6304,6 +6304,7 @@ fn main(args: Args) -> ! {
     // Published once the first unlocked frame is actually on the scanout, so
     // harnesses can stop guessing when the sign-in transition has settled.
     let mut desktop_frame_ready = false;
+    let mut frame_trace_samples = 0u64;
     let mut overview_frame_ready = false;
     let mut overview_refresh_pending = false;
     loop {
@@ -6386,8 +6387,35 @@ fn main(args: Args) -> ! {
             0
         };
         let present_start = if timed { libwoven::ticks() } else { 0 };
-        if libwoven::compositor_present().is_err() {
+        let Ok(presented_pixels) = libwoven::compositor_present() else {
             fail(7);
+        };
+        let present_ticks = if timed {
+            libwoven::ticks().saturating_sub(present_start)
+        } else {
+            0
+        };
+        if timed && option_env!("WOVENHAT_G0_FRAME_TRACE").is_some() && frame_trace_samples < 128 {
+            frame_trace_samples += 1;
+            let dirty_pixels: u64 = dirty
+                .areas()
+                .iter()
+                .map(|area| (area.width as u64) * (area.height as u64))
+                .sum();
+            let (mut seq, mut start, mut rects, mut pixels, mut submitted) =
+                ([0; 20], [0; 20], [0; 20], [0; 20], [0; 20]);
+            log(&[
+                b"woven-shell: g0 frame seq=",
+                libwoven::format_u64(frame_trace_samples, &mut seq),
+                b" start_tick=",
+                libwoven::format_u64(recompose_start, &mut start),
+                b" dirty_rects=",
+                libwoven::format_u64(dirty.areas().len() as u64, &mut rects),
+                b" dirty_area_sum=",
+                libwoven::format_u64(dirty_pixels, &mut pixels),
+                b" present_pixels=",
+                libwoven::format_u64(presented_pixels, &mut submitted),
+            ]);
         }
         if !desktop_frame_ready && !desktop.locked {
             desktop_frame_ready = true;
@@ -6404,7 +6432,6 @@ fn main(args: Args) -> ! {
             overview_frame_ready = false;
         }
         if timed {
-            let present_ticks = libwoven::ticks().saturating_sub(present_start);
             let elapsed = repaint_ticks.saturating_add(present_ticks);
             let mut digits = [0u8; 20];
             log(&[

@@ -1150,6 +1150,20 @@ def phase7_metrics(serial_path: Path) -> dict[str, Any]:
         "system_metrics_samples": system_metrics,
         "frame_telemetry_samples": frame_telemetry,
         "pacing_telemetry_samples": pacing_telemetry,
+        "g0_frame_trace": [
+            {
+                "sequence": int(seq),
+                "start_tick": int(start),
+                "dirty_rectangles": int(rects),
+                "dirty_area_sum_pixels": int(area),
+                "present_returned_pixels": int(pixels),
+            }
+            for seq, start, rects, area, pixels in re.findall(
+                r"woven-shell: g0 frame seq=(\d+) start_tick=(\d+) dirty_rects=(\d+) "
+                r"dirty_area_sum=(\d+) present_pixels=(\d+)",
+                text,
+            )[:128]
+        ],
         "render_stages": {
             # Software submission: guest CPU time spent recomposing the frame.
             "software_submission": "software submission: guest repaint ticks measured before compositor_present",

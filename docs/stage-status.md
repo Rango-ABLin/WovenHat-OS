@@ -1,5 +1,27 @@
 # Stage status
 
+## G0 VirtIO reset acknowledgement and optional frame tracing
+
+VirtIO PCI initialization now requires a zero device-status readback after
+reset before it negotiates features or configures queues. Expiring the
+existing poll budget returns Timeout and leaves old DMA backing reserved.
+Recovery passed at 1/2/4 CPUs with logs in
+`audit-artifacts/stage20.14s-{1cpu-1796041907200767500,2cpu-1796041956031636500,4cpu-1796041978735372500}`.
+
+Build with `WOVENHAT_G0_FRAME_TRACE=1` to capture at most 128 dirty frames
+per shell session. The JSON report includes sequence, composition start tick,
+dirty rectangle count, summed rectangle area and pixels returned by present.
+The area may count overlap and the return value does not measure physical
+scanout. The host parser regression verifies the fields and record cap.
+The 2-CPU WHPX VirtIO-VGA desktop run passed with 34 trace records
+(`audit-artifacts/g0-bounded-frame-trace-20261130/result.json`).
+
+Concurrent commit `69fad7bb` adds GPU presence polling and explicit DMA
+reclamation. Shutdown now releases pages only after acknowledged reset.
+Absent devices and failed resets leave old pages reserved. Guest-observed
+detach/re-add, safe reclamation after unacknowledged removal, USB hotplug,
+and physical presentation timing still require separate evidence.
+
 ## G0 follow-up: bounded VirtIO automatic recovery
 
 Automatic presentation recovery now permits one rebuild per GPU
