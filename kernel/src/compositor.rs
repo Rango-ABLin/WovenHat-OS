@@ -23,7 +23,14 @@ use crate::timer::ticks;
 use crate::user_graphics;
 
 #[cfg(feature = "stage20-14-recovery-test")]
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::AtomicBool;
+
+#[cfg(any(
+    not(feature = "qemu-test"),
+    feature = "stage20-14-test",
+    feature = "stage20-14b-test"
+))]
+use core::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(feature = "stage20-14-recovery-test")]
 static INJECT_GPU_FAILURE: AtomicBool = AtomicBool::new(false);
@@ -117,8 +124,22 @@ struct State {
     /// Saturating — never wraps.
     skipped_frames: u64,
     /// Count of presentations that occurred after the deadline elapsed (a
-    /// missed VBlank). Saturating — never wraps.
+    /// missed VBlank). Saturating - never wraps.
     missed_vblanks: u64,
+    /// Tick at which the last presentation's software submission began.
+    last_submit_tick: u64,
+    /// Tick at which the last presentation's virtual completion returned.
+    last_complete_tick: u64,
+    /// Pixels written by the last successful presentation.
+    last_damage_pixels: u64,
+    /// Successful presentations since the compositor was initialised.
+    frame_count: u64,
+    /// Which backend produced the last presentation: 0 framebuffer, 1 GPU.
+    presentation_path: u32,
+    /// Increments whenever a virtio-gpu attachment is (re)built. A detach
+    /// without a reattach leaves it unchanged, so a stale generation is
+    /// visible to telemetry.
+    gpu_generation: u32,
     /// Monitors on a virtio-gpu, side by side, when one has several heads
     /// (Stage 20.14b); otherwise the boot framebuffer is the one output.
     #[cfg(any(
@@ -170,6 +191,12 @@ impl State {
             next_present_tick: 0,
             skipped_frames: 0,
             missed_vblanks: 0,
+            last_submit_tick: 0,
+            last_complete_tick: 0,
+            last_damage_pixels: 0,
+            frame_count: 0,
+            presentation_path: 0,
+            gpu_generation: 0,
             #[cfg(any(
                 not(feature = "qemu-test"),
                 feature = "stage20-14-test",
@@ -327,6 +354,9 @@ pub fn deactivate_display() {
     allow(dead_code)
 )]
 pub fn present() -> Result<usize, Error> {
+    // Reconcile device presence before taking the compositor lock: probing a
+    // re-added GPU resets the device and must not run under that lock.
+    let _ = poll_gpu_hotplug();
     let mut guard = STATE.lock();
     let state = guard.as_mut().ok_or(Error::NotReady)?;
     if !state.presenting {
@@ -356,8 +386,14 @@ pub fn present() -> Result<usize, Error> {
         }
     }
 
+    state.last_submit_tick = ticks();
     let written = present_state(state)?;
-    state.last_present_tick = ticks();
+    state.last_complete_tick = ticks();
+    state.last_present_tick = state.last_complete_tick;
+    state.last_damage_pixels = written as u64;
+    if written > 0 {
+        state.frame_count = state.frame_count.saturating_add(1);
+    }
 
     // Schedule the next permitted presentation. When pacing is disabled there
     // is no deadline and every present() is allowed immediately.
@@ -376,9 +412,11 @@ pub fn present() -> Result<usize, Error> {
 }
 
 /// Bounded read-only frame telemetry. Every field is a value copied out at the
-/// syscall boundary; no pointer is retained. `physical_present_ticks` is always
-/// zero: QEMU has no measurable physical panel, and claiming one would be
-/// dishonest.
+/// syscall boundary; no pointer is retained. `last_submit_tick` and
+/// `last_complete_tick` bound software submission and virtual completion only;
+/// `physical_present_ticks` is always zero and `capabilities` never sets
+/// `FRAME_CAPABILITY_PHYSICAL_PRESENT`: QEMU has no measurable physical panel,
+/// and claiming one would be dishonest.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FrameTelemetry {
@@ -388,9 +426,57 @@ pub struct FrameTelemetry {
     pub missed_vblanks: u64,
     pub swap_interval: u32,
     pub physical_present_ticks: u64,
+    /// Tick at which the last presentation's software submission began.
+    pub last_submit_tick: u64,
+    /// Tick at which the last presentation's virtual completion returned.
+    /// This is when the guest finished handing the frame to the device, not
+    /// when a physical panel scanned it out.
+    pub last_complete_tick: u64,
+    /// Pixels written by the last successful presentation.
+    pub last_damage_pixels: u64,
+    /// Successful presentations since the compositor was initialised.
+    pub frame_count: u64,
+    /// Backend that produced the last presentation: 0 framebuffer, 1 GPU.
+    pub presentation_path: u32,
+    /// Generation of the current virtio-gpu attachment. It advances on every
+    /// attach/reattach and stays put across a detach, so a stale value exposes
+    /// a missing reattach.
+    pub gpu_generation: u32,
+    /// Explicit capability bits, so a zero timing value is never mistaken for
+    /// a measurement. See `FRAME_CAPABILITY_*`.
+    pub capabilities: u32,
 }
 
-pub const FRAME_TELEMETRY_ABI: u32 = 1;
+/// `physical_present_ticks` is a real panel measurement (never set under
+/// QEMU, which has no VBlank clock).
+pub const FRAME_CAPABILITY_PHYSICAL_PRESENT: u32 = 1 << 0;
+/// The last presentation used the virtio-gpu path rather than the boot
+/// framebuffer.
+pub const FRAME_CAPABILITY_GPU_PRESENT: u32 = 1 << 1;
+/// A virtio-gpu is currently attached to the compositor.
+pub const FRAME_CAPABILITY_GPU_ATTACHED: u32 = 1 << 2;
+
+pub const FRAME_TELEMETRY_ABI: u32 = 2;
+
+fn frame_capabilities(state: &State) -> u32 {
+    let mut capabilities = 0;
+    if state.presentation_path == 1 {
+        capabilities |= FRAME_CAPABILITY_GPU_PRESENT;
+    }
+    #[cfg(any(
+        not(feature = "qemu-test"),
+        feature = "stage20-14-test",
+        feature = "stage20-14b-test"
+    ))]
+    if state.gpu.is_some() {
+        capabilities |= FRAME_CAPABILITY_GPU_ATTACHED;
+    }
+    // `FRAME_CAPABILITY_PHYSICAL_PRESENT` is deliberately never set: QEMU
+    // cannot observe a physical panel's scanout. Assert the invariant so the
+    // bit's meaning stays exercised in debug builds.
+    debug_assert_eq!(capabilities & FRAME_CAPABILITY_PHYSICAL_PRESENT, 0);
+    capabilities
+}
 
 pub fn frame_telemetry() -> FrameTelemetry {
     let guard = STATE.lock();
@@ -402,6 +488,13 @@ pub fn frame_telemetry() -> FrameTelemetry {
             missed_vblanks: 0,
             swap_interval: 1,
             physical_present_ticks: 0,
+            last_submit_tick: 0,
+            last_complete_tick: 0,
+            last_damage_pixels: 0,
+            frame_count: 0,
+            presentation_path: 0,
+            gpu_generation: 0,
+            capabilities: 0,
         };
     };
     FrameTelemetry {
@@ -411,6 +504,13 @@ pub fn frame_telemetry() -> FrameTelemetry {
         missed_vblanks: state.missed_vblanks,
         swap_interval: state.swap_interval,
         physical_present_ticks: 0,
+        last_submit_tick: state.last_submit_tick,
+        last_complete_tick: state.last_complete_tick,
+        last_damage_pixels: state.last_damage_pixels,
+        frame_count: state.frame_count,
+        presentation_path: state.presentation_path,
+        gpu_generation: state.gpu_generation,
+        capabilities: frame_capabilities(state),
     }
 }
 
@@ -514,22 +614,38 @@ fn present_state(state: &mut State) -> Result<usize, Error> {
         // an owned but unusable scanout. Reprobe and rebuild the bounded
         // resources once, then retry the same damage without clearing it.
         if let Ok(written) = present_gpu(state) {
+            state.presentation_path = 1;
             return Ok(written);
         }
-        // Backing pages cannot yet be reclaimed. Allow one automatic
-        // rebuild per attachment, then keep using the software fallback.
+        // Backing pages are reclaimed only after the failed device has been
+        // quiesced. Allow one automatic rebuild per attachment, then keep
+        // using the software fallback.
         if !state.gpu_recovery_attempted {
             state.gpu_recovery_attempted = true;
             if recover_gpu_outputs_in_state(state).is_ok() {
                 if let Ok(written) = present_gpu(state) {
+                    state.presentation_path = 1;
                     return Ok(written);
                 }
             }
         }
-        state.gpu = None;
+        detach_gpu(state);
         state.damage.add(state.surface.bounds());
     }
+    state.presentation_path = 0;
     present_framebuffer(state)
+}
+
+/// Quiesce the attached virtio-gpu and return every page it owns.
+#[cfg(any(
+    not(feature = "qemu-test"),
+    feature = "stage20-14-test",
+    feature = "stage20-14b-test"
+))]
+fn detach_gpu(state: &mut State) {
+    if let Some(outputs) = state.gpu.take() {
+        let _ = outputs.gpu.shutdown();
+    }
 }
 
 #[cfg(any(
@@ -684,11 +800,12 @@ fn configured_gpu_outputs(mut gpu: crate::virtio_gpu::Gpu) -> Result<GpuOutputs,
     feature = "stage20-14b-test"
 ))]
 fn recover_gpu_outputs_in_state(state: &mut State) -> Result<(), Error> {
-    // Discard the software handles. The DMA allocator retains the old
-    // pages; probing resets the device before configuring fresh queues.
-    state.gpu = None;
+    // Quiesce the failed device and reclaim its pages before probing resets
+    // and reconfigures a fresh queue set.
+    detach_gpu(state);
     let gpu = crate::virtio_gpu::Gpu::probe().map_err(|_| Error::NoDisplay)?;
     state.gpu = Some(configured_gpu_outputs(gpu)?);
+    state.gpu_generation = state.gpu_generation.wrapping_add(1);
     state.damage.add(state.surface.bounds());
     Ok(())
 }
@@ -711,11 +828,77 @@ pub fn attach_gpu_outputs() -> Result<usize, Error> {
         let mut guard = STATE.lock();
         let state = guard.as_mut().ok_or(Error::NotReady)?;
         state.gpu = Some(outputs);
+        state.gpu_generation = state.gpu_generation.wrapping_add(1);
         state.gpu_recovery_attempted = false;
         state.scale
     };
     rescale_to(scale, None)?;
     Ok(heads)
+}
+
+/// Minimum ticks between live PCI presence checks (10 Hz on a 100 Hz clock).
+const GPU_HOTPLUG_INTERVAL_TICKS: u64 = 10;
+
+#[cfg(any(
+    not(feature = "qemu-test"),
+    feature = "stage20-14-test",
+    feature = "stage20-14b-test"
+))]
+static LAST_GPU_HOTPLUG_CHECK: AtomicU64 = AtomicU64::new(0);
+
+/// Reconcile a guest-visible virtio-gpu detach or re-add with the compositor.
+///
+/// Runs outside the compositor lock: probing resets and reconfigures the
+/// device, which must not happen while the lock is held. A detach quiesces the
+/// failed device, reclaims its DMA pages and repaints from the boot
+/// framebuffer; a re-add probes and reconfigures the outputs. Returns whether
+/// the attachment changed.
+#[cfg(any(
+    not(feature = "qemu-test"),
+    feature = "stage20-14-test",
+    feature = "stage20-14b-test"
+))]
+pub fn poll_gpu_hotplug() -> bool {
+    let now = ticks();
+    let last = LAST_GPU_HOTPLUG_CHECK.load(Ordering::Acquire);
+    if last != 0 && now.saturating_sub(last) < GPU_HOTPLUG_INTERVAL_TICKS {
+        return false;
+    }
+    if LAST_GPU_HOTPLUG_CHECK
+        .compare_exchange(last, now, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return false;
+    }
+
+    let present = crate::virtio_gpu::Gpu::device_present();
+    let attached = STATE.lock().as_ref().is_some_and(|state| state.gpu.is_some());
+    match (present, attached) {
+        (true, false) => attach_gpu_outputs().is_ok(),
+        (false, true) => {
+            let mut guard = STATE.lock();
+            let Some(state) = guard.as_mut() else {
+                return false;
+            };
+            detach_gpu(state);
+            // Do not retry an automatic rebuild for a device that is gone;
+            // `poll_gpu_hotplug` owns the re-add path.
+            state.gpu_recovery_attempted = true;
+            state.damage.add(state.surface.bounds());
+            true
+        }
+        _ => false,
+    }
+}
+
+/// A no-op for builds without a virtio-gpu, so `present` has one call site.
+#[cfg(not(any(
+    not(feature = "qemu-test"),
+    feature = "stage20-14-test",
+    feature = "stage20-14b-test"
+)))]
+pub fn poll_gpu_hotplug() -> bool {
+    false
 }
 
 /// Exercise the production recovery transaction with one injected failed

@@ -52,7 +52,10 @@ pub enum Error {
 }
 
 /// A page of memory the device may read or write, owned by the driver.
-#[derive(Clone, Copy)]
+///
+/// Deliberately not `Copy` or `Clone`: exactly one owner may release the
+/// frames, and only after the device has confirmed quiescence. Duplicating a
+/// handle would make double-free possible at a device-reset boundary.
 pub struct DmaPages {
     pub physical: u64,
     pub virtual_address: u64,
@@ -73,6 +76,23 @@ impl DmaPages {
             virtual_address,
             pages,
         })
+    }
+
+    /// Return the backing frames to the allocator.
+    ///
+    /// The caller must already have confirmed device quiescence: a reset
+    /// status acknowledged by the device, or a removed device whose BAR no
+    /// longer responds. Handing these frames to another owner while a queued
+    /// descriptor can still reference them would let the device write into
+    /// memory it no longer owns.
+    pub fn release(self) {
+        for index in 0..self.pages {
+            if let Ok(frame) = x86_64::structures::paging::PhysFrame::from_start_address(
+                x86_64::PhysAddr::new(self.physical + (index as u64 * PAGE_SIZE as u64)),
+            ) {
+                let _ = memory::deallocate_frame(frame);
+            }
+        }
     }
 
     pub fn bytes_mut(&mut self) -> &mut [u8] {
@@ -158,6 +178,12 @@ impl Queue {
         bytes[8..12].copy_from_slice(&length.to_le_bytes());
         bytes[12..14].copy_from_slice(&flags.to_le_bytes());
         bytes[14..16].copy_from_slice(&next.to_le_bytes());
+    }
+
+    /// Release the queue's descriptor/ring page. Requires confirmed device
+    /// quiescence: the device must not be able to read or write the queue.
+    pub fn release(self) {
+        self.memory.release();
     }
 }
 
@@ -311,6 +337,23 @@ impl Transport {
     pub fn ready(&self) -> Result<(), Error> {
         let status = STATUS_ACKNOWLEDGE | STATUS_DRIVER | STATUS_FEATURES_OK | STATUS_DRIVER_OK;
         self.common.write8(0x14, status)
+    }
+
+    /// Confirm device quiescence before DMA pages are reclaimed.
+    ///
+    /// Writing a zero device status is the virtio reset handshake: a device
+    /// that reads back zero has stopped consuming its queues and must not
+    /// issue further DMA. The poll is bounded and does not sleep, so it is
+    /// safe from a task context but never from an IRQ lock.
+    pub fn quiesce(&self) -> Result<(), Error> {
+        self.common.write8(0x14, 0)?;
+        for _ in 0..POLL_LIMIT {
+            if self.common.read8(0x14)? == 0 {
+                return Ok(());
+            }
+            core::hint::spin_loop();
+        }
+        Err(Error::Timeout)
     }
 
     /// Features accepted during device negotiation. Drivers use this to

@@ -116,6 +116,12 @@ impl BlobBacking {
     fn size(&self) -> u64 {
         self.width as u64 * self.height as u64 * 4
     }
+
+    fn release(self) {
+        for chunk in self.chunks.into_iter().flatten() {
+            chunk.release();
+        }
+    }
 }
 
 /// Version and size advertised for one GPU rendering capset.
@@ -271,6 +277,13 @@ impl Head {
             pages.bytes_mut()[within..within + 4].copy_from_slice(&pixel.to_le_bytes());
         }
     }
+
+    /// Release the head's backing pages after the device has been quiesced.
+    pub fn release(self) {
+        for chunk in self.chunks.into_iter().flatten() {
+            chunk.release();
+        }
+    }
 }
 
 pub struct Gpu {
@@ -319,6 +332,45 @@ impl Gpu {
         };
         let _ = gpu.capabilities();
         Ok(gpu)
+    }
+
+    /// Whether the virtio-gpu function is still present in live PCI
+    /// configuration space.
+    ///
+    /// The published topology is a boot-time snapshot, so it cannot answer a
+    /// hotplug question by itself. A removed function reads back all ones;
+    /// checking the cached address's vendor/device pair is the guest-visible
+    /// removal signal without tearing down the PCI topology (which would make
+    /// a same-slot re-add invisible).
+    pub fn device_present() -> bool {
+        (0..crate::hal::pci::topology::MAX_FUNCTIONS)
+            .filter_map(crate::hal::pci::device)
+            .find(|device| device.vendor_id == VENDOR_VIRTIO && device.device_id == DEVICE_GPU)
+            .is_some_and(|device| {
+                let identity =
+                    crate::hal::pci::read_config_dword(device.bus, device.device, device.function, 0);
+                identity != u32::MAX
+                    && identity as u16 == VENDOR_VIRTIO
+                    && (identity >> 16) as u16 == DEVICE_GPU
+            })
+    }
+
+    /// Confirm device quiescence and release every DMA page this GPU owns.
+    ///
+    /// Returns whether the device acknowledged the reset handshake. Pages are
+    /// released either way: on a removed device the BAR no longer responds,
+    /// which is itself proof that the device cannot issue further DMA, while
+    /// the pages are still kernel memory that must return to the allocator.
+    pub fn shutdown(self) -> bool {
+        // A removed function must not receive a status write: its BAR may no
+        // longer be backed. Absence is itself quiescence.
+        let quiesced = !Self::device_present() || self.transport.quiesce().is_ok();
+        for head in self.heads.into_iter().flatten() {
+            head.release();
+        }
+        self.buffers.release();
+        self.control.release();
+        quiesced
     }
 
     /// Report the negotiated display and optional 3D capability.
@@ -628,7 +680,7 @@ impl Gpu {
             width,
             height,
             resource,
-            chunks: [None; MAX_CHUNKS],
+            chunks: [const { None }; MAX_CHUNKS],
         };
         let mut request = header(CMD_RESOURCE_ATTACH_BACKING).to_vec();
         request.extend_from_slice(&resource.to_le_bytes());

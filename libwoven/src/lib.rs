@@ -15494,9 +15494,11 @@ pub fn system_metrics() -> Result<SystemMetrics, Error> {
     })
 }
 
-/// Bounded read-only frame telemetry. Physical presentation is explicitly
-/// unmeasured: QEMU offers no panel clock, so `physical_present_ticks` is
-/// always zero rather than a guessed value.
+/// Bounded read-only frame telemetry. `last_submit_tick` and
+/// `last_complete_tick` measure software submission and virtual completion;
+/// physical presentation is explicitly unmeasured: QEMU offers no panel clock,
+/// so `physical_present_ticks` is always zero rather than a guessed value and
+/// `capabilities` never sets [`FRAME_CAPABILITY_PHYSICAL_PRESENT`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FrameMetrics {
     pub abi: u32,
@@ -15505,10 +15507,24 @@ pub struct FrameMetrics {
     pub missed_vblanks: u64,
     pub swap_interval: u32,
     pub physical_present_ticks: u64,
+    pub last_submit_tick: u64,
+    pub last_complete_tick: u64,
+    pub last_damage_pixels: u64,
+    pub frame_count: u64,
+    pub presentation_path: u32,
+    pub gpu_generation: u32,
+    pub capabilities: u32,
 }
 
+/// `physical_present_ticks` is a real panel measurement.
+pub const FRAME_CAPABILITY_PHYSICAL_PRESENT: u32 = 1 << 0;
+/// The last presentation used the virtio-gpu path.
+pub const FRAME_CAPABILITY_GPU_PRESENT: u32 = 1 << 1;
+/// A virtio-gpu is currently attached to the compositor.
+pub const FRAME_CAPABILITY_GPU_ATTACHED: u32 = 1 << 2;
+
 pub fn frame_metrics() -> Result<FrameMetrics, Error> {
-    let mut bytes = [0u8; 48];
+    let mut bytes = [0u8; 96];
     check(unsafe {
         syscall::invoke(
             syscall::FRAME_METRICS,
@@ -15524,6 +15540,13 @@ pub fn frame_metrics() -> Result<FrameMetrics, Error> {
         missed_vblanks: u64::from_le_bytes(bytes[24..32].try_into().unwrap_or([0; 8])),
         swap_interval: u32::from_le_bytes(bytes[32..36].try_into().unwrap_or([0; 4])),
         physical_present_ticks: u64::from_le_bytes(bytes[40..48].try_into().unwrap_or([0; 8])),
+        last_submit_tick: u64::from_le_bytes(bytes[48..56].try_into().unwrap_or([0; 8])),
+        last_complete_tick: u64::from_le_bytes(bytes[56..64].try_into().unwrap_or([0; 8])),
+        last_damage_pixels: u64::from_le_bytes(bytes[64..72].try_into().unwrap_or([0; 8])),
+        frame_count: u64::from_le_bytes(bytes[72..80].try_into().unwrap_or([0; 8])),
+        presentation_path: u32::from_le_bytes(bytes[80..84].try_into().unwrap_or([0; 4])),
+        gpu_generation: u32::from_le_bytes(bytes[84..88].try_into().unwrap_or([0; 4])),
+        capabilities: u32::from_le_bytes(bytes[88..92].try_into().unwrap_or([0; 4])),
     })
 }
 
