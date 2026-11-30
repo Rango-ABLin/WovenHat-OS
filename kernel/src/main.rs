@@ -11525,8 +11525,6 @@ fn stage20_12_self_test() -> bool {
     // oracle independent of shell-private layout helpers.
     let top = height - 24;
     let middle = height / 2;
-    let dim =
-        move |x: i32, y: i32| blend_pixel(BLACK, expected_wallpaper(x, y, width, height), 160);
     let line = |y0: i32, text: &str| {
         let x0 = (width - crate::font::text_width(text) as i32) / 2;
         let mut mask = Surface::new(width as usize, 7);

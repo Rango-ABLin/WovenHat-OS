@@ -4,6 +4,15 @@ Generated from historical stage-audit records on 2026-10-25. Each source path is
 
 ---
 
+## Stage 20.12 embedded shell preflight - 2026-11-30
+
+Stage 20.12 boots its embedded 267,576-byte shell directly through the
+kernel ELF loader. Its preflight now validates the artifact without applying
+the ordinary 262,144-byte VFS file limit. A host regression checks oversized,
+empty, and missing artifacts and the retained Stage 20.1 VFS preflight.
+The guest reaches compositor handoff and then fails the existing first-frame
+oracle, which expects the old bitmap account labels. Stage 20.12 remains open.
+
 ## Desktop sign-in and Files refresh - 2026-11-29
 
 The initial standard-VGA 1-CPU TCG run took 22.10 s to sign in. The repaint

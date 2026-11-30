@@ -1,5 +1,15 @@
 # Stage status
 
+## Stage 20.12 embedded-shell preflight - 2026-11-30
+
+Stage 20.12 passes its embedded WovenShell bytes directly to the kernel ELF
+loader. Its host preflight now checks file presence and nonzero size without
+applying the ordinary VFS node limit. The other harness stages retain their
+existing preflight. QEMU boots the 267,576-byte shell and reaches compositor
+handoff on 1/2/4 CPUs. The initial Ada-selected frame assertion fails on
+each run because its oracle still expects the old bitmap account labels.
+Serial and QEMU logs: `audit-artifacts/stage20-12-embedded-shell-20261130`.
+
 ## WovenShell sign-in latency and repaint scope - 2026-11-29
 
 PIN edits redraw the prompt and masked dots. Cursor motion redraws the old

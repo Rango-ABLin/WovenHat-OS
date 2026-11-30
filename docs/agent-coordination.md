@@ -12263,3 +12263,16 @@ identity-feature and shell Clippy passed. The final 1-CPU VirtIO-VGA
 rerun passed at 13.78 s with the Files refresh framebuffer check.
 Repository-wide formatting still reports existing update_service.rs drift.
 The full Windows preservation launcher was not rerun. QEMU lane released.
+
+## Codex - Stage 20.12 shell preflight (2026-11-30)
+
+Reserved the desktop harness and serialized QEMU lane for correcting the
+Stage 20.12 preflight to match its embedded ELF loader. Existing VFS limits,
+guest assertions and time budgets remain in force.
+
+Preflight fixed and regression-tested. Removed an unused closure that
+prevented the Stage 20.12 kernel from compiling with warnings denied.
+QEMU 1/2/4 CPUs all reach compositor handoff with the oversized embedded
+shell, then fail the existing initial Ada-selected frame assertion.
+Evidence: `audit-artifacts/stage20-12-embedded-shell-20261130`.
+Stage 20.12 remains open; the serialized QEMU lane is released.

@@ -62,11 +62,11 @@ def vfs_node_capacity(config_path: Path) -> int:
     return capacity
 
 
-def shell_image_size_error(size: int, capacity: int) -> str | None:
+def shell_image_size_error(size: int, capacity: int | None) -> str | None:
     """A VFS insert would fail if the shell ELF exceeds its node capacity."""
     if size <= 0:
         return f'WovenShell ELF is empty ({size} bytes)'
-    if size > capacity:
+    if capacity is not None and size > capacity:
         return (
             f'WovenShell ELF is {size} bytes, exceeding VFS_NODE_CAPACITY '
             f'({capacity} bytes); the guest would fail to install /bin/woven-shell. '
@@ -76,9 +76,11 @@ def shell_image_size_error(size: int, capacity: int) -> str | None:
     return None
 
 
-def validate_shell_image(image: Path, config_path: Path) -> bool:
+def validate_shell_image(image: Path, config_path: Path, stage: str) -> bool:
     try:
-        capacity = vfs_node_capacity(config_path)
+        # Stage 20.12 passes the embedded bytes directly to session::start,
+        # which validates and maps the ELF without creating a VFS file.
+        capacity = None if stage == '20.12' else vfs_node_capacity(config_path)
         size = image.stat().st_size
     except (OSError, ValueError) as error:
         print(f'FAILED: WovenShell image preflight: {error}', file=sys.stderr)
@@ -106,7 +108,7 @@ def main():
     app_dir=root/'apps'/'woven-shell'
     if subprocess.run(['cargo','build','--release'],cwd=app_dir,env=app_build_env(app_dir)).returncode: return 1
     image=app_dir/'target'/'x86_64-unknown-none'/'release'/APP
-    if not validate_shell_image(image, root/'kernel'/'src'/'config.rs'):
+    if not validate_shell_image(image, root/'kernel'/'src'/'config.rs', a.stage):
         return 1
     env=dict(os.environ)
     env['WOVENHAT_SHELL_IMAGE']=str(image)
