@@ -16994,6 +16994,12 @@ fn stage19_14_self_test() -> bool {
         .flatten()
     }
 
+    let wait_present_slot = || {
+        let deadline = compositor::next_present_tick();
+        while timer::ticks() < deadline {
+            x86_64::instructions::hlt();
+        }
+    };
     let Some(info) = terminal::framebuffer_info() else {
         return step("framebuffer available", false);
     };
@@ -17035,6 +17041,7 @@ fn stage19_14_self_test() -> bool {
         return false;
     }
     let whole = (half.0 as usize * 2) * (half.1 as usize * 2);
+    wait_present_slot();
     if !step(
         "rescale repaints the whole screen",
         compositor::present() == Ok(whole),
@@ -17050,6 +17057,7 @@ fn stage19_14_self_test() -> bool {
     });
     user_graphics::release_owner(OWNER);
     // An 8x8 blit is a 16x16 block of framebuffer pixels at (20, 20).
+    wait_present_slot();
     let presented = blitted && compositor::present() == Ok(16 * 16);
     let blocks = screen_pixel(20, 20) == Some(COLOR)
         && screen_pixel(35, 35) == Some(COLOR)

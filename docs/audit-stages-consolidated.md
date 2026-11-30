@@ -4,6 +4,27 @@ Generated from historical stage-audit records on 2026-10-25. Each source path is
 
 ---
 
+## G0 scaled blit and desktop telemetry follow-up
+
+Stage 19.14 submitted the small damaged frame immediately after the full
+resize frame. When the software pacing interval had not elapsed, present
+returned zero with damage retained. The gate now waits on timer interrupts
+for the existing deadline and still verifies the exact write count and
+framebuffer pixels. The initial attempt to sleep the boot task panicked and
+is preserved separately. Final 1/2/4-CPU runs pass with exit 33.
+
+Lease-holder nonempty presents record the software completion tick. No
+physical presentation timestamp is inferred. The desktop comparison
+attributes both Settings capture deltas to live clock digits, with zero
+other differences in that pair. Release glyph-cache timing and workspace
+results are recorded in stage status.
+
+VirtIO reprobe and guest device detach/re-add remain separate boundaries.
+`virtio_pci::DmaPages` is copyable and does not release frames on drop, so
+dropping `Gpu` does not establish DMA reclamation. Safe reclamation needs
+confirmed device quiescence and an explicit ownership contract. The
+injected-presentation recovery gate cannot establish those properties.
+
 ## Desktop clock and identity review
 
 The interactive WHPX serial trace contains 48 recompose samples, including

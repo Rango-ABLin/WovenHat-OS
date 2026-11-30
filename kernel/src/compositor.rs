@@ -1294,6 +1294,11 @@ pub fn present_for(pid: u64) -> Result<usize, Error> {
             crate::woven_input::set_focus(Some(pid));
         }
         let written = present_state(state)?;
+        if written != 0 {
+            // This is a software completion timestamp, including the
+            // backend call, and does not imply physical scanout.
+            state.last_present_tick = ticks();
+        }
         state.damage.clear();
         (written, took_display)
     };

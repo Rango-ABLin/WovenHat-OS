@@ -5523,6 +5523,10 @@ ordinary VFS per-file bound applies to shell fixtures installed as VFS
 files. Stage 20.12 checks the embedded file before build and relies on the
 kernel ELF loader to validate and map it.
 
+After a nonempty lease-holder present succeeds, the compositor records a
+guest software completion tick under its state guard. That timestamp is
+distinct from physical scanout, which is unavailable in this interface.
+
 Account rows use the sign-in subtitle line height for both rendering and
 pointer selection. Stage 20.12 checks the selected pill fill and glyph colors
 on both account rows. Quick Settings shows Sign out for an authenticated

@@ -1,5 +1,34 @@
 # Stage status
 
+## G0 follow-up: scaled presentation, glyph timing and frame evidence
+
+Stage 19.14 now waits for the existing software pacing deadline before
+its kernel-driven present calls. The exact scaled pixel, authorization,
+animation and lease assertions pass at 1/2/4 CPUs. Lease-holder presents
+now update the reported software completion tick after a nonempty result.
+The 2-CPU WHPX VirtIO desktop gate passes with nonzero completion samples.
+The other five WHPX framebuffer/VirtIO-VGA rows also pass. Evidence is in
+`audit-artifacts/g0-live-present-*`. Stage feature and all-target Clippy
+with warnings denied, and workspace tests, pass.
+
+Release host glyph timing measured 13 cold cache fills (1,153,200 ns median)
+and 416 warm hits (700 ns median), with identical buffers and per-sample
+cache-counter validation. Reproduce with
+`cargo test -p libwoven --test typography --release glyph_cache_cold_warm_timing -- --ignored --exact --nocapture`.
+
+Both 2-CPU Settings capture differences were entirely in the taskbar or
+the Settings live minute and second digits. The separate diagnostic
+`scripts/compare-settings-clock-frames.py` reports zero changed pixels
+outside the documented clock regions for this pair. The original visual
+acceptance checks and tolerance still apply.
+
+Fault-injected VirtIO presentation recovery reran successfully on 1/2/4
+CPUs (`audit-artifacts/stage20.14s-1cpu-1796038391892634500`,
+`stage20.14s-2cpu-1796038448525273200` and
+`stage20.14s-4cpu-1796038469094441000`). G0 remains partial: guest-visible
+input and GPU detach/re-add, DMA reclamation, physical timing and extended
+telemetry fields remain open.
+
 ## WovenGraphics Next G0 progress - 2026-11-30 - PARTIAL (BOUNDED SOFTWARE/QEMU)
 
 Worked in the primary tree only; the separate `C:\g0` branch and its owner's

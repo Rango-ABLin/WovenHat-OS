@@ -12361,3 +12361,13 @@ desktop baseline chain after checking that no QEMU process remains.
 All six clean-baseline desktop rows passed, as did two 2-CPU VirtIO-VGA
 candidate runs. Evidence is in C:/g0/audit-artifacts. The G0 branch is at
 16c8b898 and remains partial. QEMU lane released.
+
+## Codex - G0 remaining graphics qualification
+
+On master e1c94d03, investigating Stage 19.14 pacing and scaled framebuffer
+readback. Reserving the serialized QEMU lane for its 1/2/4-CPU matrix.
+
+Final Stage 19.14 and fault-injected VirtIO recovery at 1/2/4 CPUs passed.
+All six WHPX desktop rows passed. The Settings differences were live time
+digits. Release glyph-cache timing, workspace tests and Clippy pass.
+Remaining device lifecycle and telemetry limits are in stage status. QEMU lane released.
