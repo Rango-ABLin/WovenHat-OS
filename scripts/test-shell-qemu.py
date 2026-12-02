@@ -153,13 +153,15 @@ def main():
     parser.add_argument('--qemu', default=shutil.which('qemu-system-x86_64') or r'C:\Program Files\qemu\qemu-system-x86_64.exe')
     parser.add_argument('--firmware', type=Path)
     parser.add_argument('--firmware-vars', type=Path, help='matching writable OVMF VARS template')
-    parser.add_argument('--cpus', type=int, choices=(1, 2, 4, 8, 16), default=4)
+    parser.add_argument('--cpus', type=int, choices=(1, 2, 4, 8, 12, 16), default=4)
     parser.add_argument('--memory', default='5G',
                         help='guest RAM passed to QEMU (5G configured to leave the 4 GiB usable floor after firmware reservations)')
     parser.add_argument('--system-apps', action='store_true',
                         help='build the production system-app image and verify normal-boot installation')
     parser.add_argument('--hardware-demo', action='store_true',
                         help='build the disposable demo image and verify demo sign-in')
+    parser.add_argument('--usb-boot', action='store_true',
+                        help='boot the image as USB mass storage on a q35 xHCI controller')
     parser.add_argument('--supervisor-test', action='store_true',
                         help='run the signed-service crash/restart acceptance image')
     parser.add_argument('--woven-init-failure-test', action='store_true',
@@ -249,7 +251,7 @@ def main():
     # silently overwrite the previous run's serial or QEMU logs.
     out = root / 'target' / 'shell-regression' / (
         f'{"phase-d" if args.phase_d_splash_test else "system-apps" if args.system_apps else "diagnostic"}'
-        f'-{args.cpus}cpu-{time.time_ns()}'
+        f'{"-usb" if args.usb_boot else ""}-{args.cpus}cpu-{time.time_ns()}'
     )
     out.mkdir(parents=True, exist_ok=False)
     serial = out / 'serial.log'
@@ -261,13 +263,17 @@ def main():
     with socket.socket() as reservation:
         reservation.bind(('127.0.0.1', 0))
         port = reservation.getsockname()[1]
-    command = [str(qemu), '-accel', 'tcg,tb-size=128', '-machine', 'pc', '-m', args.memory, '-smp', str(args.cpus),
+    boot_devices = (['-device', 'qemu-xhci,id=boot-xhci',
+                     '-device', 'usb-storage,bus=boot-xhci.0,drive=boot,bootindex=1']
+                    if args.usb_boot else ['-device', 'virtio-blk-pci,drive=boot,bootindex=1'])
+    command = [str(qemu), '-accel', 'tcg,tb-size=128', '-machine',
+               'q35' if args.usb_boot else 'pc', '-m', args.memory, '-smp', str(args.cpus),
                '-display', 'none', '-serial', f'file:{serial}', '-no-reboot',
                '-qmp', f'tcp:127.0.0.1:{port},server=on,wait=off',
                '-drive', f'if=pflash,unit=0,format=raw,readonly=on,file={firmware}',
                *(['-drive', f'if=pflash,unit=1,format=raw,file={vars_copy}'] if vars_copy is not None else []),
                '-drive', f'if=none,id=boot,format=raw,readonly=on,file={image}',
-               '-device', 'virtio-blk-pci,drive=boot,bootindex=1']
+               *boot_devices]
     if args.supervisor_test or args.woven_init_failure_test:
         command.insert(command.index('-drive'), '-device')
         command.insert(command.index('-drive'), 'isa-debug-exit,iobase=0xf4,iosize=0x04')

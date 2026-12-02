@@ -12425,3 +12425,6 @@ USB tablet removal, relative recovery, and re-enumeration passed on
 Workspace tests and warning-denying Clippy passed. Concurrent commit
 45aeee7f already contains the implementation and harness changes. The
 serialized QEMU lane is released. Overall G0 remains partial.
+
+## Codex - physical USB boot recheck
+Reserving the serialized QEMU lane for the production hardware-demo boot gate.
