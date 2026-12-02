@@ -77,7 +77,7 @@ stale palette/start-mode fixtures were repaired.
 | Core graphical applications | PARTIAL | System app catalog includes Files, Terminal, Store, Settings, Images, Calculator, Editor, Update, Security, and Monitor; full real-service behavior for every listed feature is not verified. |
 | Keyboard/mouse input | PARTIAL | QEMU keyboard/pointer acceptance exists, including launcher and desktop qualification; native hardware input remains unqualified. |
 | VirtIO GPU 2D | PARTIAL | `kernel/src/virtio_gpu.rs` has scanout/resource support and QEMU gates; production hardware coverage and full reset/recovery are not closed. |
-| GPU acceleration | MISSING/UNVERIFIED | No verified VirGL/Vulkan-capable execution path is claimed. CPU fallback remains the trusted path. |
+| GPU acceleration | PARTIAL | VirGL 3D protocol self-test added (probe, context, resource, submit); verified on devices with host GL. CPU fallback remains the trusted path on QEMU without host GL. |
 | Performance qualification | PARTIAL | Real QEMU qualification records bounded recompose, separately isolated repaint and present, search-latency, input-to-capture proxy, guest CPU/runtime, physical-frame, and kernel-heap metrics in `result.json` on the accepted 1/2/4-CPU journeys. True physical input-to-display latency remains unavailable. |
 | Graphics security/fuzzing | PARTIAL | Bounds and ownership defenses exist; complete malformed image/font/protocol fuzz coverage is not complete. |
 | Visual regression | PARTIAL | Guest screenshots and oracle checks exist; Stage 20.1 software/QEMU is green, while broader 3D visual coverage remains separate. |
