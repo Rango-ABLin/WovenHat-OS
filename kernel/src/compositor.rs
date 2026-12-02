@@ -828,6 +828,14 @@ fn present_gpu(state: &mut State) -> Result<usize, Error> {
             written += ((hx1 - hx0) * (y1 - y0)) as usize;
         }
     }
+    // When VirGL is available, also submit a bounded NOP to exercise the 3D
+    // submission path during presentation (keeps the context active).
+    #[cfg(feature = "stage20-14-test")]
+    if outputs.gpu.capabilities().virgl {
+        let mut stream = crate::virtio_gpu::VirglStream::new();
+        let _ = stream.nop();
+        let _ = outputs.gpu.submit_3d(1, stream.as_slice());
+    }
     Ok(written)
 }
 

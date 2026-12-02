@@ -26,17 +26,19 @@ const CMD_SET_SCANOUT_BLOB: u32 = 0x010d;
 #[cfg(feature = "stage20-14-test")]
 const CMD_CTX_CREATE: u32 = 0x0200;
 #[cfg(feature = "stage20-14-test")]
+const CMD_CTX_DETACH_RESOURCE: u32 = 0x0203;
+#[cfg(feature = "stage20-14-test")]
 const CMD_CTX_DESTROY: u32 = 0x0201;
 #[cfg(feature = "stage20-14-test")]
 const CMD_CTX_ATTACH_RESOURCE: u32 = 0x0202;
 #[cfg(feature = "stage20-14-test")]
-const CMD_CTX_DETACH_RESOURCE: u32 = 0x0203;
+const CMD_RESOURCE_UNREF: u32 = 0x0102;
 #[cfg(feature = "stage20-14-test")]
 const CMD_RESOURCE_CREATE_3D: u32 = 0x0204;
 #[cfg(feature = "stage20-14-test")]
 const CMD_SUBMIT_3D: u32 = 0x0207;
 #[cfg(feature = "stage20-14-test")]
-const CMD_RESOURCE_UNREF: u32 = 0x0102;
+const CMD_TRANSFER_TO_HOST_3D: u32 = 0x0209;
 const RESP_OK_NODATA: u32 = 0x1100;
 const RESP_OK_DISPLAY_INFO: u32 = 0x1101;
 #[cfg(feature = "stage20-14-test")]
@@ -615,6 +617,34 @@ impl Gpu {
         for value in [0, 0, width, height, index as u32, resource_id] {
             request.extend_from_slice(&value.to_le_bytes());
         }
+        self.expect_ok(&request)
+    }
+
+    /// Transfer a rectangle from the resource's backing pages to the host.
+    #[cfg(feature = "stage20-14-test")]
+    pub fn transfer_to_host_3d(
+        &mut self,
+        resource_id: u32,
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+        stride: u32,
+    ) -> Result<(), Error> {
+        if !self.capabilities().virgl {
+            return Err(Error::Unsupported);
+        }
+        let mut request = header(CMD_TRANSFER_TO_HOST_3D).to_vec();
+        // box: x, y, z, w, h, d
+        for value in [x, y, 0u32, width, height, 1u32] {
+            request.extend_from_slice(&value.to_le_bytes());
+        }
+        // offset, level, stride, layer_stride
+        request.extend_from_slice(&0u64.to_le_bytes());
+        for value in [0u32, stride, 0u32] {
+            request.extend_from_slice(&value.to_le_bytes());
+        }
+        request.extend_from_slice(&resource_id.to_le_bytes());
         self.expect_ok(&request)
     }
 
