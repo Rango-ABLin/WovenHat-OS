@@ -7,6 +7,11 @@ exits at the interruption point (simulating a power cut). A second boot
 (without the interrupt armed) must recover the filesystem to a consistent
 state and report recovery markers.
 
+Prerequisites:
+  - A QEMU disk image with a WovenFS partition (see test-installed-disk-qemu.py
+    for image preparation).
+  - Set WOVENHAT_WFS_INTERRUPTION_POINT env var to choose the cut point.
+
 This is a software simulation of power loss; real power-cut validation requires
 physical hardware.
 """
