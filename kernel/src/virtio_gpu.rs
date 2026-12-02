@@ -371,6 +371,68 @@ impl Gpu {
         true
     }
 
+    /// Probe VirGL capability and exercise the 3D protocol path when the
+    /// device supports it.
+    #[cfg(feature = "stage20-14-test")]
+    pub fn virgl_probe_self_test() -> bool {
+        let Ok(mut gpu) = Self::probe() else {
+            return false;
+        };
+        if !gpu.capabilities().virgl {
+            crate::serial::write_line(format_args!(
+                "[VIRGL] not supported by device (CPU fallback remains trusted path)"
+            ));
+            return true;
+        }
+        let Ok(info) = gpu.capset_info(0) else {
+            crate::serial::write_line(format_args!("[VIRGL] capset_info failed"));
+            return false;
+        };
+        if gpu.create_context(1, b"wovenhat").is_err() {
+            crate::serial::write_line(format_args!("[VIRGL] create_context failed"));
+            return false;
+        }
+        let desc = Resource3dDesc {
+            context_id: 1,
+            resource_id: 99,
+            target: 2,
+            format: 1,
+            bind: 1,
+            width: 64,
+            height: 64,
+        };
+        if gpu.create_resource_3d(desc).is_err() {
+            crate::serial::write_line(format_args!("[VIRGL] create_resource_3d failed"));
+            let _ = gpu.destroy_context(1);
+            return false;
+        }
+        if gpu.attach_resource(1, 99).is_err() {
+            crate::serial::write_line(format_args!("[VIRGL] attach_resource failed"));
+            let _ = gpu.unref_resource(99);
+            let _ = gpu.destroy_context(1);
+            return false;
+        }
+        let mut stream = VirglStream::new();
+        let _ = stream.nop();
+        let _ = stream.clear_color([0xff0000ff, 0, 0, 0]);
+        if gpu.submit_3d(1, stream.as_slice()).is_err() {
+            crate::serial::write_line(format_args!("[VIRGL] submit_3d failed"));
+            let _ = gpu.detach_resource(1, 99);
+            let _ = gpu.unref_resource(99);
+            let _ = gpu.destroy_context(1);
+            return false;
+        }
+        let _ = gpu.detach_resource(1, 99);
+        let _ = gpu.unref_resource(99);
+        let _ = gpu.destroy_context(1);
+        let _ = gpu.shutdown();
+        crate::serial::write_line(format_args!(
+            "[VIRGL] 3D protocol path accepted (capset id={} version={})",
+            info.id, info.max_version
+        ));
+        true
+    }
+
     /// Report the negotiated display and optional 3D capability.
     pub const fn capabilities(&self) -> Capabilities {
         Capabilities {
