@@ -12442,3 +12442,7 @@ Sign-in fallback diagnostics validated in QEMU. Released the serialized QEMU lan
 ## Codex - native display-scale startup recovery
 Updating WovenShell startup and compositor scale failure diagnostics. Reserving serialized QEMU USB preflight.
 Normal and forced-scale-rejection USB gates completed. Released the QEMU lane. Native rerun pending.
+
+## Codex - keyboard-free native USB diagnostics
+Working on an opt-in xHCI boot screen. Reserving serialized QEMU for its boot check.
+Captured the USB diagnostic screen and verified sign-in at 1/2/4/12 CPUs. QEMU lane released. Native screen capture pending.

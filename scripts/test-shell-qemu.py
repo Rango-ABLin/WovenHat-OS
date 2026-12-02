@@ -165,6 +165,7 @@ def main():
     parser.add_argument('--accelerator', choices=('tcg', 'whpx'), default='tcg')
     parser.add_argument('--usb-boot', action='store_true',
                         help='boot the image as USB mass storage on a q35 xHCI controller')
+    parser.add_argument('--usb-boot-diagnostics', action='store_true')
     parser.add_argument('--usb-boot-preflight', action='store_true',
                         help='verify USB boot and demo sign-in through the first desktop frame')
     parser.add_argument('--supervisor-test', action='store_true',
@@ -241,6 +242,8 @@ def main():
                    else 'stage31-service-supervisor-test' if args.supervisor_test
                    else 'hardware-demo' if args.hardware_demo else 'system-apps')
         feature_arguments = ['--features', feature]
+    if args.usb_boot_diagnostics:
+        feature_arguments += ['--features', 'usb-boot-diagnostics']
     cargo_command = ['cargo']
     target_arguments = []
     for variable, setting, default in (
@@ -423,6 +426,10 @@ def main():
                 if process.poll() is not None or time.monotonic() > deadline:
                     raise RuntimeError('Normal boot failed; inspect shell-regression logs')
                 time.sleep(0.1)
+            if args.usb_boot_diagnostics:
+                boot_log = serial.read_text(errors='replace')
+                if '[USB DIAGNOSTIC] controller results displayed' not in boot_log:
+                    raise RuntimeError(f'USB diagnostic screen was not reached; evidence: {out}')
             if args.system_apps and apps_installed_marker(app_count) not in serial.read_text(errors='replace'):
                 raise RuntimeError('Production system-app catalog was not installed; inspect shell-regression logs')
             if args.system_apps and '[WOVENINIT] essential services ready mask=0xf' not in serial.read_text(errors='replace'):

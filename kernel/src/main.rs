@@ -1931,7 +1931,34 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
 
         // Storage, USB and audio controllers: bound through the driver
         // manager; a missing or failing device never stops the boot.
+        #[cfg(feature = "usb-boot-diagnostics")]
+        let driver_log_start = serial::log_position();
         let driver_report = drivers::bring_up();
+
+        #[cfg(feature = "usb-boot-diagnostics")]
+        {
+            let mut log = [0; 8192];
+            let end = serial::log_position();
+            let from = driver_log_start.max(end.saturating_sub(log.len()));
+            let (_, count) = serial::read_log(from, &mut log);
+            let log = alloc::string::String::from_utf8_lossy(&log[..count]);
+            console.set_quiet(false);
+            console.clear();
+            console.println("WovenHat USB controller diagnostics");
+            for line in log.lines().filter(|line| line.starts_with("[DRIVERS] xhci0")) {
+                console.println(line);
+            }
+            console.println("Photograph this screen. Desktop boot resumes in 10 seconds.");
+            serial::write_line(format_args!("[USB DIAGNOSTIC] controller results displayed"));
+            // The boot task cannot sleep, but it can yield to device workers.
+            let started = timer::ticks();
+            while timer::ticks().wrapping_sub(started) < 1000 {
+                task::yield_now();
+            }
+            console.clear();
+            console.set_quiet(cfg!(feature = "system-apps"));
+        }
+
 
         #[cfg(feature = "stage31-driver-restart-test")]
         {

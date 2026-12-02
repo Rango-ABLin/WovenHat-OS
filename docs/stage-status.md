@@ -16152,3 +16152,17 @@ the shell reported the fallback, and sign-in and framebuffer checks passed
 at 12 CPUs. Workspace tests and warning-denying host, kernel and shell
 Clippy passed. Evidence is in audit-artifacts/native-scale-20261202-164241.
 The normal 12-CPU image SHA-256 is 287c9d86a3b80e15aace89537fc034ed7bfee1ddb91d2148aac02674cf001589.
+
+## Native USB controller screen (2026-12-02)
+
+The opt-in usb-boot-diagnostics feature displays the existing xHCI PCI
+discovery and initialization result before WovenShell starts. It reads a
+bounded portion of the kernel serial ring and yields for ten seconds so the
+result can be photographed without keyboard input or a live-log disk.
+The screenshot, build and QEMU evidence are in
+audit-artifacts/usb-controller-screen-20261202-170113. WHPX USB boot and
+demo sign-in passed at 1/2/4/12 CPUs. Workspace tests and warning-denying
+host, hardware-demo diagnostic, and Stage 20.14 kernel Clippy passed.
+The tested 12-CPU image SHA-256 is
+cfb7b53e99e98a4c062eea827c160d48ff48bbb36e54d8c5e378d48b426d4461.
+Native xHCI initialization and mouse reconnect remain open.
