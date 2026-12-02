@@ -7,7 +7,7 @@
 )]
 use core::{
     cmp, ptr,
-    sync::atomic::{fence, AtomicU64, AtomicU8, AtomicU32, Ordering},
+    sync::atomic::{fence, AtomicU32, AtomicU64, AtomicU8, Ordering},
 };
 
 use crate::{
@@ -677,19 +677,17 @@ impl XhciController {
         Ok(slot)
     }
 
-    fn disable_slot(&mut self, slot: u8) {
-        if slot == 0 {
-            return;
-        }
-        // Best effort: a disconnected device may no longer complete the
-        // command. Do not block; pages are released either way.
+    fn disable_slot(&mut self, slot: u8) -> Result<(), InitError> {
+        // The xHC, rather than the unplugged peripheral, completes this command.
         let command_ptr = self.command_ring.push(Trb {
             parameter: 0,
             status: 0,
             control: (TRB_TYPE_DISABLE_SLOT << 10) | (u32::from(slot) << 24),
         });
-        let _ = mmio_write32(self.doorbell_base, 0);
-        let _ = self.wait_command_completion(command_ptr);
+        mmio_write32(self.doorbell_base, 0)?;
+        self.wait_command_completion(command_ptr)?;
+        write_u64(self.dcbaa.bytes_mut(), usize::from(slot) * 8, 0);
+        Ok(())
     }
 
     fn address_device(&mut self) -> Result<(), InitError> {
@@ -1362,9 +1360,9 @@ impl XhciController {
     /// port, each with its own slot, and arm one interrupt transfer for each.
     /// A port whose device is not a boot keyboard or mouse is skipped.
     #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
-    fn enumerate_inputs(&mut self) -> usize {
+    fn enumerate_inputs(&mut self, ports: core::ops::RangeInclusive<u8>) -> usize {
         let mut count = self.inputs.iter().flatten().count();
-        for port in 1..=self.max_ports {
+        for port in ports {
             if count == MAX_INPUTS {
                 break;
             }
@@ -1829,6 +1827,7 @@ impl XhciController {
     fn service_inputs(
         &mut self,
         reports: &mut [(HidKind, usize, [u8; MAX_REPORT]); REPORTS_PER_PASS],
+        input_changed: &mut [bool; MAX_INPUTS],
     ) -> usize {
         // Acknowledge first, so an event written while draining raises a
         // fresh interrupt rather than being folded into this one.
@@ -1847,8 +1846,26 @@ impl XhciController {
             if trb_type(event.control) == TRB_TYPE_PORT_STATUS_CHANGE {
                 // event.parameter bits 24-31 carry the port id.
                 let port = ((event.parameter >> 24) & 0xff) as u8;
-                if port != 0 {
-                    self.handle_port_status_change(port);
+                if (1..=self.max_ports).contains(&port) {
+                    let removed = self.handle_port_status_change(port, input_changed);
+                    if removed.iter().any(|&removed| removed) {
+                        let mut retained = 0;
+                        for index in 0..count {
+                            if !removed[reports[index].1] {
+                                reports[retained] = reports[index];
+                                retained += 1;
+                            }
+                        }
+                        count = retained;
+                        let mut retained = 0;
+                        for index in 0..self.stashed_len {
+                            if !removed[self.stashed[index].1] {
+                                self.stashed[retained] = self.stashed[index];
+                                retained += 1;
+                            }
+                        }
+                        self.stashed_len = retained;
+                    }
                 }
                 continue;
             }
@@ -1892,98 +1909,106 @@ impl XhciController {
         report
     }
 
-    /// Handle a guest-visible connect/disconnect on one root port.
-    /// Returns true if the set of attached input/storage devices changed.
+    /// Handle a root-port connection change, returning the retired input indices.
     #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
-    fn handle_port_status_change(&mut self, port: u8) -> bool {
+    fn handle_port_status_change(
+        &mut self,
+        port: u8,
+        input_changed: &mut [bool; MAX_INPUTS],
+    ) -> [bool; MAX_INPUTS] {
+        const CONNECT_STATUS_CHANGE: u32 = 1 << 17;
+        const CHANGE_BITS: u32 = 0x7f << 17;
+        const PRESERVED_BITS: u32 = (1 << 9) | (3 << 14) | (7 << 25);
+
+        let mut removed = [false; MAX_INPUTS];
         let portsc = self.op_base + 0x400 + (u64::from(port - 1) * 0x10);
         let Ok(status) = mmio_read32(portsc) else {
-            return false;
+            return removed;
         };
-        // Clear change bits (write-one-to-clear) while preserving the rest.
-        let _ = mmio_write32(portsc, status | (1 << 17) | (1 << 21));
-
-        let connected = status & 1 != 0;
-        if !connected {
-            // Disconnect: retire slot + DMA for any input on this port.
-            let mut changed = false;
-            let mut slots_to_retire: [Option<u8>; MAX_INPUTS] = [None; MAX_INPUTS];
-            let mut count = 0usize;
-            for device in self.inputs.iter().flatten() {
-                if device.port == port && count < MAX_INPUTS {
-                    slots_to_retire[count] = Some(device.slot_id);
-                    count += 1;
-                }
-            }
-            for slot_id in slots_to_retire.iter().flatten().copied() {
-                self.disable_slot(slot_id);
-            }
-            for slot in self.inputs.iter_mut() {
-                if let Some(device) = slot.as_ref() {
-                    if device.port == port {
-                        let device = slot.take().unwrap();
-                        device.ring.release();
-                        device.buffer.release();
-                        if let Some(pages) = device._output_context {
-                            pages.release();
-                        }
-                        if let Some(ring) = device._ep0_ring {
-                            ring.release();
-                        }
-                        changed = true;
-                    }
-                }
-            }
-            // Storage on this port.
-            if let Some(device) = self.storage.as_ref() {
-                if device.port == port {
-                    if let Some(device) = self.storage.take() {
-                        device.in_ring.release();
-                        device.out_ring.release();
-                        device.data.release();
-                        device.wrappers.release();
-                        if let Some(pages) = device.output_context {
-                            pages.release();
-                        }
-                        if let Some(ring) = device.ep0_ring {
-                            ring.release();
-                        }
-                    }
-                    changed = true;
-                }
-            }
-            if changed {
-                USB_HOTPLUG_GENERATION.fetch_add(1, Ordering::Relaxed);
-                crate::serial::write_line(format_args!(
-                    "[USB] disconnected on port {}",
-                    port
-                ));
-            }
-            return changed;
+        // In particular, do not write back PED (write-one-to-disable).
+        let _ = mmio_write32(portsc, status & (PRESERVED_BITS | CHANGE_BITS));
+        if status & CONNECT_STATUS_CHANGE == 0 {
+            return removed;
         }
 
-        // Connect: re-enumerate only if no input is currently on this port.
+        if status & 1 == 0 {
+            let mut lost_absolute = false;
+            for (index, was_removed) in removed.iter_mut().enumerate() {
+                if self.inputs[index]
+                    .as_ref()
+                    .is_none_or(|device| device.port != port)
+                {
+                    continue;
+                }
+                let device = self.inputs[index].take().unwrap();
+                *was_removed = true;
+                input_changed[index] = true;
+                lost_absolute |= is_absolute_pointer(device.layout);
+                // On failure, leave these frames allocated. The controller
+                // could still have a reference to them.
+                if self.disable_slot(device.slot_id).is_ok() {
+                    device.ring.release();
+                    device.buffer.release();
+                    if let Some(pages) = device._output_context {
+                        pages.release();
+                    }
+                    if let Some(ring) = device._ep0_ring {
+                        ring.release();
+                    }
+                }
+            }
+            if lost_absolute
+                && !self
+                    .inputs
+                    .iter()
+                    .flatten()
+                    .any(|d| is_absolute_pointer(d.layout))
+            {
+                let _ = crate::woven_input::retire_absolute_pointer_source();
+            }
+
+            let storage_removed = self.storage.as_ref().is_some_and(|d| d.port == port);
+            if storage_removed {
+                let device = self.storage.take().unwrap();
+                if self.disable_slot(device.slot_id).is_ok() {
+                    device.in_ring.release();
+                    device.out_ring.release();
+                    device.data.release();
+                    device.wrappers.release();
+                    if let Some(pages) = device.output_context {
+                        pages.release();
+                    }
+                    if let Some(ring) = device.ep0_ring {
+                        ring.release();
+                    }
+                }
+            }
+            if storage_removed || removed.iter().any(|&removed| removed) {
+                USB_HOTPLUG_GENERATION.fetch_add(1, Ordering::Release);
+                crate::serial::write_line(format_args!("[USB] disconnected on port {port}"));
+            }
+            return removed;
+        }
+
         let already = self.inputs.iter().flatten().any(|d| d.port == port)
             || self.storage.as_ref().is_some_and(|d| d.port == port);
-        if already {
-            return false;
+        if !already {
+            let occupied = core::array::from_fn::<_, MAX_INPUTS, _>(|i| self.inputs[i].is_some());
+            let before_storage = self.storage.is_some();
+            self.enumerate_inputs(port..=port);
+            let mut added = self.storage.is_some() != before_storage;
+            for (index, device) in self.inputs.iter().enumerate() {
+                if !occupied[index] && device.is_some() {
+                    input_changed[index] = true;
+                    added = true;
+                }
+            }
+            if added {
+                USB_HOTPLUG_GENERATION.fetch_add(1, Ordering::Release);
+                crate::serial::write_line(format_args!("[USB] re-enumerated on port {port}"));
+            }
         }
-        // Re-enumerate via the existing path. `enumerate_inputs` skips ports
-        // already handled and resets unhandled connected ports.
-        let before = self.inputs.iter().flatten().count()
-            + usize::from(self.storage.is_some());
-        self.enumerate_inputs();
-        let after = self.inputs.iter().flatten().count()
-            + usize::from(self.storage.is_some());
-        if after != before {
-            USB_HOTPLUG_GENERATION.fetch_add(1, Ordering::Relaxed);
-            crate::serial::write_line(format_args!(
-                "[USB] re-enumerated on port {}",
-                port
-            ));
-            return true;
-        }
-        false
+        removed
     }
 
     pub fn summary(&self) -> (u8, u8, u8, u8) {
@@ -2539,7 +2564,7 @@ pub fn start_input(driver: &'static str) -> Result<InputSummary, InitError> {
     let (keyboards, mice) = {
         let mut slot = CONTROLLER.lock();
         let controller = slot.as_mut().ok_or(InitError::MissingController)?;
-        controller.enumerate_inputs();
+        controller.enumerate_inputs(1..=controller.max_ports);
         count_inputs(controller)
     };
     if keyboards + mice == 0 {
@@ -2783,6 +2808,21 @@ pub fn input_counters() -> (u64, u64) {
     )
 }
 
+#[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
+fn is_absolute_pointer(layout: Option<crate::hid::Layout>) -> bool {
+    layout.is_some_and(|layout| {
+        use crate::hid::{Application, Usage};
+        matches!(
+            layout.application,
+            Application::Mouse | Application::Pointer
+        ) && layout
+            .fields
+            .iter()
+            .flatten()
+            .any(|field| matches!(field.usage, Usage::X | Usage::Y) && !field.relative)
+    })
+}
+
 /// The worker: drain under the lock, publish after it, sleep until the
 /// vector fires again.
 #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
@@ -2800,34 +2840,28 @@ fn input_worker() -> ! {
                 .map(crate::hid::Decoder::new);
         }
     }
-    let mut last_generation = USB_HOTPLUG_GENERATION.load(Ordering::Acquire);
     loop {
         if INPUT_STOP.load(Ordering::Acquire) != 0 {
             INPUT_TASK.store(0, Ordering::Release);
             crate::task::exit_current_task();
         }
         let _ = crate::interrupts::take_pci_device_work(INPUT_VECTOR.load(Ordering::Acquire));
-        // Rebuild per-device state if a hotplug event changed the input set.
-        let generation = USB_HOTPLUG_GENERATION.load(Ordering::Acquire);
-        if generation != last_generation {
-            held = [[0u8; 6]; MAX_INPUTS];
-            buttons = [0u8; MAX_INPUTS];
-            decoders = [None; MAX_INPUTS];
-            if let Some(controller) = CONTROLLER.lock().as_ref() {
-                for (decoder, device) in decoders.iter_mut().zip(controller.inputs.iter()) {
-                    *decoder = device
+        let mut reports = [(HidKind::Other, 0usize, [0u8; MAX_REPORT]); REPORTS_PER_PASS];
+        let count = CONTROLLER.lock().as_mut().map_or(0, |controller| {
+            let mut changed = [false; MAX_INPUTS];
+            let count = controller.service_inputs(&mut reports, &mut changed);
+            for (index, changed) in changed.into_iter().enumerate() {
+                if changed {
+                    held[index] = [0; 6];
+                    buttons[index] = 0;
+                    decoders[index] = controller.inputs[index]
                         .as_ref()
                         .and_then(|device| device.layout)
                         .map(crate::hid::Decoder::new);
                 }
             }
-            last_generation = generation;
-        }
-        let mut reports = [(HidKind::Other, 0usize, [0u8; MAX_REPORT]); REPORTS_PER_PASS];
-        let count = CONTROLLER
-            .lock()
-            .as_mut()
-            .map_or(0, |controller| controller.service_inputs(&mut reports));
+            count
+        });
         INPUT_PASSES.fetch_add(1, Ordering::Relaxed);
         for (kind, index, report) in reports[..count].iter().copied() {
             match kind {

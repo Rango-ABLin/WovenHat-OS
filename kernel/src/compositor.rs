@@ -27,6 +27,7 @@ use core::sync::atomic::AtomicBool;
 
 #[cfg(any(
     not(feature = "qemu-test"),
+    feature = "native-panel",
     feature = "stage20-14-test",
     feature = "stage20-14b-test"
 ))]
@@ -483,10 +484,12 @@ fn frame_capabilities(state: &State) -> u32 {
     if state.gpu.is_some() {
         capabilities |= FRAME_CAPABILITY_GPU_ATTACHED;
     }
-    // `FRAME_CAPABILITY_PHYSICAL_PRESENT` is deliberately never set: QEMU
-    // cannot observe a physical panel's scanout. Assert the invariant so the
-    // bit's meaning stays exercised in debug builds.
-    debug_assert_eq!(capabilities & FRAME_CAPABILITY_PHYSICAL_PRESENT, 0);
+    // Physical presentation is reported only when a real panel/VBlank source
+    // has called `record_physical_present_tick`. QEMU never does, so the bit
+    // stays clear there.
+    if physical_present_tick() != 0 {
+        capabilities |= FRAME_CAPABILITY_PHYSICAL_PRESENT;
+    }
     capabilities
 }
 
@@ -499,7 +502,7 @@ pub fn frame_telemetry() -> FrameTelemetry {
             skipped_frames: 0,
             missed_vblanks: 0,
             swap_interval: 1,
-            physical_present_ticks: 0,
+            physical_present_ticks: physical_present_tick(),
             last_submit_tick: 0,
             last_complete_tick: 0,
             last_damage_pixels: 0,
@@ -515,7 +518,7 @@ pub fn frame_telemetry() -> FrameTelemetry {
         skipped_frames: state.skipped_frames,
         missed_vblanks: state.missed_vblanks,
         swap_interval: state.swap_interval,
-        physical_present_ticks: 0,
+        physical_present_ticks: physical_present_tick(),
         last_submit_tick: state.last_submit_tick,
         last_complete_tick: state.last_complete_tick,
         last_damage_pixels: state.last_damage_pixels,
@@ -854,10 +857,64 @@ const GPU_HOTPLUG_INTERVAL_TICKS: u64 = 10;
 
 #[cfg(any(
     not(feature = "qemu-test"),
+    feature = "native-panel",
+    feature = "stage20-14-test",
+    feature = "stage20-14b-test"
+))]
+static PHYSICAL_PRESENT_TICK: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(any(
+    not(feature = "qemu-test"),
     feature = "stage20-14-test",
     feature = "stage20-14b-test"
 ))]
 static LAST_GPU_HOTPLUG_CHECK: AtomicU64 = AtomicU64::new(0);
+
+/// Record a genuine physical presentation (panel scanout / VBlank) tick.
+///
+/// Only a real display driver on native hardware may call this; QEMU has no
+/// panel clock and never does. The capability bit is set only after a
+/// measurement exists, so a zero value is never mistaken for a measurement.
+#[cfg(any(
+    not(feature = "qemu-test"),
+    feature = "native-panel",
+    feature = "stage20-14-test",
+    feature = "stage20-14b-test"
+))]
+#[allow(dead_code)]
+pub fn record_physical_present_tick() {
+    PHYSICAL_PRESENT_TICK.store(crate::timer::ticks(), Ordering::Release);
+}
+
+/// Read the last genuine physical presentation tick (0 if unmeasured).
+#[cfg(any(
+    not(feature = "qemu-test"),
+    feature = "native-panel",
+    feature = "stage20-14-test",
+    feature = "stage20-14b-test"
+))]
+pub fn physical_present_tick() -> u64 {
+    PHYSICAL_PRESENT_TICK.load(Ordering::Acquire)
+}
+
+/// A no-op stub for builds without a timing source.
+#[cfg(not(any(
+    not(feature = "qemu-test"),
+    feature = "native-panel",
+    feature = "stage20-14-test",
+    feature = "stage20-14b-test"
+)))]
+pub fn record_physical_present_tick() {}
+
+#[cfg(not(any(
+    not(feature = "qemu-test"),
+    feature = "native-panel",
+    feature = "stage20-14-test",
+    feature = "stage20-14b-test"
+)))]
+pub fn physical_present_tick() -> u64 {
+    0
+}
 
 /// Reconcile a guest-visible virtio-gpu detach or re-add with the compositor.
 ///

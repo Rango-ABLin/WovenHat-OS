@@ -26,7 +26,7 @@ static ABSOLUTE_REPORTS: AtomicU64 = AtomicU64::new(0);
 static RELATIVE_SWALLOWED: AtomicU64 = AtomicU64::new(0);
 #[cfg_attr(
     not(feature = "stage13-16-test"),
-    expect(dead_code, reason = "diagnostics read by the stage13-16 self-test")
+    allow(dead_code, reason = "diagnostics read by the stage13-16 self-test")
 )]
 static LATCH_RETIREMENTS: AtomicU64 = AtomicU64::new(0);
 
@@ -40,7 +40,7 @@ pub struct PointerSourceTelemetry {
 
 #[cfg_attr(
     not(feature = "stage13-16-test"),
-    expect(dead_code, reason = "diagnostics read by the stage13-16 self-test")
+    allow(dead_code, reason = "diagnostics read by the stage13-16 self-test")
 )]
 pub fn pointer_source_telemetry() -> PointerSourceTelemetry {
     PointerSourceTelemetry {
@@ -54,8 +54,8 @@ pub fn pointer_source_telemetry() -> PointerSourceTelemetry {
 /// Retire the absolute-source latch. A device-detach path must call this so a
 /// removed tablet cannot keep swallowing a still-attached relative mouse.
 #[cfg_attr(
-    not(feature = "stage13-16-test"),
-    expect(dead_code, reason = "diagnostics used by the stage13-16 self-test")
+    not(any(feature = "stage13-12-test", feature = "stage13-16-test")),
+    allow(dead_code, reason = "used by USB detach and the stage13-16 self-test")
 )]
 pub fn retire_absolute_pointer_source() -> bool {
     let was_active = ABSOLUTE_POINTER_ACTIVE.swap(false, Ordering::AcqRel);

@@ -18,6 +18,7 @@ bench = false
 # every default/release image so no debug lines reach the user console.
 # Serial logging of the same events is unconditional and unaffected.
 hardware-diagnostics = []
+native-panel = []
 physical-probe = []
 physical-wifi = ["physical-probe", "stage13-9-test"]
 qemu-test = []

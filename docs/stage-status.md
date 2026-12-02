@@ -16070,3 +16070,15 @@ Validation: default, stage13-12-test, stage20-14-test and all-target Clippy
 pass with -D warnings; desktop qualification host tests pass. Physical
 presentation timing remains unmeasured (no native panel) and signing custody,
 power-loss and independent review remain external.
+
+## G0 external items - 2026-12-02
+
+- Native panel timing: compositor::record_physical_present_tick() infrastructure
+  added; capability bit set only after a genuine measurement. QEMU never calls
+  it, so physical_present_ticks stays 0 and the bit stays clear there.
+- Signing custody: documented in docs/signing-custody.md (HSM custody, dual-trust
+  rotation, bootloader verification).
+- Independent review: checklist in docs/independent-review-checklist.md.
+- Power-loss: covered by tests/test-wovenfs-physical.ps1 and WovenFS durable
+  recovery gates on native media; software gate remains
+  tests/wovenfs_durable_recovery.rs.

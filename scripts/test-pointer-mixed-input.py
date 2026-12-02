@@ -5,7 +5,7 @@ Boots a non-exiting pointer-diagnostic image with both an emulated PS/2 mouse
 and a QEMU usb-tablet on xHCI. QMP injects absolute reports (which arm the
 kernel's absolute-source latch), relative deltas (which must be swallowed),
 and a held-button absolute report. Assertions use fresh kernel serial
-markers. Guest device removal and reconnect require a separate hotplug gate.
+markers. Use --reconnect to also require guest-observed QMP unplug and replug.
 """
 
 from __future__ import annotations
@@ -41,6 +41,7 @@ class Qmp:
                     raise
                 time.sleep(0.2)
         self.file = self.sock.makefile("rw", encoding="utf-8", newline="\n")
+        self.notifications = []
         self.file.readline()
         self.command("qmp_capabilities")
 
@@ -55,6 +56,8 @@ class Qmp:
             if not line:
                 raise EOFError(f"{name}: QMP disconnected")
             reply = json.loads(line)
+            if "event" in reply:
+                self.notifications.append(reply)
             if "return" in reply:
                 return reply["return"]
             if "error" in reply:
@@ -84,6 +87,7 @@ def button(name: str, down: bool) -> list[dict]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reconnect", action="store_true")
     parser.add_argument("--cpus", type=int, choices=(1, 2, 4), default=1)
     parser.add_argument("--qemu", default=shutil.which("qemu-system-x86_64") or r"C:\Program Files\qemu\qemu-system-x86_64.exe")
     parser.add_argument("--firmware", type=Path)
@@ -93,7 +97,8 @@ def main() -> int:
     firmware = args.firmware or qemu.parent / "share" / "edk2-x86_64-code.fd"
     if not qemu.is_file() or not firmware.is_file():
         parser.error("QEMU and firmware files must exist")
-    out = ROOT / "audit-artifacts" / f"pointer-mixed-{args.cpus}cpu-{time.time_ns()}"
+    mode = "reconnect" if args.reconnect else "mixed"
+    out = ROOT / "audit-artifacts" / f"pointer-{mode}-{args.cpus}cpu-{time.time_ns()}"
     out.mkdir(parents=True)
     build = subprocess.run(
         ["cargo", "run", "--quiet", "--features", "pointer-mixed-test", "--", "--print-image"],
@@ -115,14 +120,18 @@ def main() -> int:
         "-device", "virtio-blk-pci,drive=boot,bootindex=1",
         "-device", "qemu-xhci,id=xhci", "-device", "usb-tablet,bus=xhci.0,id=tablet0",
     ]
+    # qemu-xhci numbers its four SuperSpeed ports first. The USB 2.0
+    # companion of QMP bus port 1 is guest root port 5.
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     errors: list[str] = []
+    notifications: list[dict] = []
     with (out / "qemu.log").open("w") as log:
         process = subprocess.Popen(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
                                    creationflags=flags)
         started = time.time()
         try:
             qmp = Qmp(port, started + 60)
+            notifications = qmp.notifications
             deadline = started + args.timeout
 
             def wait_marker(marker: str, label: str, minimum: int = 1) -> None:
@@ -165,13 +174,38 @@ def main() -> int:
             if count("[PTR] absolute") < before_absolute + 3:
                 errors.append("held-button absolute move did not arrive")
 
-            # Device-level detach is not guest-observable: this kernel has no
-            # input-device hotplug path, so QMP device_del cannot retire the
-            # sticky latch. The kernel-side retirement path is exercised by the
-            # [S13.16P] self-test; this harness verifies the live arbitration
-            # and drag behaviour with both sources attached.
-            if count("relative delivered") > 0:
-                errors.append("relative motion leaked while the tablet was present")
+            if count("relative delivered"):
+                raise RuntimeError("relative motion leaked while the tablet was present")
+
+            if args.reconnect:
+                before_disconnect = count("[USB] disconnected on port 5")
+                qmp.command("device_del", id="tablet0")
+                wait_marker("[USB] disconnected on port 5", "guest unplug", before_disconnect + 1)
+                while not any(event["event"] == "DEVICE_DELETED"
+                              and event.get("data", {}).get("device") == "tablet0"
+                              for event in notifications):
+                    if time.time() >= deadline:
+                        raise RuntimeError("QEMU did not confirm tablet removal")
+                    qmp.command("query-status")
+                    time.sleep(0.2)
+
+                resumed_relative = "relative delivered dx=32 dy=-16"
+                before_relative = count(resumed_relative)
+                qmp.events(relative(32, -16))
+                wait_marker(resumed_relative, "PS/2 resumed", before_relative + 1)
+
+                before_reconnect = count("[USB] re-enumerated on port 5")
+                qmp.command("device_add", driver="usb-tablet", bus="xhci.0",
+                            id="tablet0", port="1")
+                wait_marker("[USB] re-enumerated on port 5", "guest replug", before_reconnect + 1)
+                resumed = "[PTR] absolute x=23000 y=12000 "
+                before_absolute = count(resumed)
+                qmp.events(absolute(23000, 12000))
+                wait_marker(resumed, "tablet resumed", before_absolute + 1)
+                swallowed_again = "relative swallowed dx=-32 dy=16 "
+                before_swallowed = count(swallowed_again)
+                qmp.events(relative(-32, 16))
+                wait_marker(swallowed_again, "tablet regained priority", before_swallowed + 1)
         except (OSError, EOFError, RuntimeError) as error:
             errors.append(str(error))
         finally:
@@ -186,9 +220,12 @@ def main() -> int:
         "pass": not errors,
         "cpus": args.cpus,
         "devices": ["i8042 PS/2 mouse", "usb-tablet on xHCI"],
-        "case": ["absolute", "swallow", "drag"],
-        "limit": "QEMU device_del is not guest-observable without input hotplug; "
-                 "kernel-side latch retirement is covered by the [S13.16P] self-test",
+        "case": ["absolute", "swallow", "drag"] + (
+            ["unplug", "relative resumes", "replug", "tablet resumes", "relative swallowed again"]
+            if args.reconnect else []
+        ),
+        "reconnect": args.reconnect,
+        "qmp_notifications": notifications,
         "errors": errors,
     }
     (out / "result.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n",
