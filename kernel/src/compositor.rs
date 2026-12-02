@@ -154,6 +154,12 @@ struct State {
         feature = "stage20-14b-test"
     ))]
     gpu_recovery_attempted: bool,
+    #[cfg(any(
+        not(feature = "qemu-test"),
+        feature = "stage20-14-test",
+        feature = "stage20-14b-test"
+    ))]
+    gpu_readd_pending: bool,
 }
 
 /// The heads of a multi-scanout virtio-gpu, each `width` x `height`
@@ -209,6 +215,12 @@ impl State {
                 feature = "stage20-14b-test"
             ))]
             gpu_recovery_attempted: false,
+            #[cfg(any(
+                not(feature = "qemu-test"),
+                feature = "stage20-14-test",
+                feature = "stage20-14b-test"
+            ))]
+            gpu_readd_pending: false,
         };
         // A compositor without an initial fill reads as transparent-looking
         // zeros, which the test cannot distinguish from "a client blitted
@@ -830,6 +842,7 @@ pub fn attach_gpu_outputs() -> Result<usize, Error> {
         state.gpu = Some(outputs);
         state.gpu_generation = state.gpu_generation.wrapping_add(1);
         state.gpu_recovery_attempted = false;
+        state.gpu_readd_pending = false;
         state.scale
     };
     rescale_to(scale, None)?;
@@ -849,10 +862,10 @@ static LAST_GPU_HOTPLUG_CHECK: AtomicU64 = AtomicU64::new(0);
 /// Reconcile a guest-visible virtio-gpu detach or re-add with the compositor.
 ///
 /// Runs outside the compositor lock: probing resets and reconfigures the
-/// device, which must not happen while the lock is held. A detach quiesces the
-/// failed device, reclaims its DMA pages and repaints from the boot
-/// framebuffer; a re-add probes and reconfigures the outputs. Returns whether
-/// the attachment changed.
+/// device, which must not happen while the lock is held. A detach marks the
+/// whole surface dirty for the boot framebuffer; DMA pages stay reserved if
+/// reset cannot be confirmed. A re-add gets one probe attempt. Returns
+/// whether the attachment changed.
 #[cfg(any(
     not(feature = "qemu-test"),
     feature = "stage20-14-test",
@@ -872,23 +885,28 @@ pub fn poll_gpu_hotplug() -> bool {
     }
 
     let present = crate::virtio_gpu::Gpu::device_present();
-    let attached = STATE.lock().as_ref().is_some_and(|state| state.gpu.is_some());
-    match (present, attached) {
-        (true, false) => attach_gpu_outputs().is_ok(),
-        (false, true) => {
-            let mut guard = STATE.lock();
-            let Some(state) = guard.as_mut() else {
-                return false;
-            };
+    let mut guard = STATE.lock();
+    let Some(state) = guard.as_mut() else {
+        return false;
+    };
+    if !present {
+        if state.gpu.is_some() {
             detach_gpu(state);
-            // Do not retry an automatic rebuild for a device that is gone;
-            // `poll_gpu_hotplug` owns the re-add path.
             state.gpu_recovery_attempted = true;
             state.damage.add(state.surface.bounds());
-            true
+            state.gpu_readd_pending = true;
+            return true;
         }
-        _ => false,
+        return false;
     }
+    if state.gpu.is_some() || !state.gpu_readd_pending {
+        return false;
+    }
+    // Consume the budget under the state lock before probing. Presence
+    // alone must not restart a failed attachment on every subsequent poll.
+    state.gpu_readd_pending = false;
+    drop(guard);
+    attach_gpu_outputs().is_ok()
 }
 
 /// A no-op for builds without a virtio-gpu, so `present` has one call site.
@@ -1483,6 +1501,17 @@ pub fn pixel_for(pid: u64, x: i32, y: i32) -> Result<u32, Error> {
 /// Present on behalf of the lease holder, taking the display from the terminal
 /// on first use. Returns the number of pixels written.
 pub fn present_for(pid: u64) -> Result<usize, Error> {
+    {
+        let guard = STATE.lock();
+        let state = guard.as_ref().ok_or(Error::NotReady)?;
+        if state.holder != Some(pid) {
+            return Err(Error::NotHolder);
+        }
+        if state.console {
+            return Ok(0);
+        }
+    }
+    let _ = poll_gpu_hotplug();
     let (written, took_display) = {
         let mut guard = STATE.lock();
         let state = guard.as_mut().ok_or(Error::NotReady)?;

@@ -12401,3 +12401,8 @@ not visible to Windows during preflight.
 
 Fresh mixed-pointer 1/2/4-CPU runs passed. Evidence and open lifecycle
 boundaries are recorded in stage status. QEMU lane released.
+
+## Codex - desktop GPU presence handling
+
+Working in the compositor's lease-holder presence checks and automatic
+reattachment budget. Preserve fallback and failed-reset DMA retention.
