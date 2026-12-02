@@ -12406,3 +12406,6 @@ boundaries are recorded in stage status. QEMU lane released.
 
 Working in the compositor's lease-holder presence checks and automatic
 reattachment budget. Preserve fallback and failed-reset DMA retention.
+
+Injected recovery passed at 1/2/4 CPUs. The production guest build was
+blocked by concurrent xHCI source edits. QEMU lane released.

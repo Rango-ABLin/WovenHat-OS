@@ -7,7 +7,7 @@
 )]
 use core::{
     cmp, ptr,
-    sync::atomic::{fence, AtomicU64, AtomicU8, Ordering},
+    sync::atomic::{fence, AtomicU64, AtomicU8, AtomicU32, Ordering},
 };
 
 use crate::{
@@ -43,6 +43,7 @@ const TRB_TYPE_SETUP_STAGE: u32 = 2;
 const TRB_TYPE_DATA_STAGE: u32 = 3;
 const TRB_TYPE_STATUS_STAGE: u32 = 4;
 const TRB_TYPE_ENABLE_SLOT: u32 = 9;
+const TRB_TYPE_DISABLE_SLOT: u32 = 10;
 const TRB_TYPE_ADDRESS_DEVICE: u32 = 11;
 const TRB_TYPE_CONFIGURE_ENDPOINT: u32 = 12;
 const TRB_TYPE_TRANSFER_EVENT: u32 = 32;
@@ -160,6 +161,16 @@ impl DmaPage {
         // SAFETY: all mutable access is serialized by the controller mutex.
         unsafe { &mut *(self.virtual_address as *mut [u8; PAGE_SIZE]) }
     }
+
+    /// Return the backing frame to the allocator. Requires confirmed device
+    /// quiescence: the device must not be able to read or write the page.
+    fn release(self) {
+        if let Ok(frame) = x86_64::structures::paging::PhysFrame::from_start_address(
+            x86_64::PhysAddr::new(self.physical),
+        ) {
+            let _ = memory::deallocate_frame(frame);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -228,6 +239,10 @@ impl Ring {
         bytes[offset..offset + 8].copy_from_slice(&trb.parameter.to_le_bytes());
         bytes[offset + 8..offset + 12].copy_from_slice(&trb.status.to_le_bytes());
         bytes[offset + 12..offset + 16].copy_from_slice(&trb.control.to_le_bytes());
+    }
+
+    fn release(self) {
+        self.page.release();
     }
 }
 
@@ -660,6 +675,21 @@ impl XhciController {
             return Err(InitError::CommandFailed);
         }
         Ok(slot)
+    }
+
+    fn disable_slot(&mut self, slot: u8) {
+        if slot == 0 {
+            return;
+        }
+        // Best effort: a disconnected device may no longer complete the
+        // command. Do not block; pages are released either way.
+        let command_ptr = self.command_ring.push(Trb {
+            parameter: 0,
+            status: 0,
+            control: (TRB_TYPE_DISABLE_SLOT << 10) | (u32::from(slot) << 24),
+        });
+        let _ = mmio_write32(self.doorbell_base, 0);
+        let _ = self.wait_command_completion(command_ptr);
     }
 
     fn address_device(&mut self) -> Result<(), InitError> {
@@ -1814,6 +1844,14 @@ impl XhciController {
             let Ok(Some(event)) = self.try_event() else {
                 break;
             };
+            if trb_type(event.control) == TRB_TYPE_PORT_STATUS_CHANGE {
+                // event.parameter bits 24-31 carry the port id.
+                let port = ((event.parameter >> 24) & 0xff) as u8;
+                if port != 0 {
+                    self.handle_port_status_change(port);
+                }
+                continue;
+            }
             if let Some(report) = self.route_input_event(event) {
                 reports[count] = report;
                 count += 1;
@@ -1852,6 +1890,91 @@ impl XhciController {
         // Keep the device's stream alive whatever the completion said.
         let _ = arm_input(doorbell_base, device);
         report
+    }
+
+    /// Handle a guest-visible connect/disconnect on one root port.
+    /// Returns true if the set of attached input/storage devices changed.
+    #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
+    fn handle_port_status_change(&mut self, port: u8) -> bool {
+        let portsc = self.op_base + 0x400 + (u64::from(port - 1) * 0x10);
+        let Ok(status) = mmio_read32(portsc) else {
+            return false;
+        };
+        // Clear change bits (write-one-to-clear) while preserving the rest.
+        let _ = mmio_write32(portsc, status | (1 << 17) | (1 << 21));
+
+        let connected = status & 1 != 0;
+        if !connected {
+            // Disconnect: retire slot + DMA for any input on this port.
+            let mut changed = false;
+            for slot in self.inputs.iter_mut() {
+                if let Some(device) = slot.as_ref() {
+                    if device.port == port {
+                        let slot_id = device.slot_id;
+                        self.disable_slot(slot_id);
+                        let device = slot.take().unwrap();
+                        device.ring.release();
+                        device.buffer.release();
+                        if let Some(pages) = device._output_context {
+                            pages.release();
+                        }
+                        if let Some(ring) = device._ep0_ring {
+                            ring.release();
+                        }
+                        changed = true;
+                    }
+                }
+            }
+            // Storage on this port.
+            if let Some(device) = self.storage.as_ref() {
+                if device.port == port {
+                    if let Some(device) = self.storage.take() {
+                        device.in_ring.release();
+                        device.out_ring.release();
+                        device.data.release();
+                        device.wrappers.release();
+                        if let Some(pages) = device.output_context {
+                            pages.release();
+                        }
+                        if let Some(ring) = device.ep0_ring {
+                            ring.release();
+                        }
+                    }
+                    changed = true;
+                }
+            }
+            if changed {
+                USB_HOTPLUG_GENERATION.fetch_add(1, Ordering::Relaxed);
+                crate::serial::write_line(format_args!(
+                    "[USB] disconnected on port {}",
+                    port
+                ));
+            }
+            return changed;
+        }
+
+        // Connect: re-enumerate only if no input is currently on this port.
+        let already = self.inputs.iter().flatten().any(|d| d.port == port)
+            || self.storage.as_ref().map_or(false, |d| d.port == port);
+        if already {
+            return false;
+        }
+        // Re-enumerate via the existing path. `enumerate_inputs` skips ports
+        // already handled and resets unhandled connected ports.
+        let before = self.inputs.iter().flatten().count()
+            + usize::from(self.storage.is_some());
+        self.enumerate_inputs();
+        let after = self.inputs.iter().flatten().count()
+            + usize::from(self.storage.is_some());
+        if after != before {
+            USB_HOTPLUG_GENERATION.fetch_add(1, Ordering::Relaxed);
+            crate::serial::write_line(format_args!(
+                "[USB] re-enumerated on port {}",
+                port
+            ));
+            return true;
+        }
+        false
     }
 
     pub fn summary(&self) -> (u8, u8, u8, u8) {
@@ -2387,6 +2510,7 @@ static DEFERRED_STOP: AtomicU8 = AtomicU8::new(0);
 static DEFERRED_TASK: AtomicU64 = AtomicU64::new(0);
 /// Reports copied out of the controller, and worker passes, for the gate.
 static INPUT_REPORTS: AtomicU64 = AtomicU64::new(0);
+static USB_HOTPLUG_GENERATION: AtomicU32 = AtomicU32::new(0);
 static INPUT_PASSES: AtomicU64 = AtomicU64::new(0);
 
 /// What input delivery found and the vector it runs on.
@@ -2634,6 +2758,13 @@ pub fn input_summary() -> Option<InputSummary> {
     })
 }
 
+/// Guest-visible USB hotplug generation: increments on every connect or
+/// disconnect. Used by telemetry and QEMU gates.
+#[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
+pub fn usb_hotplug_generation() -> u32 {
+    USB_HOTPLUG_GENERATION.load(Ordering::Acquire)
+}
+
 /// (reports copied, worker passes) since boot.
 #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
 pub fn input_counters() -> (u64, u64) {
@@ -2660,12 +2791,29 @@ fn input_worker() -> ! {
                 .map(crate::hid::Decoder::new);
         }
     }
+    let mut last_generation = USB_HOTPLUG_GENERATION.load(Ordering::Acquire);
     loop {
         if INPUT_STOP.load(Ordering::Acquire) != 0 {
             INPUT_TASK.store(0, Ordering::Release);
             crate::task::exit_current_task();
         }
         let _ = crate::interrupts::take_pci_device_work(INPUT_VECTOR.load(Ordering::Acquire));
+        // Rebuild per-device state if a hotplug event changed the input set.
+        let generation = USB_HOTPLUG_GENERATION.load(Ordering::Acquire);
+        if generation != last_generation {
+            held = [[0u8; 6]; MAX_INPUTS];
+            buttons = [0u8; MAX_INPUTS];
+            decoders = [None; MAX_INPUTS];
+            if let Some(controller) = CONTROLLER.lock().as_ref() {
+                for (decoder, device) in decoders.iter_mut().zip(controller.inputs.iter()) {
+                    *decoder = device
+                        .as_ref()
+                        .and_then(|device| device.layout)
+                        .map(crate::hid::Decoder::new);
+                }
+            }
+            last_generation = generation;
+        }
         let mut reports = [(HidKind::Other, 0usize, [0u8; MAX_REPORT]); REPORTS_PER_PASS];
         let count = CONTROLLER
             .lock()

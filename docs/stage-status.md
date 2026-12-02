@@ -1,5 +1,21 @@
 # Stage status
 
+## G0 lease-holder GPU presence handling — 2026-12-02
+
+Commit `311b52cb` enables the existing GPU presence poll for authorized
+desktop presents. Observed removal dirties the whole surface for fallback
+and permits one probe after the same PCI function returns. An unacknowledged
+reset still leaves backing pages reserved. The injected recovery matrix
+passes at 1/2/4 CPUs (`stage20.14s-1cpu-1796217136743510400`,
+`stage20.14s-2cpu-1796217228820157900`,
+`stage20.14s-4cpu-1796217251000202300`). These runs do not remove hardware.
+USB endpoint hotplug, physical presentation timing and DMA reclamation
+after unacknowledged removal remain open.
+
+The production hardware-demo check could not boot: its build encountered
+unclosed delimiters in concurrent, uncommitted `kernel/src/xhci.rs` edits.
+Evidence: `audit-artifacts/g0-lease-presence-20261202/kernel-build.log`.
+
 ## G0 closure check — 2026-12-02 — PARTIAL
 
 The mixed-pointer gate now waits for fresh guest serial reports on its
