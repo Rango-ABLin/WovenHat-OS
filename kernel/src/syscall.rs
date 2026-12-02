@@ -4769,10 +4769,16 @@ fn sys_compositor_scale(scale: u64) -> u64 {
     let Ok(scale) = u32::try_from(scale) else {
         return SYSCALL_ERROR;
     };
-    crate::compositor::set_scale_for(crate::task::current_process_id(), scale)
-        .map_or(SYSCALL_ERROR, |(width, height)| {
-            pack_compositor_info(width, height, scale)
-        })
+    let pid = crate::task::current_process_id();
+    match crate::compositor::set_scale_for(pid, scale) {
+        Ok((width, height)) => pack_compositor_info(width, height, scale),
+        Err(error) => {
+            crate::serial::write_line(format_args!(
+                "[DISPLAY] scale request failed pid={pid} scale={scale}: {error:?}"
+            ));
+            SYSCALL_ERROR
+        }
+    }
 }
 
 /// Take the compositor lease. Requires `DisplayIo`.

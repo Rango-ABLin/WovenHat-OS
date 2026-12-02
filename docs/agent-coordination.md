@@ -12438,3 +12438,7 @@ access. QEMU lane released.
 Adding early WovenShell exit status to the fallback console. No QEMU lane reserved yet.
 Reserved serialized QEMU lane for the hardware-demo USB boot preflight.
 Sign-in fallback diagnostics validated in QEMU. Released the serialized QEMU lane. Native diagnosis remains open.
+
+## Codex - native display-scale startup recovery
+Updating WovenShell startup and compositor scale failure diagnostics. Reserving serialized QEMU USB preflight.
+Normal and forced-scale-rejection USB gates completed. Released the QEMU lane. Native rerun pending.

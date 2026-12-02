@@ -6158,10 +6158,18 @@ fn main(args: Args) -> ! {
         Err(_) => fail(3),
     };
     if info.width >= 1280 && info.height >= 800 {
-        info = match libwoven::compositor_set_scale(2) {
-            Ok(info) => info,
-            Err(_) => fail(4),
-        };
+        match libwoven::compositor_set_scale(2) {
+            Ok(scaled) => info = scaled,
+            Err(_) => {
+                log(&[b"woven-shell: startup scale unavailable; using current display geometry"]);
+                // Query again to confirm the lease and get the actual
+                // geometry before allocating or painting the first frame.
+                info = match libwoven::compositor_info() {
+                    Ok(current) => current,
+                    Err(_) => fail(4),
+                };
+            }
+        }
     }
     let staging = match GraphicsSurface::create(TILE_WIDTH as u32, TILE_HEIGHT as u32) {
         Ok(surface) => surface,

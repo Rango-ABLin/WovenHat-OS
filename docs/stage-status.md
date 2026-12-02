@@ -16137,3 +16137,18 @@ from the 4-CPU pass while concurrent xHCI changes prevented a fresh build.
 Workspace tests and warning-denying host and hardware-demo Clippy passed.
 Evidence is in audit-artifacts/native-signin-20261202-163402.
 The 12-CPU tested image SHA-256 is c26237457ac297b72e4895e4a376385c975c02e0391e0f6fa2727031d2f572c0.
+
+## Native sign-in scale recovery (2026-12-02)
+
+The physical diagnostic image reported exit code 4 at WovenShell startup.
+The shell now re-queries compositor geometry and continues if the optional
+startup scale request fails and the lease remains usable. The kernel logs
+the underlying scale error. The physical cause of the rejection remains
+unconfirmed because the original syscall returned only a generic error.
+
+Normal USB boot and demo sign-in passed on 1/2/4/12 CPUs under WHPX.
+A separate shell fixture requested invalid scale 0. The kernel rejected it,
+the shell reported the fallback, and sign-in and framebuffer checks passed
+at 12 CPUs. Workspace tests and warning-denying host, kernel and shell
+Clippy passed. Evidence is in audit-artifacts/native-scale-20261202-164241.
+The normal 12-CPU image SHA-256 is 287c9d86a3b80e15aace89537fc034ed7bfee1ddb91d2148aac02674cf001589.
