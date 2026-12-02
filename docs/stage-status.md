@@ -16109,3 +16109,19 @@ power-loss and independent review remain external.
 - Power-loss: covered by tests/test-wovenfs-physical.ps1 and WovenFS durable
   recovery gates on native media; software gate remains
   tests/wovenfs_durable_recovery.rs.
+
+## G0 hardware-demo USB boot preflight (2026-12-02)
+
+The release hardware-demo image booted through OVMF and emulated q35 xHCI
+USB mass storage under WHPX at 1, 2, 4 and 12 CPUs. Each run required all
+configured CPUs online, guest mass-storage enumeration, Ada demo sign-in
+and a validated first desktop frame. The 12-CPU image SHA-256 is
+`4102651491270b792c80d94fae92fa7fd74e671882215eaa08c53d19fb62e76b`.
+Per-run paths and results are in `audit-artifacts/usb-boot-recheck-20261202-154828/preflight-*.log`.
+
+The full shell regression at 12 CPUs under WHPX signed in and then panicked
+with `multicore scheduling timeout` after the harness invoked `smptest`.
+That gate remains failed. TCG attempts exceeded the sign-in deadline.
+The captured 4-CPU instruction pointer was in scalar SHA-256 compression.
+The previous physical panic remains unidentified. Windows denied raw read
+access to Disk 3 from the current session, so its existing image is unverified.

@@ -27,7 +27,9 @@ def apps_installed_marker(app_count: int) -> str:
             'wallpaper VFS readback 43254 bytes, font VFS readback 621572 bytes')
 
 
-def normal_boot_serial_errors(log: str, system_apps: bool, app_count: int | None = None) -> list[str]:
+def normal_boot_serial_errors(
+    log: str, system_apps: bool, app_count: int | None = None, *, diagnostic: bool = True
+) -> list[str]:
     """Reject fatal evidence even when all positive boot markers appeared.
 
     `app_count` is the number of applications in the packaged catalog
@@ -49,13 +51,13 @@ def normal_boot_serial_errors(log: str, system_apps: bool, app_count: int | None
     if system_apps:
         if app_count is None:
             raise ValueError('a system-apps boot needs the packaged app count')
-        for marker in (apps_installed_marker(app_count),
-                       '[SESSION] WovenShell desktop started',
-                       '[SESSION] diagnostic console',
-                       '[SESSION] back to the desktop'):
+        markers = [apps_installed_marker(app_count), '[SESSION] WovenShell desktop started']
+        if diagnostic:
+            markers.extend(('[SESSION] diagnostic console', '[SESSION] back to the desktop'))
+        for marker in markers:
             if marker not in log:
                 errors.append(f'Missing system-apps marker: {marker}')
-    if '[SMP] acknowledged TLB shootdowns: PASSED' not in log:
+    if diagnostic and '[SMP] acknowledged TLB shootdowns: PASSED' not in log:
         errors.append('Missing keyboard-driven SMP shell acceptance marker')
     return errors
 
@@ -160,8 +162,11 @@ def main():
                         help='build the production system-app image and verify normal-boot installation')
     parser.add_argument('--hardware-demo', action='store_true',
                         help='build the disposable demo image and verify demo sign-in')
+    parser.add_argument('--accelerator', choices=('tcg', 'whpx'), default='tcg')
     parser.add_argument('--usb-boot', action='store_true',
                         help='boot the image as USB mass storage on a q35 xHCI controller')
+    parser.add_argument('--usb-boot-preflight', action='store_true',
+                        help='verify USB boot and demo sign-in through the first desktop frame')
     parser.add_argument('--supervisor-test', action='store_true',
                         help='run the signed-service crash/restart acceptance image')
     parser.add_argument('--woven-init-failure-test', action='store_true',
@@ -169,6 +174,11 @@ def main():
     parser.add_argument('--phase-d-splash-test', action='store_true',
                         help='capture and verify splash-to-desktop framebuffer ownership')
     args = parser.parse_args()
+    if args.usb_boot_preflight:
+        if args.supervisor_test or args.woven_init_failure_test or args.phase_d_splash_test:
+            parser.error('--usb-boot-preflight requires the normal hardware-demo runtime')
+        args.hardware_demo = True
+        args.usb_boot = True
     if (args.hardware_demo or args.supervisor_test or args.woven_init_failure_test
             or args.phase_d_splash_test):
         args.system_apps = True
@@ -254,6 +264,10 @@ def main():
         f'{"-usb" if args.usb_boot else ""}-{args.cpus}cpu-{time.time_ns()}'
     )
     out.mkdir(parents=True, exist_ok=False)
+    if args.usb_boot_preflight:
+        tested_image = out / 'wovenhat-usb-preflight.img'
+        shutil.copyfile(image, tested_image)
+        image = str(tested_image)
     serial = out / 'serial.log'
     serial.write_text('')
     vars_copy = None
@@ -266,7 +280,8 @@ def main():
     boot_devices = (['-device', 'qemu-xhci,id=boot-xhci',
                      '-device', 'usb-storage,bus=boot-xhci.0,drive=boot,bootindex=1']
                     if args.usb_boot else ['-device', 'virtio-blk-pci,drive=boot,bootindex=1'])
-    command = [str(qemu), '-accel', 'tcg,tb-size=128', '-machine',
+    accelerator = 'whpx' if args.accelerator == 'whpx' else 'tcg,tb-size=128'
+    command = [str(qemu), '-accel', accelerator, '-machine',
                'q35' if args.usb_boot else 'pc', '-m', args.memory, '-smp', str(args.cpus),
                '-display', 'none', '-serial', f'file:{serial}', '-no-reboot',
                '-qmp', f'tcp:127.0.0.1:{port},server=on,wait=off',
@@ -460,7 +475,10 @@ def main():
                         deadline = time.monotonic() + 15
                         while 'woven-shell: signed in: ada' not in serial.read_text(errors='replace'):
                             if process.poll() is not None or time.monotonic() > deadline:
-                                raise RuntimeError('The demo account did not sign in; inspect shell-regression logs')
+                                if process.poll() is None:
+                                    registers = execute('human-monitor-command', {'command-line': 'info registers'})
+                                    (out / 'sign-in-timeout-registers.txt').write_text(registers, encoding='utf-8')
+                                raise RuntimeError(f'The demo account did not sign in; evidence: {out}')
                             time.sleep(0.1)
                     time.sleep(2)
                     # Retain the framebuffer *before* switching to diagnostics.
@@ -475,49 +493,61 @@ def main():
                     except ValueError as error:
                         raise RuntimeError(f'Invalid pre-F12 desktop framebuffer: {error}') from error
                     print(f'Normal desktop first-frame evidence: {frame_width}x{frame_height}', flush=True)
-                    execute('send-key', {'keys': [{'type': 'qcode', 'data': 'f12'}], 'hold-time': 40})
-                    deadline = time.monotonic() + 30
-                    while '[SESSION] diagnostic console' not in serial.read_text(errors='replace'):
-                        if process.poll() is not None or time.monotonic() > deadline:
-                            raise RuntimeError('F12 did not open the diagnostic console; inspect shell-regression logs')
+                    if not args.usb_boot_preflight:
+                        execute('send-key', {'keys': [{'type': 'qcode', 'data': 'f12'}], 'hold-time': 40})
+                        deadline = time.monotonic() + 30
+                        while '[SESSION] diagnostic console' not in serial.read_text(errors='replace'):
+                            if process.poll() is not None or time.monotonic() > deadline:
+                                raise RuntimeError('F12 did not open the diagnostic console; inspect shell-regression logs')
+                            time.sleep(0.1)
+                if not args.usb_boot_preflight:
+                    for key in list('smptest') + ['ret']:
+                        execute('send-key', {'keys': [{'type': 'qcode', 'data': key}], 'hold-time': 40})
                         time.sleep(0.1)
-                for key in list('smptest') + ['ret']:
-                    execute('send-key', {'keys': [{'type': 'qcode', 'data': key}], 'hold-time': 40})
-                    time.sleep(0.1)
-                # The SMP shell command runs the full migration/TLB suite on
-                # every requested CPU.  Under host TCG, the 16-CPU profile
-                # can legitimately take several minutes even though the
-                # guest is making progress; keep the normal 60-second gate
-                # for the supported 1/2/4/8 profiles and give the largest
-                # bounded profile a proportional diagnostic window.
-                smp_deadline = 300 if args.cpus == 16 else 60
-                deadline = time.monotonic() + smp_deadline
-                while '[SMP] acknowledged TLB shootdowns: PASSED' not in serial.read_text(errors='replace'):
-                    if process.poll() is not None or time.monotonic() > deadline:
-                        raise RuntimeError('Keyboard/SMP shell command failed; inspect shell-regression logs')
-                    time.sleep(0.1)
-                if args.system_apps:
-                    # Return to the graphical desktop through real QMP keyboard
-                    # input after verifying the diagnostic console's SMP path.
-                    execute('send-key', {'keys': [{'type': 'qcode', 'data': 'f12'}], 'hold-time': 40})
-                    deadline = time.monotonic() + 30
-                    while '[SESSION] back to the desktop' not in serial.read_text(errors='replace'):
+                    # The SMP shell command runs the full migration/TLB suite on
+                    # every requested CPU.  Under host TCG, the 16-CPU profile
+                    # can legitimately take several minutes even though the
+                    # guest is making progress; keep the normal 60-second gate
+                    # for the supported 1/2/4/8 profiles and give the largest
+                    # bounded profile a proportional diagnostic window.
+                    smp_deadline = 300 if args.cpus == 16 else 60
+                    deadline = time.monotonic() + smp_deadline
+                    while '[SMP] acknowledged TLB shootdowns: PASSED' not in serial.read_text(errors='replace'):
                         if process.poll() is not None or time.monotonic() > deadline:
-                            raise RuntimeError('F12 did not return focus to WovenShell')
+                            raise RuntimeError('Keyboard/SMP shell command failed; inspect shell-regression logs')
                         time.sleep(0.1)
-                    time.sleep(1)
-                    restored = out / 'desktop-after-f12-return.ppm'
-                    execute('screendump', {'filename': str(restored)})
-                    if not restored.is_file() or restored.stat().st_size == 0:
-                        raise RuntimeError('No restored-desktop framebuffer was captured')
-                    try:
-                        validate_desktop_frame(restored)
-                    except ValueError as error:
-                        raise RuntimeError(f'Invalid restored desktop framebuffer: {error}') from error
+                    if args.system_apps:
+                        # Return to the graphical desktop through real QMP keyboard
+                        # input after verifying the diagnostic console's SMP path.
+                        execute('send-key', {'keys': [{'type': 'qcode', 'data': 'f12'}], 'hold-time': 40})
+                        deadline = time.monotonic() + 30
+                        while '[SESSION] back to the desktop' not in serial.read_text(errors='replace'):
+                            if process.poll() is not None or time.monotonic() > deadline:
+                                raise RuntimeError('F12 did not return focus to WovenShell')
+                            time.sleep(0.1)
+                        time.sleep(1)
+                        restored = out / 'desktop-after-f12-return.ppm'
+                        execute('screendump', {'filename': str(restored)})
+                        if not restored.is_file() or restored.stat().st_size == 0:
+                            raise RuntimeError('No restored-desktop framebuffer was captured')
+                        try:
+                            validate_desktop_frame(restored)
+                        except ValueError as error:
+                            raise RuntimeError(f'Invalid restored desktop framebuffer: {error}') from error
                 # Check the complete serial trace, not just the positive marker
                 # that ended the polling loop. A panic after boot is a failure.
                 evidence = serial.read_text(errors='replace')
-                failures = normal_boot_serial_errors(evidence, args.system_apps, app_count)
+                failures = normal_boot_serial_errors(
+                    evidence, args.system_apps, app_count, diagnostic=not args.usb_boot_preflight
+                )
+                if args.usb_boot_preflight:
+                    expected = (
+                        f"[SMP] online={args.cpus} expected={args.cpus} ",
+                        "[USB] mass storage on port ",
+                        "woven-shell: signed in: ada",
+                    )
+                    failures.extend(f"Missing USB preflight marker: {marker}" for marker in expected
+                                    if marker not in evidence)
                 if failures:
                     raise RuntimeError('; '.join(failures))
                 # With -no-reboot a guest crash also exits QEMU with status 0,
@@ -536,14 +566,19 @@ def main():
             if exit_status != 0:
                 raise RuntimeError(f'QEMU exited with status {exit_status} after quit')
             # The guest ran until QEMU stopped; re-check everything it logged.
-            failures = normal_boot_serial_errors(serial.read_text(errors='replace'), args.system_apps, app_count)
+            failures = normal_boot_serial_errors(
+                serial.read_text(errors='replace'), args.system_apps, app_count,
+                diagnostic=not args.usb_boot_preflight,
+            )
             if failures:
                 raise RuntimeError('; '.join(failures))
         finally:
             if process.poll() is None:
                 process.kill()
                 process.wait(timeout=5)
-    if args.hardware_demo:
+    if args.usb_boot_preflight:
+        print(f'USB boot preflight: PASS ({args.cpus} CPUs, {args.accelerator})')
+    elif args.hardware_demo:
         print(f'Hardware demo: sign-in + {app_count} applications + desktop + PS/2 IOAPIC + smptest: PASS')
     else:
         print('Normal release shell + PS/2 IOAPIC + smptest: PASS')

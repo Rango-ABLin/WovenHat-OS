@@ -12428,3 +12428,8 @@ serialized QEMU lane is released. Overall G0 remains partial.
 
 ## Codex - physical USB boot recheck
 Reserving the serialized QEMU lane for the production hardware-demo boot gate.
+
+WHPX USB boot preflight passed on 1/2/4/12 CPUs through sign-in and the
+first desktop frame. The full 12-CPU shell gate still panics in the
+post-sign-in smptest. Physical media verification requires elevated read
+access. QEMU lane released.
