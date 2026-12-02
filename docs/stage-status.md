@@ -1,5 +1,19 @@
 # Stage status
 
+## G0 closure check — 2026-12-02 — PARTIAL
+
+The mixed-pointer gate now waits for fresh guest serial reports on its
+existing deadline. It passes at 1/2/4 CPUs. Evidence: `audit-artifacts/pointer-mixed-1cpu-1796216655826403800`,
+`pointer-mixed-2cpu-1796216736285441200`, and
+`pointer-mixed-4cpu-1796216773312738800`. This qualifies attached-source
+arbitration and held-button motion. The USB reconnect path is still open.
+
+Windows enumerated no USB disk during native preflight. No new boot log
+or physical display timing was available. Desktop lease-holder GPU
+detach/re-add remains unqualified, and DMA backing stays reserved when
+reset cannot be acknowledged. These dependencies and the separate G0
+branch's unfinished qualification ledger prevent promoting G0 to PASS.
+
 ## G0 VirtIO reset acknowledgement and optional frame tracing
 
 VirtIO PCI initialization now requires a zero device-status readback after

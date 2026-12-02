@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
-"""G0-E: mixed PS/2 + USB tablet input, drag and device reconnect.
+"""G0-E: mixed PS/2 + USB tablet arbitration and held-button motion.
 
 Boots a non-exiting pointer-diagnostic image with both an emulated PS/2 mouse
 and a QEMU usb-tablet on xHCI. QMP injects absolute reports (which arm the
 kernel's absolute-source latch), relative deltas (which must be swallowed),
-then removes the tablet with ``device_del`` and verifies relative motion is
-delivered again. Re-adding the tablet must re-arm the latch. A held-button
-absolute move exercises dragging. All assertions use kernel serial markers;
-no timing baseline is relaxed.
+and a held-button absolute report. Assertions use fresh kernel serial
+markers. Guest device removal and reconnect require a separate hotplug gate.
 """
 
 from __future__ import annotations
@@ -127,10 +125,10 @@ def main() -> int:
             qmp = Qmp(port, started + 60)
             deadline = started + args.timeout
 
-            def wait_marker(marker: str, label: str) -> None:
+            def wait_marker(marker: str, label: str, minimum: int = 1) -> None:
                 while time.time() < deadline:
                     text = serial.read_text(errors="replace") if serial.exists() else ""
-                    if marker in text:
+                    if text.count(marker) >= minimum:
                         return
                     if process.poll() is not None:
                         raise RuntimeError(f"{label}: guest exited early")
@@ -148,20 +146,21 @@ def main() -> int:
             before_absolute = count("[PTR] absolute")
             qmp.events(absolute(8192, 24576))
             qmp.events(absolute(24576, 8192))
-            wait_marker("[PTR] absolute", "absolute arming")
+            wait_marker("[PTR] absolute", "absolute arming", before_absolute + 2)
             if count("[PTR] absolute") <= before_absolute:
                 errors.append("absolute reports did not reach the guest")
 
             # 2. Relative motion is swallowed while the tablet is present.
             before_swallowed = count("relative swallowed")
             qmp.events(relative(40, -20))
-            wait_marker("relative swallowed", "relative swallow")
+            wait_marker("relative swallowed", "relative swallow", before_swallowed + 1)
             if count("relative swallowed") <= before_swallowed:
                 errors.append("relative motion was not swallowed by the latch")
 
             # 3. Drag: absolute move with the left button held.
             qmp.events(button("left", True))
             qmp.events(absolute(16384, 16384))
+            wait_marker("[PTR] absolute", "held-button move", before_absolute + 3)
             qmp.events(button("left", False))
             if count("[PTR] absolute") < before_absolute + 3:
                 errors.append("held-button absolute move did not arrive")

@@ -12392,3 +12392,12 @@ when the device is absent or reset fails. Recovery passed at 1/2/4 CPUs.
 The optional 128-record frame trace passed a 2-CPU desktop run with 34
 records. Thirteen parser/harness tests and shell/feature Clippy passed.
 QEMU lane released.
+
+## Codex - G0 pointer evidence reconciliation (2026-12-02)
+
+Updating the mixed-pointer harness to await fresh guest reports before
+asserting counts. Reserving its serialized QEMU runs. Native USB media is
+not visible to Windows during preflight.
+
+Fresh mixed-pointer 1/2/4-CPU runs passed. Evidence and open lifecycle
+boundaries are recorded in stage status. QEMU lane released.
