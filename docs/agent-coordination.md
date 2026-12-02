@@ -12416,3 +12416,6 @@ Completed: xHCI borrow fix, shell telemetry markers, qualification script
 parsing, stage-status entry. Clippy (default, stage13-12, stage20-14,
 all-targets) and desktop qualification host tests pass. No collision with
 other owner files.
+
+## Codex - G0 USB reconnect acceptance
+Reserving serialized QEMU lane for pointer hotplug at 1/2/4 CPUs. Existing staged work belongs to the other activity.
