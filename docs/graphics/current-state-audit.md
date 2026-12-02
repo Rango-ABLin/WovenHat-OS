@@ -154,4 +154,5 @@ report. The check runs on QEMU q35 with 1, 2 and 4 guest CPUs.
 
 Use the [stage status](../stage-status.md) to locate the run records.
 The QEMU case covers root-port HID input through guest pointer arbitration.
-Native USB, hub hotplug and physical presentation timing remain open.
+Native USB root-port and hub hotplug are implemented in software; only
+native-hardware qualification and real-panel measurement remain open.

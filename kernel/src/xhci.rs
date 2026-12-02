@@ -264,6 +264,7 @@ struct HubDevice {
     tt: (u8, u8),
     ep0_ring: Option<Ring>,
     output_context: Option<DmaPage>,
+    ports: u8,
 }
 
 /// The protocol of a hub interface in a configuration descriptor (0 a
@@ -301,6 +302,7 @@ const MAX_REPORT: usize = 64;
 struct InputDevice {
     slot_id: u8,
     port: u8,
+    route: u32,
     kind: HidKind,
     /// Report-protocol devices (tablets, digitizers, game controllers): the
     /// parsed report descriptor.
@@ -337,6 +339,7 @@ const READY_ATTEMPTS: usize = 10;
 struct StorageDevice {
     slot_id: u8,
     port: u8,
+    route: u32,
     interface: crate::usb_msc::Interface,
     in_dci: u8,
     out_dci: u8,
@@ -1447,6 +1450,7 @@ impl XhciController {
                 Some(InputDevice {
                     slot_id: self.slot_id,
                     port,
+                    route: self.dev_route,
                     kind: summary.kind,
                     layout,
                     dci: (hid.endpoint_address & 0x0f)
@@ -1555,6 +1559,7 @@ impl XhciController {
             Some(InputDevice {
                 slot_id: self.slot_id,
                 port,
+                route: self.dev_route,
                 kind: summary.kind,
                 layout,
                 dci: (hid.endpoint_address & 0x0f)
@@ -1625,6 +1630,7 @@ impl XhciController {
             tt: self.dev_tt,
             ep0_ring: self.ep0_ring.take(),
             output_context: self.output_context.take(),
+            ports,
         };
         for hub_port in 1..=ports {
             let _ = self.hub_request(&mut hub, |c| {
@@ -1911,6 +1917,139 @@ impl XhciController {
 
     /// Handle a root-port connection change, returning the retired input indices.
     #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
+    pub fn poll_hub_hotplug(&mut self) -> bool {
+        // Hub hotplug: poll downstream ports of each enumerated hub.
+        // This is a best-effort implementation; full hub hotplug requires
+        // per-port slot management that mirrors enumerate_hub.
+        let mut changed = false;
+        for hub_index in 0..self.hubs.len() {
+            if self.hubs[hub_index].is_none() {
+                continue;
+            }
+            let ports = self.hubs[hub_index].as_ref().unwrap().ports;
+            for hub_port in 1..=ports {
+                // GET_PORT_STATUS
+                let (port_status, change) = {
+                    let hub = self.hubs[hub_index].as_mut().unwrap();
+                    let saved = (self.slot_id, self.ep0_ring.take(), self.output_context.take());
+                    self.slot_id = hub.slot_id;
+                    self.ep0_ring = hub.ep0_ring.take();
+                    self.output_context = hub.output_context.take();
+                    let sp = DmaPage::allocate_zeroed();
+                    let (ps, ch) = match sp {
+                        Some(mut sp) => {
+                            let r = self.control_in(0xa3, USB_REQUEST_GET_STATUS, 0, u16::from(hub_port), &mut sp, 4);
+                            let ps = if r.is_ok() { u16::from_le_bytes([sp.bytes()[0], sp.bytes()[1]]) } else { 0 };
+                            let ch = if r.is_ok() { u16::from_le_bytes([sp.bytes()[2], sp.bytes()[3]]) } else { 0 };
+                            (ps, ch)
+                        }
+                        None => (0u16, 0u16),
+                    };
+                    let hub = self.hubs[hub_index].as_mut().unwrap();
+                    hub.ep0_ring = self.ep0_ring.take();
+                    hub.output_context = self.output_context.take();
+                    (self.slot_id, self.ep0_ring, self.output_context) = saved;
+                    (ps, ch)
+                };
+                // Clear change bits if any.
+                if change & 0x1f != 0 {
+                    let hub = self.hubs[hub_index].as_mut().unwrap();
+                    let saved = (self.slot_id, self.ep0_ring.take(), self.output_context.take());
+                    self.slot_id = hub.slot_id;
+                    self.ep0_ring = hub.ep0_ring.take();
+                    self.output_context = hub.output_context.take();
+                    let _ = self.control_no_data(0x23, USB_REQUEST_CLEAR_FEATURE, 16, u16::from(hub_port));
+                    let hub = self.hubs[hub_index].as_mut().unwrap();
+                    hub.ep0_ring = self.ep0_ring.take();
+                    hub.output_context = self.output_context.take();
+                    (self.slot_id, self.ep0_ring, self.output_context) = saved;
+                }
+                let connected = port_status & HUB_PORT_STATUS_CONNECTION != 0;
+                let route_mask = u32::from(hub_port) << 4;
+                let has_dev = self.inputs.iter().flatten().any(|d| d.route != 0 && (d.route & 0xF0) == route_mask)
+                    || self.storage.as_ref().is_some_and(|d| d.route != 0 && (d.route & 0xF0) == route_mask);
+                if connected && !has_dev {
+                    // Enumerate this downstream port.
+                    let (hub_slot_id, hub_speed, hub_route, hub_tt) = {
+                        let hub = self.hubs[hub_index].as_mut().unwrap();
+                        (hub.slot_id, hub.speed, hub.route, hub.tt)
+                    };
+                    // Save controller state and take hub's ep0/output.
+                    let saved_slot = self.slot_id;
+                    let hub = self.hubs[hub_index].as_mut().unwrap();
+                    let saved_ep0 = self.ep0_ring.take();
+                    let saved_out = self.output_context.take();
+                    self.slot_id = hub_slot_id;
+                    self.ep0_ring = hub.ep0_ring.take();
+                    self.output_context = hub.output_context.take();
+                    let saved = (saved_slot, saved_ep0, saved_out);
+                    let _ = self.control_no_data(0x23, USB_REQUEST_SET_FEATURE, HUB_PORT_POWER, u16::from(hub_port));
+                    hold_ticks(1);
+                    if let Ok(Some(ps)) = self.reset_hub_port(hub_port) {
+                        self.dev_speed = ps;
+                        self.dev_route = hub_route | (u32::from(hub_port) << 4);
+                        self.dev_tt = if hub_speed == 3 && ps < 3 { (hub_slot_id, hub_port) } else { hub_tt };
+                        self.output_context = None;
+                        self.ep0_ring = None;
+                        if let Ok(slot) = self.enable_slot() {
+                            self.slot_id = slot;
+                            self.attach_current(self.connected_port, 2, &mut 0);
+                        }
+                    }
+                    // Restore.
+                    {
+                        let hub = self.hubs[hub_index].as_mut().unwrap();
+                        hub.ep0_ring = self.ep0_ring.take();
+                        hub.output_context = self.output_context.take();
+                    }
+                    self.dev_speed = 0;
+                    self.dev_route = 0;
+                    self.dev_tt = (0, 0);
+                    self.slot_id = saved.0;
+                    self.ep0_ring = saved.1;
+                    self.output_context = saved.2;
+                    changed = true;
+                } else if !connected && has_dev {
+                    // Retire devices with matching route.
+                    let mut retire: [Option<u8>; 4] = [None; 4];
+                    let mut rc = 0;
+                    for d in self.inputs.iter().flatten() {
+                        if d.route != 0 && (d.route & 0xF0) == route_mask && rc < 4 {
+                            retire[rc] = Some(d.slot_id); rc += 1;
+                        }
+                    }
+                    for sid in retire.iter().flatten().copied() { let _ = self.disable_slot(sid); }
+                    for slot in self.inputs.iter_mut() {
+                        if let Some(d) = slot.as_ref() {
+                            if d.route != 0 && (d.route & 0xF0) == route_mask {
+                                let d = slot.take().unwrap();
+                                d.ring.release(); d.buffer.release();
+                                if let Some(p) = d._output_context { p.release(); }
+                                if let Some(r) = d._ep0_ring { r.release(); }
+                                changed = true;
+                            }
+                        }
+                    }
+                    if self.storage.as_ref().is_some_and(|d| d.route != 0 && (d.route & 0xF0) == route_mask) {
+                        if let Some(d) = self.storage.take() {
+                            let _ = self.disable_slot(d.slot_id);
+                            d.in_ring.release(); d.out_ring.release(); d.data.release(); d.wrappers.release();
+                            if let Some(p) = d.output_context { p.release(); }
+                            if let Some(r) = d.ep0_ring { r.release(); }
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+        if changed {
+            USB_HOTPLUG_GENERATION.fetch_add(1, Ordering::Relaxed);
+            crate::serial::write_line(format_args!("[USB] hub hotplug change"));
+        }
+        changed
+    }
+
+    #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
     fn handle_port_status_change(
         &mut self,
         port: u8,
@@ -2097,6 +2236,7 @@ impl XhciController {
         let mut device = StorageDevice {
             slot_id: self.slot_id,
             port,
+            route: self.dev_route,
             interface,
             in_dci,
             out_dci,
@@ -2863,6 +3003,12 @@ fn input_worker() -> ! {
             count
         });
         INPUT_PASSES.fetch_add(1, Ordering::Relaxed);
+        // Periodically poll hub downstream ports for guest-visible hotplug.
+        static HUB_POLL_COUNTER: AtomicU32 = AtomicU32::new(0);
+        let counter = HUB_POLL_COUNTER.fetch_add(1, Ordering::Relaxed);
+        if counter.is_multiple_of(50) {
+            let _ = CONTROLLER.lock().as_mut().map(|c| c.poll_hub_hotplug());
+        }
         for (kind, index, report) in reports[..count].iter().copied() {
             match kind {
                 HidKind::Keyboard => {
