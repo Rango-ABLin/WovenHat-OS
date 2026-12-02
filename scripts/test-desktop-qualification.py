@@ -1130,6 +1130,30 @@ def phase7_metrics(serial_path: Path) -> dict[str, Any]:
             text,
         )
     ]
+    frame_telemetry_extended = [
+        {
+            "submit": int(submit),
+            "complete": int(complete),
+            "damage": int(damage),
+        }
+        for submit, complete, damage in re.findall(
+            r"woven-shell: frame telemetry submit=(\d+) complete=(\d+) damage=(\d+)",
+            text,
+        )
+    ]
+    frame_telemetry_counts = [
+        {
+            "count": int(count),
+            "path": int(path),
+            "gpu_generation": int(gen),
+            "capabilities": int(cap),
+        }
+        for count, path, gen, cap in re.findall(
+            r"woven-shell: frame telemetry count=(\d+) path=(\d+) gpu_generation=(\d+) "
+            r"capabilities=(\d+)",
+            text,
+        )
+    ]
     result: dict[str, Any] = {
         "tick_rate_hz": 100,
         "recompose_samples": len(recomposes),
@@ -1150,6 +1174,8 @@ def phase7_metrics(serial_path: Path) -> dict[str, Any]:
         "system_metrics_samples": system_metrics,
         "frame_telemetry_samples": frame_telemetry,
         "pacing_telemetry_samples": pacing_telemetry,
+        "frame_telemetry_extended_samples": frame_telemetry_extended,
+        "frame_telemetry_count_samples": frame_telemetry_counts,
         "g0_frame_trace": [
             {
                 "sequence": int(seq),

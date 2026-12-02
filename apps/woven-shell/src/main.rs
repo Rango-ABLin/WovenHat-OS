@@ -6469,6 +6469,31 @@ fn main(args: Args) -> ! {
                     libwoven::format_u64(frame.swap_interval as u64, &mut interval_digits),
                     b" physical_present=unavailable",
                 ]);
+                let mut submit_digits = [0u8; 20];
+                let mut complete_digits = [0u8; 20];
+                let mut damage_digits = [0u8; 20];
+                let mut count_digits = [0u8; 20];
+                let mut path_digits = [0u8; 20];
+                let mut gen_digits = [0u8; 20];
+                let mut cap_digits = [0u8; 20];
+                log(&[
+                    b"woven-shell: frame telemetry submit=",
+                    libwoven::format_u64(frame.last_submit_tick, &mut submit_digits),
+                    b" complete=",
+                    libwoven::format_u64(frame.last_complete_tick, &mut complete_digits),
+                    b" damage=",
+                    libwoven::format_u64(frame.last_damage_pixels, &mut damage_digits),
+                ]);
+                log(&[
+                    b"woven-shell: frame telemetry count=",
+                    libwoven::format_u64(frame.frame_count, &mut count_digits),
+                    b" path=",
+                    libwoven::format_u64(frame.presentation_path as u64, &mut path_digits),
+                    b" gpu_generation=",
+                    libwoven::format_u64(frame.gpu_generation as u64, &mut gen_digits),
+                    b" capabilities=",
+                    libwoven::format_u64(frame.capabilities as u64, &mut cap_digits),
+                ]);
             }
             if let Ok(metrics) = libwoven::process_metrics() {
                 let mut abi_digits = [0u8; 20];

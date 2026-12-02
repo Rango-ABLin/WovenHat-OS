@@ -1907,11 +1907,20 @@ impl XhciController {
         if !connected {
             // Disconnect: retire slot + DMA for any input on this port.
             let mut changed = false;
+            let mut slots_to_retire: [Option<u8>; MAX_INPUTS] = [None; MAX_INPUTS];
+            let mut count = 0usize;
+            for device in self.inputs.iter().flatten() {
+                if device.port == port && count < MAX_INPUTS {
+                    slots_to_retire[count] = Some(device.slot_id);
+                    count += 1;
+                }
+            }
+            for slot_id in slots_to_retire.iter().flatten().copied() {
+                self.disable_slot(slot_id);
+            }
             for slot in self.inputs.iter_mut() {
                 if let Some(device) = slot.as_ref() {
                     if device.port == port {
-                        let slot_id = device.slot_id;
-                        self.disable_slot(slot_id);
                         let device = slot.take().unwrap();
                         device.ring.release();
                         device.buffer.release();
@@ -1955,7 +1964,7 @@ impl XhciController {
 
         // Connect: re-enumerate only if no input is currently on this port.
         let already = self.inputs.iter().flatten().any(|d| d.port == port)
-            || self.storage.as_ref().map_or(false, |d| d.port == port);
+            || self.storage.as_ref().is_some_and(|d| d.port == port);
         if already {
             return false;
         }

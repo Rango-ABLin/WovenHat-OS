@@ -12409,3 +12409,10 @@ reattachment budget. Preserve fallback and failed-reset DMA retention.
 
 Injected recovery passed at 1/2/4 CPUs. The production guest build was
 blocked by concurrent xHCI source edits. QEMU lane released.
+
+## 2026-12-02 - G0 hardening (safe DMA, hotplug, telemetry)
+
+Completed: xHCI borrow fix, shell telemetry markers, qualification script
+parsing, stage-status entry. Clippy (default, stage13-12, stage20-14,
+all-targets) and desktop qualification host tests pass. No collision with
+other owner files.

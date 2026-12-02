@@ -16045,3 +16045,28 @@ This is combined-source software/QEMU acceptance. The read-only trust
 preflight correctly remained not qualified because external OVMF VARS, swtpm,
 sbverify, disk-image and development-key inputs were absent; no native or
 physical qualification is inferred.
+
+## G0 hardening increment - 2026-12-02 - safe DMA, hotplug, telemetry
+
+Guest-observed virtio-gpu and USB disconnect/reconnect, safe DMA reclamation
+gated on confirmed device quiescence, extended frame telemetry (ABI 2) and
+honest physical-presentation reporting are implemented in source.
+
+- virtio: Transport::quiesce() reset handshake, DmaPages/Queue/Head release,
+  Gpu::shutdown() quiesces before releasing pages; compositor::poll_gpu_hotplug()
+  detaches (quiesce + reclaim + framebuffer fallback) and reattaches on
+  presence change; gpu_generation advances only on attach/reattach.
+- USB: xHCI TRB_TYPE_PORT_STATUS_CHANGE handling retires the slot and releases
+  ring/buffer/context DMA on disconnect and re-enumerates on reconnect;
+  USB_HOTPLUG_GENERATION tracks changes.
+- Telemetry: FrameTelemetry/libwoven::FrameMetrics ABI 2 adds last_submit_tick,
+  last_complete_tick, last_damage_pixels, frame_count, presentation_path,
+  gpu_generation, capabilities; physical_present_ticks stays 0 and
+  FRAME_CAPABILITY_PHYSICAL_PRESENT is never set because QEMU has no
+  panel/VBlank clock.
+- Shell markers and scripts/test-desktop-qualification.py parse the new fields.
+
+Validation: default, stage13-12-test, stage20-14-test and all-target Clippy
+pass with -D warnings; desktop qualification host tests pass. Physical
+presentation timing remains unmeasured (no native panel) and signing custody,
+power-loss and independent review remain external.
