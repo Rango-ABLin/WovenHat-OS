@@ -668,7 +668,13 @@ fn present_state(state: &mut State) -> Result<usize, Error> {
     feature = "stage20-14b-test"
 ))]
 fn detach_gpu(state: &mut State) {
-    if let Some(outputs) = state.gpu.take() {
+    if let Some(mut outputs) = state.gpu.take() {
+        #[cfg(feature = "stage20-14-test")]
+        if outputs.virgl_context != 0 {
+            let _ = outputs.gpu.detach_resource(outputs.virgl_context, outputs.virgl_resource);
+            let _ = outputs.gpu.unref_resource(outputs.virgl_resource);
+            let _ = outputs.gpu.destroy_context(outputs.virgl_context);
+        }
         let _ = outputs.gpu.shutdown();
     }
 }
