@@ -16125,3 +16125,15 @@ That gate remains failed. TCG attempts exceeded the sign-in deadline.
 The captured 4-CPU instruction pointer was in scalar SHA-256 compression.
 The previous physical panic remains unidentified. Windows denied raw read
 access to Disk 3 from the current session, so its existing image is unverified.
+
+## Native sign-in fallback diagnostics (2026-12-02)
+
+A physical boot reached the diagnostic shell after WovenShell exited before
+first presentation. No registered xHCI controller or live USB log was reported.
+The fallback console now includes the retained exit code and startup step.
+The native cause is still unknown. WHPX USB boot and demo sign-in passed at
+1/2/4/12 CPUs with the diagnostic patch. The 12-CPU run reused the artifact
+from the 4-CPU pass while concurrent xHCI changes prevented a fresh build.
+Workspace tests and warning-denying host and hardware-demo Clippy passed.
+Evidence is in audit-artifacts/native-signin-20261202-163402.
+The 12-CPU tested image SHA-256 is c26237457ac297b72e4895e4a376385c975c02e0391e0f6fa2727031d2f572c0.

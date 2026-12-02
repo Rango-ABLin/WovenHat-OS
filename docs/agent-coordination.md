@@ -12433,3 +12433,8 @@ WHPX USB boot preflight passed on 1/2/4/12 CPUs through sign-in and the
 first desktop frame. The full 12-CPU shell gate still panics in the
 post-sign-in smptest. Physical media verification requires elevated read
 access. QEMU lane released.
+
+## Codex - native sign-in fallback
+Adding early WovenShell exit status to the fallback console. No QEMU lane reserved yet.
+Reserved serialized QEMU lane for the hardware-demo USB boot preflight.
+Sign-in fallback diagnostics validated in QEMU. Released the serialized QEMU lane. Native diagnosis remains open.

@@ -3667,6 +3667,16 @@ pub fn s03_process_lifecycle_self_test() -> bool {
     wait_process(handler_child.as_u64()) == Ok(42)
 }
 
+/// Exit code retained in the process table before the parent reaps it.
+#[cfg(all(feature = "system-apps", not(feature = "qemu-test")))]
+pub fn process_exit_code(pid: u64) -> Option<i32> {
+    process_table_lock()
+        .iter()
+        .flatten()
+        .find(|process| process.id.as_u64() == pid && process.state == ProcessState::Exited)
+        .map(|process| process.exit_code)
+}
+
 /// Whether the process named by the raw id `id` is in the table and has not
 /// exited. For a caller that only has the id as `u64` (e.g. across a module
 /// boundary that erases [`ProcessId`], such as [`crate::session::start`]'s

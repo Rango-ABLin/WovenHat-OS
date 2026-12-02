@@ -2119,11 +2119,27 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
                         boot_stage(&mut console, "KERNEL BOOT [7/7]: desktop ready");
                         alloc::format!("SESSION: started as pid {pid} (F12 shows the desktop)")
                     } else if !task::process_alive(pid) {
-                        serial::write_line(format_args!(
-                            "[SESSION] pid {} exited before taking the display",
-                            pid
-                        ));
-                        alloc::format!("SESSION: pid {pid} exited before the desktop appeared")
+                        let exit_code = task::process_exit_code(pid);
+                        let reason = match exit_code {
+                            Some(1) => "invalid startup arguments",
+                            Some(2) => "compositor claim",
+                            Some(3) => "compositor information",
+                            Some(4) => "display scale",
+                            Some(5) => "staging surface creation",
+                            Some(6) => "first frame presentation",
+                            Some(9) => "account loading",
+                            Some(101) => "WovenShell panic",
+                            _ => "inspect boot trace",
+                        };
+                        let code = exit_code
+                            .map_or_else(|| alloc::string::String::from("unknown"), |code| {
+                                alloc::format!("{code}")
+                            });
+                        let status = alloc::format!(
+                            "SESSION: pid {pid} exited before sign-in (code {code}: {reason})"
+                        );
+                        serial::write_line(format_args!("[SESSION] {status}"));
+                        status
                     } else {
                         serial::write_line(format_args!(
                             "[SESSION] pid {} has not taken the display after {}ms",
