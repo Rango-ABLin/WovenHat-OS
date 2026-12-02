@@ -12419,3 +12419,9 @@ other owner files.
 
 ## Codex - G0 USB reconnect acceptance
 Reserving serialized QEMU lane for pointer hotplug at 1/2/4 CPUs. Existing staged work belongs to the other activity.
+
+USB tablet removal, relative recovery, and re-enumeration passed on
+1/2/4 CPUs, as did the 13.12 devices, 13.13, 13.16 and 13.18 regressions.
+Workspace tests and warning-denying Clippy passed. Concurrent commit
+45aeee7f already contains the implementation and harness changes. The
+serialized QEMU lane is released. Overall G0 remains partial.

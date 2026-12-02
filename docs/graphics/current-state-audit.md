@@ -142,3 +142,16 @@ starts with capture/drag cancellation, occluded-client input isolation and
 keyboard-only window focus, verified through an independent Ring-3 input probe.
 This increment is in progress. Persistent settings, performance qualification
 and native-device work follow only after its acceptance gate passes.
+
+## G0 root-port USB tablet lifecycle
+
+The live reconnect case in `scripts/test-pointer-mixed-input.py` removes the
+tablet through QMP, checks the guest xHCI disconnect log and QEMU's
+`DEVICE_DELETED` event, and injects relative PS/2 motion. The case then
+reattaches the tablet on the same bus port and requires guest enumeration,
+the exact injected absolute position and suppression of a fresh relative
+report. The check runs on QEMU q35 with 1, 2 and 4 guest CPUs.
+
+Use the [stage status](../stage-status.md) to locate the run records.
+The QEMU case covers root-port HID input through guest pointer arbitration.
+Native USB, hub hotplug and physical presentation timing remain open.

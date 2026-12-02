@@ -5556,3 +5556,18 @@ for existing credentials. For bounded account inputs, libwoven precomputes the
 keyed SHA-256 states and reuses the padded blocks across iterations with the
 RustCrypto compressor. Inputs outside the account bounds use the generic
 PBKDF2 implementation.
+
+## Root-port USB HID reconnect
+
+The xHCI input worker handles root-port connection changes and enumerates the
+new device on the affected port. It drops queued reports from retired input
+indices and refreshes decoding state for each changed index before publishing
+more reports. Removal of the last connected absolute mouse or pointer clears
+WovenInput's absolute-source latch. The PS/2 mouse can then supply relative
+motion until the reattached tablet sends an absolute report.
+
+The controller must acknowledge Disable Slot before the driver clears the
+slot's DCBAA entry and returns its DMA frames. A failed command leaves the
+frames allocated. The live QEMU gate covers one root-port tablet unplug and
+replug with a PS/2 mouse attached. Hub-port changes, native HID hardware,
+and reclamation after an unacknowledged removal require separate evidence.

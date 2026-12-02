@@ -1,5 +1,32 @@
 # Stage status
 
+## G0 emulated USB tablet reconnect — 2026-12-02
+
+QEMU q35/TCG passed one live tablet unplug/replug cycle on 1, 2, and 4 CPUs
+with commit `45aeee7f`. Each run captured QEMU's `DEVICE_DELETED`, the
+guest's root-port 5 disconnect, restored PS/2 relative motion, guest USB
+re-enumeration, the injected absolute coordinates, and renewed relative
+suppression. A preliminary 2-CPU run exposed an asynchronous QMP
+notification race. The harness now awaits the notification within the
+existing deadline and saves it with the result.
+
+- 1 CPU: `audit-artifacts/pointer-reconnect-1cpu-1796218242716213600`
+- 2 CPUs: `audit-artifacts/pointer-reconnect-2cpu-1796218278870005000`
+- 4 CPUs: `audit-artifacts/pointer-reconnect-4cpu-1796218479002203300`
+- Host tests and warning-denying host, default and affected-feature Clippy:
+  `audit-artifacts/g0-usb-host-20261202-152949`.
+
+Stage 13.12 driver bring-up (`devices`), 13.13 boot-protocol USB input,
+13.16 report-protocol HID, and 13.18 USB mass storage passed on 1/2/4 CPUs.
+Regression serial logs are in `audit-artifacts` under the corresponding
+`stage13.12-devices-*`, `stage13.13-*`, `stage13.16-*` and `stage13.18-*`
+directories from this run. Some older harnesses printed a QMP socket-close
+warning during cleanup after the guest passed with exit 33.
+
+Native USB, hub-port hotplug, and removal without a Disable Slot
+acknowledgment remain unqualified. xHCI releases slot DMA only after
+a successful Disable Slot completion. Overall G0 remains partial.
+
 ## G0 lease-holder GPU presence handling — 2026-12-02
 
 Commit `311b52cb` enables the existing GPU presence poll for authorized
