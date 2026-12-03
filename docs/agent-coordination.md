@@ -12459,3 +12459,11 @@ Multiple-disk QEMU acceptance complete. Released the serialized QEMU lane. Per-d
 Working on read-only USB FAT32 mount paths and Files browsing.
 Reserved serialized QEMU lane for two FAT32 mount paths and second-drive removal.
 Per-drive USB QEMU matrix passed. Released serialized QEMU lane.
+
+## Codex - laptop USB mount image
+Reserving QEMU for a fresh hardware-demo image and 12-CPU boot preflight.
+Fresh rebuild blocked by concurrent uncommitted WovenFiles API errors. Staged the byte-verified 12-CPU image from the accepted per-drive implementation. QEMU lane released.
+
+## Codex - persistent USB status
+Adding a read-only USB status view in WovenFiles. Reserving the QEMU lane.
+USB status rendered in QEMU. Release USB boot passed at 12 CPUs. QEMU lane released.

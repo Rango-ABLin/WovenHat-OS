@@ -16218,3 +16218,13 @@ disconnect. USB boot and sign-in passed at 12 CPUs. Workspace tests and
 warning-denying kernel, host and WovenFiles Clippy passed. See
 audit-artifacts/per-drive-usb-20261203-100336 and the corresponding
 target/shell-regression directories. Native hardware remains unverified.
+
+## Laptop USB status diagnostics (2026-12-03)
+
+WovenFiles displays the controller initialization result, detected disk
+count and mount results in USB drives. The status is also exposed through
+the read-only /usb-status.txt node. QEMU displayed two mounted drives in
+the sidebar. The release image passed 12-CPU USB boot and sign-in. Kernel
+and host Clippy and workspace tests passed. Physical diagnosis is pending.
+Image SHA-256: dcac61475ef05adaca98892582785c685b6b2eddeb755fb060e11c68e6064b2c.
+Evidence: audit-artifacts/usb-status-20261203-103517.

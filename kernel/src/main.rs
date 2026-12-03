@@ -1931,10 +1931,9 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
 
         // Storage, USB and audio controllers: bound through the driver
         // manager; a missing or failing device never stops the boot.
-        #[cfg(feature = "usb-boot-diagnostics")]
         let driver_log_start = serial::log_position();
         let driver_report = drivers::bring_up();
-        if let Err(error) = storage::start_usb_mounts() {
+        if let Err(error) = storage::start_usb_mounts(driver_log_start) {
             serial::write_line(format_args!("[USB MOUNT] worker unavailable: {error:?}"));
         }
 

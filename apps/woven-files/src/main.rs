@@ -17,8 +17,8 @@ libwoven::entry!(main);
 const MAX_ENTRIES: usize = 256;
 const MAX_PREVIEW: usize = 4096;
 
-const WIDTH: u32 = 800;
-const HEIGHT: u32 = 600;
+const WIDTH: u32 = 560;
+const HEIGHT: u32 = 320;
 const BG: u32 = rgb(18, 18, 28);
 const SIDEBAR_BG: u32 = rgb(24, 24, 36);
 const TOOLBAR_BG: u32 = rgb(28, 28, 42);
@@ -440,6 +440,25 @@ fn draw_files(
     canvas.draw_text_system(16, 190, "  /mnt", TEXT_DIM);
     canvas.draw_text_system(16, 206, "  /usb", TEXT_DIM);
 
+    if view.navigation.location() == "/usb" {
+        canvas.draw_text_system(12, 226, "USB status", ACCENT);
+        let mut bytes = [0; 1024];
+        if let Ok(file) = libwoven::open("/usb-status.txt") {
+            let read = libwoven::read(file, &mut bytes);
+            let _ = libwoven::close(file);
+            if let Ok(length) = read {
+                let status = core::str::from_utf8(&bytes[..length]).unwrap_or("");
+                let lines = ((sidebar_top + sidebar_h - 244) / 12).max(0) as usize;
+                for (row, line) in status.lines().filter(|line| line.is_ascii()).take(lines).enumerate() {
+                    let line = &line[..line.len().min(26)];
+                    canvas.draw_text_system(12, 244 + row as i32 * 12, line, TEXT);
+                }
+            }
+        } else {
+            canvas.draw_text_system(12, 244, "Status unavailable", TEXT_DIM);
+        }
+    }
+
     // Address bar
     let addr_x = sidebar_w + 8;
     let addr_y = 66;
@@ -456,7 +475,7 @@ fn draw_files(
     canvas.fill_rect(content_x, content_y, content_w, 20, TOOLBAR_BG);
     canvas.draw_text_system(content_x + 8, content_y + 4, "Name", TEXT);
     canvas.draw_text_system(content_x + 260, content_y + 4, "Type", TEXT);
-    canvas.draw_text_system(content_x + 380, content_y + 4, "Size", TEXT);
+    canvas.draw_text_system(w - 66, content_y + 4, "Size", TEXT);
     canvas.fill_rect(content_x, content_y + 19, content_w, 1, BORDER);
 
     // File list
@@ -765,7 +784,7 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
     if window.share_with(shell).is_err() {
         fail(5);
     }
-    const TITLE: &[u8] = b"WovenFiles";
+    const TITLE: &[u8] = b"Files";
     let mut open = [0u8; 16 + TITLE.len()];
     open[..4].copy_from_slice(b"WOPN");
     open[4..12].copy_from_slice(&window.handle().to_le_bytes());
@@ -826,32 +845,31 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                     }
                     let _ = render_files!(&window, pointer, pointer_pressed, status, selected, &navigation);
                 }
-            } else if message.get(..4) == Some(&b"WPTD"[..]) && length >= 6 {
-                let x = u16::from_le_bytes([message[2], message[3]]);
-                let y = u16::from_le_bytes([message[4], message[5]]);
+            } else if message.get(..4) == Some(&b"WPBT"[..]) && length == 10 && message[4] == 0 {
+                let x = u16::from_le_bytes([message[6], message[7]]);
+                let y = u16::from_le_bytes([message[8], message[9]]);
                 pointer = Some((x, y));
-                pointer_pressed = true;
-                let content_x = 188i32;
-                let list_y = 114i32;
-                let row_h = 22i32;
-                if x as i32 >= content_x {
-                    let row = (y as i32 - list_y) / row_h;
-                    if row >= 0 {
-                        let idx = navigation.first + row as usize;
+                pointer_pressed = message[5] != 0;
+                if pointer_pressed {
+                    if x < 180 && ((112..134).contains(&y) || (200..222).contains(&y)) {
+                        navigation.open("/usb");
+                        selected = usize::MAX;
+                    } else if x < 180 && ((90..112).contains(&y) || (184..200).contains(&y)) {
+                        navigation.open("/mnt");
+                        selected = usize::MAX;
+                    } else if x >= 188 && y >= 114 {
+                        let index = navigation.first + usize::from((y - 114) / 22);
                         let mut name = [0u8; 255];
-                        if let Ok((len, is_dir)) = libwoven::read_dir(navigation.location(), idx, &mut name) {
-                            navigation.select_entry(idx, &name[..len], is_dir);
-                            selected = idx;
+                        if let Ok((len, is_dir)) = libwoven::read_dir(navigation.location(), index, &mut name) {
+                            navigation.select_entry(index, &name[..len], is_dir);
+                            selected = index;
                         }
                     }
                 }
                 let _ = render_files!(&window, pointer, pointer_pressed, status, selected, &navigation);
-            } else if message.get(..4) == Some(&b"WPTU"[..]) && length >= 6 {
-                pointer_pressed = false;
-                let _ = render_files!(&window, pointer, pointer_pressed, status, selected, &navigation);
-            } else if message.get(..4) == Some(&b"WMOV"[..]) && length >= 6 {
-                let x = u16::from_le_bytes([message[2], message[3]]);
-                let y = u16::from_le_bytes([message[4], message[5]]);
+            } else if message.get(..4) == Some(&b"WPMV"[..]) && length == 8 {
+                let x = u16::from_le_bytes([message[4], message[5]]);
+                let y = u16::from_le_bytes([message[6], message[7]]);
                 pointer = Some((x, y));
                 let _ = render_files!(&window, pointer, pointer_pressed, status, selected, &navigation);
             }

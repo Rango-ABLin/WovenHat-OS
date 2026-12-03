@@ -3632,7 +3632,7 @@ pub fn page_cache_stats() -> crate::page_cache::Stats {
 }
 
 pub(crate) fn usb_mount_path(path: &str) -> bool {
-    path == "/usb" || path.starts_with("/usb/")
+    path == "/usb-status.txt" || path == "/usb" || path.starts_with("/usb/")
 }
 
 #[cfg(not(feature = "qemu-test"))]
@@ -3647,15 +3647,51 @@ pub(crate) fn notify_usb_mounts() {
 }
 
 #[cfg(not(feature = "qemu-test"))]
-pub(crate) fn start_usb_mounts() -> Result<(), crate::task::SpawnError> {
-    crate::task::spawn_io_service("usb-mounts", usb_mount_worker).map(|_| ())
+pub(crate) fn start_usb_mounts(log_start: usize) -> Result<(), crate::task::SpawnError> {
+    USB_DRIVER_LOG_START.store(log_start, Ordering::Release);
+    let _ = vfs::create_read_only("/usb-status.txt", b"USB mount worker pending");
+    let result = crate::task::spawn_io_service("usb-mounts", usb_mount_worker).map(|_| ());
+    if result.is_err() {
+        let _ = vfs::overwrite_trusted("/usb-status.txt", b"USB mount worker failed to start");
+    }
+    result
+}
+
+#[cfg(not(feature = "qemu-test"))]
+static USB_DRIVER_LOG_START: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(not(feature = "qemu-test"))]
+fn usb_controller_status() -> alloc::string::String {
+    let mut bytes = [0; 8192];
+    let (_, length) = crate::serial::read_log(
+        USB_DRIVER_LOG_START.load(Ordering::Acquire), &mut bytes,
+    );
+    let log = alloc::string::String::from_utf8_lossy(&bytes[..length]);
+    let detail = log.lines().find_map(|line| {
+        line.strip_prefix("[DRIVERS] xhci0 init error: ")
+            .or_else(|| line.strip_prefix("[DRIVERS] xhci0 bind error: "))
+    });
+    if let Some(detail) = detail {
+        return alloc::format!("xHCI: {detail}");
+    }
+    let outcome = log.lines().find_map(|line| {
+        let outcome = line.strip_prefix("[DRIVERS] xhci0")?;
+        if outcome == ": absent" {
+            Some("absent")
+        } else {
+            outcome.strip_prefix(" at ")?.rsplit_once(": ").map(|(_, status)| status)
+        }
+    });
+    alloc::format!("xHCI: {}", outcome.unwrap_or("status unavailable"))
 }
 
 #[cfg(not(feature = "qemu-test"))]
 fn usb_mount_worker() -> ! {
     USB_MOUNT_TASK.store(crate::task::current_task_id().as_u64(), Ordering::Release);
     let _ = vfs::mkdir("/usb");
+    let controller_status = usb_controller_status();
     let mut previous = [None; crate::xhci::MAX_USB_DISKS];
+    let mut failures = [None; crate::xhci::MAX_USB_DISKS];
     loop {
         let current = crate::xhci::usb_disks();
         for disk in previous.into_iter().flatten() {
@@ -3666,21 +3702,40 @@ fn usb_mount_worker() -> ! {
                 crate::serial::write_line(format_args!("[USB MOUNT] {path} detached"));
             }
         }
-        for mut disk in current.into_iter().flatten() {
+        for (index, entry) in current.into_iter().enumerate() {
+            let Some(mut disk) = entry else {
+                failures[index] = None;
+                continue;
+            };
             if previous.contains(&Some(disk)) {
                 continue;
             }
             let path = alloc::format!("/usb/{}", disk.0);
+            failures[index] = None;
             match mount_usb_fat32(&mut disk, &path) {
                 Ok(count) => crate::serial::write_line(format_args!(
                     "[USB MOUNT] {path} read-only entries={count}"
                 )),
-                Err(_) => {
+                Err(error) => {
+                    failures[index] = Some(error);
+                    crate::serial::write_line(format_args!("[USB MOUNT] {path} failed: {error:?}"));
                     let _ = vfs::unpublish_children(&path);
                     let _ = vfs::remove(&path);
                 }
             }
         }
+        use core::fmt::Write;
+        let mut status = alloc::format!("{controller_status}\nDisks detected: {}\n", current.iter().flatten().count());
+        for (index, disk) in current.iter().enumerate() {
+            if let Some(disk) = disk {
+                if let Some(error) = failures[index] {
+                    let _ = writeln!(status, "Disk {}: {error:?}", disk.0);
+                } else {
+                    let _ = writeln!(status, "Disk {}: mounted", disk.0);
+                }
+            }
+        }
+        let _ = vfs::overwrite_trusted("/usb-status.txt", status.as_bytes());
         previous = current;
         crate::task::wait_for_event();
     }
