@@ -1,5 +1,18 @@
 # WovenHat OS Architecture & Codebase Guide
 
+## Native xHCI startup (2026-12-03)
+
+xHCI initialization observes Controller Not Ready around the hardware reset
+and gives Intel controllers a brief reset access delay. Controllers that
+advertise per-port power control get their unpowered ports enabled before
+enumeration. Port reset preserves ordinary state fields, leaves write-one-to-
+clear fields alone, and requires both connection and port enablement before
+device addressing.
+
+Reference implementations for the readiness and port-register semantics are
+the Linux [xHCI controller](https://github.com/torvalds/linux/blob/master/drivers/usb/host/xhci.c)
+and [root hub](https://github.com/torvalds/linux/blob/master/drivers/usb/host/xhci-hub.c).
+
 ## System labels and USB HID initialization (2026-12-03)
 
 The fixed-cell system label API uses the bitmap renderer so glyph advances

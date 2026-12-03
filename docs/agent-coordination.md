@@ -12516,3 +12516,8 @@ Boot and report HID passed at 1/2/4 CPUs. Restored font visually checked in the 
 ## Codex - manual login verification
 Checking blank and wrong demo PINs on a separate QEMU session. The previous interactive probe injected the correct demo PIN and launcher keys.
 On the corrected image, QEMU rejected blank and wrong PINs, stayed at sign-in, and launched no apps. Manual test guest remains running.
+
+## Codex - G0 native xHCI bring-up
+Reserved QEMU lane for controller readiness, port power, and reset regression. Physical enumeration evidence is still needed.
+Driver, boot-HID, report-HID, storage and reconnect matrices passed on 1/2/4 CPUs, as did host tests and host/feature Clippy. The current WEX tree failed the Files window gate. Isolated 0535dae5 plus the xHCI patch passed the two-drive Files and 12-CPU boot checks. QEMU lane released. Laptop flash authorized and started.
+The isolated G0 native xHCI image was flashed to the 15.7 GB boot stick ending 6378, read-back verified, and WOVENLOG recreated. Awaiting laptop enumeration, file preview, and mouse/replug evidence.

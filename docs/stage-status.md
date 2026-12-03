@@ -1,5 +1,16 @@
 # Stage status
 
+## G0 native xHCI retest preparation — 2026-12-03
+
+Controller readiness, port power and reset writes were corrected. Driver
+bring-up, boot HID, report HID, USB storage, and pointer reconnect passed
+on 1, 2, and 4 CPUs. Host tests and warning-denying host and affected-feature
+Clippy passed. An isolated build of `0535dae5` plus the xHCI changes passed the
+two-drive Files test and 12-CPU USB boot. The concurrent WEX rewrite changes
+the Files UI and did not pass the existing Files gate. Evidence is under
+`audit-artifacts/g0-native-xhci-20261203-135946`. Native USB and the remaining
+graphics qualification gates are open.
+
 ## System label and USB mouse compatibility check — 2026-12-03
 
 The fixed-cell font rendered legible Files labels and previews in the 4-CPU

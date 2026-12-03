@@ -53,10 +53,13 @@ const TRB_TYPE_PORT_STATUS_CHANGE: u32 = 34;
 const USB_REQUEST_GET_DESCRIPTOR: u8 = 6;
 /// USBSTS Controller Not Ready.
 const USBSTS_CNR: u32 = 1 << 11;
-/// PORTSC Port Power, and the bits a write must carry over unchanged
-/// (everything but the write-one-to-clear change bits and Port Enabled).
+/// PORTSC Port Power and state bits safe to preserve on an ordinary write.
 const PORTSC_PP: u32 = 1 << 9;
-const PORTSC_PRESERVE: u32 = 0x0e01_c3e0;
+const PORTSC_PRESERVE: u32 = (0x1f << 5) | (3 << 14) | (7 << 25);
+const PORTSC_CONNECTED: u32 = 1;
+const PORTSC_ENABLED: u32 = 1 << 1;
+const PORTSC_RESET: u32 = 1 << 4;
+const HCC1_PORT_POWER_CONTROL: u32 = 1 << 3;
 /// xHCI extended capability: USB Legacy Support, and its semaphores and
 /// SMI controls.
 const XECP_LEGACY_SUPPORT: u32 = 1;
@@ -502,6 +505,7 @@ impl XhciController {
         // Firmware owns the controller at boot (it emulates a PS/2 keyboard
         // through it); take it over before resetting it.
         take_from_firmware(mmio, hcc1)?;
+        wait_until(op_base + 0x04, USBSTS_CNR, 0)?;
 
         let command = mmio_read32(op_base)?;
         mmio_write32(op_base, command & !1)?;
@@ -511,9 +515,27 @@ impl XhciController {
         mmio_write32(op_base, (command & !1) | (1 << 1))?;
         crate::serial::write_line(format_args!("[XHCI] controller reset requested"));
         hw_diag!(b"[XHCI] controller reset requested\n");
+        if device.vendor_id == 0x8086 {
+            crate::timer::spin_ms(1);
+        }
         wait_until(op_base, 1 << 1, 0)?;
+        wait_until(op_base + 0x04, USBSTS_CNR, 0)?;
         crate::serial::write_line(format_args!("[XHCI] controller reset complete"));
         hw_diag!(b"[XHCI] controller reset complete\n");
+        if hcc1 & HCC1_PORT_POWER_CONTROL != 0 {
+            let mut changed = false;
+            for index in 0..u64::from(max_ports) {
+                let portsc = op_base + 0x400 + index * 0x10;
+                let status = mmio_read32(portsc)?;
+                if status & PORTSC_PP == 0 {
+                    mmio_write32(portsc, (status & PORTSC_PRESERVE) | PORTSC_PP)?;
+                    changed = true;
+                }
+            }
+            if changed {
+                crate::timer::spin_ms(20);
+            }
+        }
 
         let mut dcbaa = DmaPage::allocate_zeroed().ok_or(InitError::DmaUnavailable)?;
         let command_page = DmaPage::allocate_zeroed().ok_or(InitError::DmaUnavailable)?;
@@ -640,10 +662,12 @@ impl XhciController {
     fn reset_port(&mut self, port: u8) -> Result<(), InitError> {
         let portsc = self.op_base + 0x400 + (u64::from(port - 1) * 0x10);
         let value = mmio_read32(portsc)?;
-        mmio_write32(portsc, value | (1 << 4))?;
+        // Port Enabled and the change bits are write-one-to-clear.
+        mmio_write32(portsc, (value & PORTSC_PRESERVE) | PORTSC_RESET)?;
+        let ready = PORTSC_CONNECTED | PORTSC_ENABLED;
         for _ in 0..POLL_LIMIT {
             let current = mmio_read32(portsc)?;
-            if current & (1 << 4) == 0 && current & 1 != 0 {
+            if current & (PORTSC_RESET | ready) == ready {
                 return Ok(());
             }
             core::hint::spin_loop();
