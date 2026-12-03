@@ -151,8 +151,8 @@ fn paint(window: &GraphicsSurface, content_len: usize, first_line: usize) -> boo
         return false;
     };
     canvas.fill_rect(0, 0, canvas.width(), canvas.height(), BG);
-    canvas.draw_text(14, 12, "WovenPDF  |  Text Preview", ACCENT);
-    canvas.draw_text(14, 32, "Left: previous   Right: next", ACCENT);
+    canvas.draw_text_system(14, 12, "WovenPDF  |  Text Preview", ACCENT);
+    canvas.draw_text_system(14, 32, "Left: previous   Right: next", ACCENT);
     canvas.fill_rect(12, 56, 456, 250, PAGE);
     let decoded_len = unsafe { DECODED_LENGTH };
     if decoded_len != 0 {
@@ -165,16 +165,16 @@ fn paint(window: &GraphicsSurface, content_len: usize, first_line: usize) -> boo
             456,
             250,
             |item| {
-                canvas.draw_text(25 + item.x, 56 + item.y, item.text, INK);
+                canvas.draw_text_system(25 + item.x, 56 + item.y, item.text, INK);
                 Ok(())
             },
         );
         if result.is_err() {
-            canvas.draw_text(25, 75, "Unsupported page content", INK);
+            canvas.draw_text_system(25, 75, "Unsupported page content", INK);
         }
     } else if content_len == 0 {
-        canvas.draw_text(25, 75, "No supported PDF text to display.", INK);
-        canvas.draw_text(25, 94, "Uncompressed Tj strings only.", INK);
+        canvas.draw_text_system(25, 75, "No supported PDF text to display.", INK);
+        canvas.draw_text_system(25, 94, "Uncompressed Tj strings only.", INK);
     } else {
         let data = unsafe { &*crate::TEXT.0.get() };
         let mut line = 0usize;
@@ -187,7 +187,7 @@ fn paint(window: &GraphicsSurface, content_len: usize, first_line: usize) -> boo
                     // invalid input rather than interpreting arbitrary bytes.
                     let end = i.min(start + 68);
                     if let Ok(s) = core::str::from_utf8(&data[start..end]) {
-                        canvas.draw_text(25, y, s, INK);
+                        canvas.draw_text_system(25, y, s, INK);
                     }
                     y += 15;
                 }
