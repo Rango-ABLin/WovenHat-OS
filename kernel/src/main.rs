@@ -1707,6 +1707,11 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         // taken by an IRQ handler.
         let mouse_present = mouse::init();
         serial::write_line(format_args!("[BOOT] ps2 mouse present={}", mouse_present));
+        if !mouse_present {
+            serial::write_line(format_args!(
+                "[BOOT] no PS/2 mouse (normal on systems with only USB/I2C input)"
+            ));
+        }
         if !smp::routed_irq() {
             pic::unmask(timer::IRQ);
             pic::unmask(keyboard::IRQ);

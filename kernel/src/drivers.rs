@@ -139,10 +139,18 @@ const SPECS: [Spec; COUNT] = [
             }
             #[cfg(feature = "qemu-test")]
             match crate::xhci::start_input("xhci0") {
-                Ok(input) => crate::serial::write_line(format_args!(
-                    "[DRIVERS] xhci0 input: keyboards={} mice={} vector={:#x}",
-                    input.keyboards, input.mice, input.vector
-                )),
+                Ok(input) => {
+                    if input.keyboards == 0 && input.mice == 0 {
+                        crate::serial::write_line(format_args!(
+                            "[DRIVERS] xhci0: no keyboard or mouse found; USB input unavailable (try a USB mouse)"
+                        ));
+                    } else {
+                        crate::serial::write_line(format_args!(
+                            "[DRIVERS] xhci0 input: keyboards={} mice={} vector={:#x}",
+                            input.keyboards, input.mice, input.vector
+                        ));
+                    }
+                }
                 Err(error) => crate::serial::write_line(format_args!(
                     "[DRIVERS] xhci0 input unavailable: {:?}",
                     error

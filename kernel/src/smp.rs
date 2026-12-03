@@ -1125,8 +1125,6 @@ pub fn start(topology: Option<crate::hal::acpi::Summary>, offset: u64) {
     let (mouse_gsi, mouse_flags) = topology.isa_gsi[12].unwrap_or((12, 0));
     if mouse_gsi >= topology.io_apic_gsi_base
         && mouse_gsi - topology.io_apic_gsi_base <= max
-        && mouse_flags & 3 != 2
-        && (mouse_flags >> 2) & 3 != 2
     {
         let pin = mouse_gsi - topology.io_apic_gsi_base;
         io_write(io, 0x11 + pin * 2, IDS[0].load(Ordering::Relaxed) << 24);
