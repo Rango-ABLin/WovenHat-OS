@@ -6,6 +6,80 @@
 
 use crate::Canvas;
 
+/// Icons from the supplied WovenHat Icon Kit v1. The order is the order of
+/// the straight-alpha RGBA images in both atlases.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(usize)]
+pub enum KitIcon {
+    WovenHat,
+    Launcher,
+    Explorer,
+    Folder,
+    Downloads,
+    Projects,
+    Terminal,
+    Settings,
+    Search,
+    Security,
+    Trash,
+    Network,
+    Power,
+    Photos,
+    Drive,
+    Document,
+    Pdf,
+    Spreadsheet,
+    Code,
+}
+
+impl KitIcon {
+    const COUNT: usize = Self::Code as usize + 1;
+
+    /// Draw a supplied icon without decoding an image on the repaint path.
+    pub fn draw(self, canvas: &mut Canvas<'_>, x: i32, y: i32, size: i32) {
+        const SMALL: &[u8; KitIcon::COUNT * 16 * 16 * 4] =
+            include_bytes!("../../assets/icons/wovenhat-kit/icons-16.rgba");
+        const LARGE: &[u8; KitIcon::COUNT * 32 * 32 * 4] =
+            include_bytes!("../../assets/icons/wovenhat-kit/icons-32.rgba");
+        if size <= 0 {
+            return;
+        }
+        let (edge, atlas): (i32, &[u8]) = if size <= 20 { (16, SMALL) } else { (32, LARGE) };
+        let offset = self as usize * (edge * edge * 4) as usize;
+        let left = canvas.x().saturating_sub(x).clamp(0, size);
+        let top = canvas.y().saturating_sub(y).clamp(0, size);
+        let right = canvas
+            .x()
+            .saturating_add(canvas.width() as i32)
+            .saturating_sub(x)
+            .clamp(0, size);
+        let bottom = canvas
+            .y()
+            .saturating_add(canvas.height() as i32)
+            .saturating_sub(y)
+            .clamp(0, size);
+        let source_position = |pixel| {
+            ((i64::from(pixel) * 2 + 1) * i64::from(edge) / (2 * i64::from(size))) as usize
+        };
+        for row in top..bottom {
+            let source_y = source_position(row);
+            for column in left..right {
+                let source_x = source_position(column);
+                let pixel = offset + (source_y * edge as usize + source_x) * 4;
+                let alpha = atlas[pixel + 3];
+                if alpha != 0 {
+                    canvas.blend_pixel(
+                        x.saturating_add(column),
+                        y.saturating_add(row),
+                        crate::rgb(atlas[pixel], atlas[pixel + 1], atlas[pixel + 2]),
+                        alpha,
+                    );
+                }
+            }
+        }
+    }
+}
+
 pub const PACK_VERSION: u16 = 2;
 pub const ICON_SIZE: usize = 8;
 
@@ -89,7 +163,7 @@ impl IconId {
     /// shell's established behavior. Unknown names fail closed to `Generic`.
     pub fn from_app_name(name: &[u8]) -> Self {
         match name {
-            b"Files" | b"WovenFiles" => Self::Files,
+            b"Files" | b"WovenFiles" | b"WovenHat Explorer" => Self::Files,
             b"Terminal" | b"WovenTerminal" => Self::Terminal,
             b"Store" | b"WovenStore" => Self::Store,
             b"Settings" | b"WovenSettings" => Self::Settings,

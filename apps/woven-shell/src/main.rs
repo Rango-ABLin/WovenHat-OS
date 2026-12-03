@@ -201,6 +201,7 @@ const DESKTOP_ICON_SIZE: i32 = 40;
 
 mod icons;
 use icons::{app_icon, draw_app_icon, draw_app_icon_light};
+use libwoven::icons::KitIcon;
 mod status;
 use status::{BatteryStatus, NetworkStatus, StatusSnapshot, VolumeStatus};
 mod taskbar_prefs;
@@ -768,7 +769,7 @@ use painter::Painter;
 
 /// The desktop taskbar's launcher affordance. Opens WovenStart.
 const START_LABEL: &str = "Start";
-const START_BUTTON_WIDTH: i32 = 58;
+const START_BUTTON_WIDTH: i32 = 88;
 const START_ICON_SIZE: i32 = 14;
 const TASKBAR_ENTRY_GAP: i32 = 2;
 
@@ -1873,19 +1874,7 @@ impl Desktop {
 
         let icon_left = start.x + 7;
         let icon_top = start.y + (start.height - START_ICON_SIZE) / 2;
-        for (dx, dy, color) in [
-            (0, 0, theme_accent()),
-            (8, 0, theme_text()),
-            (0, 8, theme_text()),
-            (8, 8, theme_accent()),
-        ] {
-            fill_rounded(
-                canvas,
-                Area::new(icon_left + dx, icon_top + dy, 6, 6),
-                1,
-                color,
-            );
-        }
+        KitIcon::Launcher.draw(canvas, icon_left, icon_top, START_ICON_SIZE);
 
         let (taskbar_entries, entry_count) = self.taskbar_entries();
         for (index, entry) in taskbar_entries[..entry_count].iter().enumerate() {
@@ -2113,10 +2102,11 @@ impl Desktop {
         let search = self.overview_search_area();
         if !visible.intersect(search).is_empty() {
             fill_rounded(canvas, search, CHROME_RADIUS, theme_taskbar());
+            KitIcon::Search.draw(canvas, search.x + 4, search.y + 1, search.height - 2);
             let query = &self.query[..self.query_length];
             if query.is_empty() {
                 canvas.draw_text_system(
-                    search.x + 6,
+                    search.x + 20,
                     search.y + (OVERVIEW_SEARCH_HEIGHT - font::WIDTH as i32) / 2 - 2,
                     catalog.lookup("type_to_search", "Type to search"),
                     theme_muted(),
@@ -2126,7 +2116,7 @@ impl Desktop {
                 let length = label(query, MAX_QUERY, &mut buffer);
                 let text = core::str::from_utf8(&buffer[..length]).unwrap_or("");
                 canvas.draw_text_system(
-                    search.x + 6,
+                    search.x + 20,
                     search.y + (OVERVIEW_SEARCH_HEIGHT - font::WIDTH as i32) / 2 - 2,
                     text,
                     theme_text(),
@@ -2308,8 +2298,10 @@ impl Desktop {
             canvas.draw_text_system(footer.x + 12, footer.y + 9, user_name, theme_text());
             let power = catalog.lookup("power", "Power");
             let power_w = font::text_width(power) as i32;
+            let power_x = footer.x + footer.width - power_w - 12;
+            KitIcon::Power.draw(canvas, power_x - 18, footer.y + 8, 14);
             canvas.draw_text_system(
-                footer.x + footer.width - power_w - 12,
+                power_x,
                 footer.y + 9,
                 power,
                 theme_muted(),
@@ -3401,15 +3393,7 @@ impl Desktop {
         fill_rounded(canvas, a, 6, bg);
         let c = fg;
         match action {
-            QsAction::Wifi => {
-                // simple wifi arcs as bars
-                for (i, w) in [14i32, 10, 6].iter().enumerate() {
-                    let by = y + 14 - i as i32 * 4;
-                    let bx = x + (20 - *w) / 2;
-                    canvas.fill_rect(bx, by, *w as usize, 2, c);
-                }
-                canvas.fill_rect(x + 9, y + 16, 2, 2, c);
-            }
+            QsAction::Wifi => KitIcon::Network.draw(canvas, x + 2, y + 2, 16),
             QsAction::Bluetooth => {
                 canvas.fill_rect(x + 9, y + 3, 2, 14, c);
                 canvas.fill_rect(x + 11, y + 5, 2, 2, c);

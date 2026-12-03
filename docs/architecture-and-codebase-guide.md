@@ -1,5 +1,18 @@
 # WovenHat OS Architecture & Codebase Guide
 
+## WovenHat Icon Kit v1
+
+The desktop and WovenHat Explorer share the supplied transparent icon
+artwork through `libwoven::icons::KitIcon`. The two checked-in RGBA atlases
+under `assets/icons/wovenhat-kit` preserve the pixels of the kit's 16 px and
+32 px PNGs in the enum's order. The renderer blends only the visible icon
+region and does not decode PNGs during repaint. Existing app icon identities
+still resolve to the same window and app. Apps without a matching kit icon
+keep their existing artwork.
+
+Source archive SHA-256
+`1760d75d56f88b9f6a960068312402b47e49c5348c74f0e46db065cfc9e4e753`.
+
 ## Dedicated USB live logs (2026-12-03)
 
 During initial USB log discovery, WovenHat checks MBR FAT32 volumes labeled

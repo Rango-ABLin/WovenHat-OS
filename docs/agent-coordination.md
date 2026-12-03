@@ -12534,3 +12534,11 @@ Expanded automatic USB diagnostics verified visually in QEMU and through 12-CPU 
 ## Codex - live-machine diagnostic log contents
 Adding bounded runtime evidence to the boot-log summary and checking log routing and contents. Reserved QEMU lane.
 Expanded diagnostic summary verified on dedicated MBR (1/2/4) and GPT fallback (4) QEMU runs. Diagnostic boot passed on 12 CPUs. Flashed and byte-verified the 15.7 GB boot stick; 4 GB WOVENLOG still has WH-TEST.TXT. Released QEMU lane. Native capture pending.
+
+## Codex - latest QEMU manual session
+Reserved QEMU lane for the fdeb22ee diagnostic image boot preflight and manual sign-in session.
+fdeb22ee diagnostic image passed 12-CPU USB boot. Exact image opened in visible QEMU and mounted both virtual sticks; guest created its WOVENLOG file. Ada signed in during verification. No keyboard or app-launch input was injected. Released QEMU lane; visible guest remains running.
+
+## Codex - WovenHat icon kit integration
+Mapping the supplied icons to existing shell and Files surfaces. No QEMU lane reserved yet.
+Reserved QEMU lane for the supplied icon kit screenshot and boot checks.

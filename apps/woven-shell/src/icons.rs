@@ -3,7 +3,7 @@
 
 use libwoven::design_system::{IconMetrics, ICON_GRAMMAR};
 use libwoven::graphics::Renderer;
-use libwoven::icons::IconAppearance;
+use libwoven::icons::{IconAppearance, KitIcon};
 use libwoven::{rgb, Canvas};
 
 use crate::geometry::Area;
@@ -16,8 +16,24 @@ pub fn app_icon(name: &[u8]) -> AppIcon {
     libwoven::icons::IconId::from_app_name(name)
 }
 
+fn supplied_icon(icon: AppIcon) -> Option<KitIcon> {
+    match icon {
+        AppIcon::Files => Some(KitIcon::Explorer),
+        AppIcon::Terminal => Some(KitIcon::Terminal),
+        AppIcon::Settings => Some(KitIcon::Settings),
+        AppIcon::Security => Some(KitIcon::Security),
+        AppIcon::Images => Some(KitIcon::Photos),
+        AppIcon::Editor => Some(KitIcon::Document),
+        _ => None,
+    }
+}
+
 /// Minimal tile for dense grids: the app's own colour.
 pub fn draw_app_icon_light(canvas: &mut Canvas<'_>, x: i32, y: i32, icon: AppIcon, size: i32) {
+    if let Some(icon) = supplied_icon(icon) {
+        icon.draw(canvas, x, y, size);
+        return;
+    }
     let IconAppearance { fill, .. } = IconAppearance::for_id(icon);
     fill_rounded(
         canvas,
@@ -37,6 +53,13 @@ pub fn draw_app_icon(
     size: i32,
     selected: bool,
 ) {
+    if let Some(icon) = supplied_icon(icon) {
+        icon.draw(canvas, x, y, size);
+        if selected {
+            outline(canvas, Area::new(x - 1, y - 1, size + 2, size + 2), theme_accent());
+        }
+        return;
+    }
     let IconAppearance { fill, ink } = IconAppearance::for_id(icon);
     let metrics: IconMetrics = ICON_GRAMMAR.metrics(size);
     let radius = metrics.radius;

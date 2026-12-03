@@ -2,7 +2,9 @@
 #![no_main]
 
 use core::panic::PanicInfo;
+use core::sync::atomic::{AtomicBool, Ordering};
 
+use libwoven::icons::KitIcon;
 use libwoven::layout::Frame;
 use libwoven::ui::{Button, TextField, Theme};
 use libwoven::{rgb, Args, Canvas, GraphicsSurface, InputEvent, Key};
@@ -24,7 +26,8 @@ const MAX_SURFACE_WIDTH: usize = 1024;
 const MAX_SURFACE_HEIGHT: usize = 768;
 
 const WIDTH: u32 = 1024;
-const HEIGHT: u32 = 768;
+// Leave room for the shell's title bar and taskbar on a 1280×800 desktop.
+const HEIGHT: u32 = 720;
 
 // ---- Colors (WovenHat identity) ----
 const BG: u32 = rgb(12, 12, 20);
@@ -39,20 +42,11 @@ const HOVER_COLOR: u32 = rgb(36, 36, 56);
 const TEXT: u32 = rgb(245, 245, 255);
 const TEXT_DIM: u32 = rgb(120, 120, 145);
 const ACCENT: u32 = rgb(76, 190, 188);
-const FOLDER_COLOR: u32 = rgb(240, 200, 80);
-const FILE_COLOR: u32 = rgb(100, 170, 240);
-const IMAGE_COLOR: u32 = rgb(240, 120, 180);
-const CODE_COLOR: u32 = rgb(120, 220, 120);
-const ARCHIVE_COLOR: u32 = rgb(240, 160, 80);
-const AUDIO_COLOR: u32 = rgb(180, 120, 240);
-const VIDEO_COLOR: u32 = rgb(240, 120, 120);
-const DOC_COLOR: u32 = rgb(230, 80, 80);
 const SUCCESS: u32 = rgb(80, 200, 120);
 const WARNING: u32 = rgb(230, 180, 50);
 const ERROR: u32 = rgb(230, 80, 80);
 const BORDER: u32 = rgb(40, 40, 60);
 const BORDER_LIGHT: u32 = rgb(60, 60, 85);
-const TRASH_COLOR: u32 = rgb(140, 140, 160);
 const QUICK_ACTION_BG: u32 = rgb(32, 32, 48);
 
 const THEME: Theme = Theme::DARK;
@@ -70,7 +64,11 @@ fn stroke_rect(canvas: &mut Canvas<'_>, x: i32, y: i32, width: usize, height: us
 }
 
 fn fail(code: u64) -> ! {
-    let _ = libwoven::print("WEX: failure\n");
+    let mut digits = [0; 20];
+    let number = libwoven::format_u64(code, &mut digits);
+    let _ = libwoven::print("WEX: failure ");
+    let _ = libwoven::write_all(1, number);
+    let _ = libwoven::print("\n");
     libwoven::exit(code)
 }
 
@@ -96,17 +94,22 @@ struct Tab {
     history_count: usize,
 }
 
+struct TabStorage(core::cell::UnsafeCell<[Tab; MAX_TABS]>);
+// SAFETY: run_gui claims the array once per process, before taking its only
+// mutable reference. No other path accesses this static.
+unsafe impl Sync for TabStorage {}
+static TABS: TabStorage = TabStorage(core::cell::UnsafeCell::new([const { Tab::empty() }; MAX_TABS]));
+static TABS_CLAIMED: AtomicBool = AtomicBool::new(false);
+
 impl Tab {
-    fn new(path: &str) -> Self {
-        let mut tab = Self {
-            path: [0; MAX_PATH], length: 0, first: 0, selected: usize::MAX,
+    const fn empty() -> Self {
+        Self {
+            path: [0; MAX_PATH], length: 0, first: 0, selected: 0,
             selected_is_dir: false, selected_name: [0; MAX_NAME], selected_name_len: 0,
             preview: [0; MAX_PREVIEW], preview_len: 0, filter: [0; 64], filter_len: 0,
             entry_count: 0, sort_mode: 0, view_mode: 0,
             history: [[0; MAX_PATH]; 16], history_len: [0; 16], history_pos: 0, history_count: 0,
-        };
-        tab.open(path);
-        tab
+        }
     }
     fn location(&self) -> &str { core::str::from_utf8(&self.path[..self.length]).unwrap_or("/mnt") }
     fn open(&mut self, path: &str) {
@@ -210,43 +213,34 @@ impl Tab {
         }
         false
     }
-    fn file_type_color(name: &[u8], is_dir: bool) -> u32 {
-        if is_dir { return FOLDER_COLOR; }
-        if let Some(dot) = name.iter().rposition(|&b| b == b'.') {
-            match &name[dot + 1..] {
-                b"txt" | b"md" | b"log" | b"cfg" | b"ini" | b"toml" | b"json" | b"xml" | b"html" | b"css" => TEXT,
-                b"rs" | b"c" | b"cpp" | b"h" | b"py" | b"js" | b"ts" | b"go" | b"java" | b"rb" => CODE_COLOR,
-                b"png" | b"jpg" | b"jpeg" | b"gif" | b"bmp" | b"webp" | b"svg" | b"ico" => IMAGE_COLOR,
-                b"zip" | b"tar" | b"gz" | b"7z" | b"rar" | b"xz" | b"bz2" => ARCHIVE_COLOR,
-                b"pdf" => DOC_COLOR,
-                b"mp3" | b"wav" | b"ogg" | b"flac" | b"aac" | b"m4a" => AUDIO_COLOR,
-                b"mp4" | b"avi" | b"mkv" | b"mov" | b"webm" | b"flv" => VIDEO_COLOR,
-                b"exe" | b"wapp" | b"bin" | b"elf" => rgb(120, 120, 140),
-                _ => FILE_COLOR,
-            }
-        } else { FILE_COLOR }
-    }
-    fn file_type_icon(name: &[u8], is_dir: bool) -> &'static str {
-        if is_dir { return "DIR"; }
-        if let Some(dot) = name.iter().rposition(|&b| b == b'.') {
-            match &name[dot + 1..] {
-                b"txt" | b"md" | b"log" => "TXT",
-                b"rs" => "RS ",
-                b"c" | b"cpp" | b"h" => "C  ",
-                b"py" => "PY ",
-                b"js" | b"ts" => "JS ",
-                b"go" => "GO ",
-                b"java" | b"rb" => "JV ",
-                b"png" | b"jpg" | b"jpeg" | b"gif" | b"bmp" | b"webp" | b"svg" | b"ico" => "IMG",
-                b"zip" | b"tar" | b"gz" | b"7z" | b"rar" | b"xz" | b"bz2" => "ZIP",
-                b"pdf" => "PDF",
-                b"mp3" | b"wav" | b"ogg" | b"flac" | b"aac" | b"m4a" => "AUD",
-                b"mp4" | b"avi" | b"mkv" | b"mov" | b"webm" | b"flv" => "VID",
-                b"exe" | b"wapp" | b"bin" | b"elf" => "EXE",
-                b"html" | b"css" | b"xml" | b"json" | b"toml" | b"cfg" | b"ini" => "WEB",
-                _ => "FILE",
-            }
-        } else { "FILE" }
+    fn file_type_icon(name: &[u8], is_dir: bool) -> KitIcon {
+        if is_dir {
+            return if name.eq_ignore_ascii_case(b"downloads") {
+                KitIcon::Downloads
+            } else if name.eq_ignore_ascii_case(b"projects") {
+                KitIcon::Projects
+            } else {
+                KitIcon::Folder
+            };
+        }
+        let Some(dot) = name.iter().rposition(|&byte| byte == b'.') else {
+            return KitIcon::Document;
+        };
+        let suffix = &name[dot + 1..];
+        let mut normalized = [0; 5];
+        let Some(extension) = normalized.get_mut(..suffix.len()) else {
+            return KitIcon::Document;
+        };
+        extension.copy_from_slice(suffix);
+        extension.make_ascii_lowercase();
+        match &*extension {
+            b"png" | b"jpg" | b"jpeg" | b"gif" | b"bmp" | b"webp" | b"svg" | b"ico" => KitIcon::Photos,
+            b"pdf" => KitIcon::Pdf,
+            b"csv" | b"tsv" | b"xls" | b"xlsx" | b"ods" => KitIcon::Spreadsheet,
+            b"rs" | b"c" | b"cpp" | b"h" | b"py" | b"js" | b"ts" | b"go" | b"java" | b"rb"
+            | b"html" | b"css" | b"xml" | b"json" | b"toml" => KitIcon::Code,
+            _ => KitIcon::Document,
+        }
     }
     fn file_type_ext(name: &[u8], is_dir: bool) -> &'static str {
         if is_dir { return "Folder"; }
@@ -257,6 +251,7 @@ impl Tab {
                 b"png" | b"jpg" | b"jpeg" | b"gif" | b"bmp" | b"webp" | b"svg" | b"ico" => "Image",
                 b"zip" | b"tar" | b"gz" | b"7z" | b"rar" | b"xz" | b"bz2" => "Archive",
                 b"pdf" => "PDF",
+                b"csv" | b"tsv" | b"xls" | b"xlsx" | b"ods" => "Spreadsheet",
                 b"mp3" | b"wav" | b"ogg" | b"flac" | b"aac" | b"m4a" => "Audio",
                 b"mp4" | b"avi" | b"mkv" | b"mov" | b"webm" | b"flv" => "Video",
                 b"exe" | b"wapp" | b"bin" | b"elf" => "Executable",
@@ -450,8 +445,7 @@ fn draw_wex(canvas: &mut Canvas<'_>, pointer: Option<(u16, u16)>, pressed: bool,
     canvas.fill_rect(0, 0, w as usize, 32, TOOLBAR_BG);
     canvas.fill_rect(0, 31, w as usize, 1, ACCENT);
 
-    canvas.fill_rect(8, 6, 22, 22, ACCENT);
-    canvas.draw_text_system(13, 10, "W", rgb(18, 18, 28));
+    KitIcon::WovenHat.draw(canvas, 8, 6, 22);
     canvas.draw_text_system(34, 8, "WovenHat Explorer", TEXT);
     canvas.draw_text_system(34, 22, "WEX", TEXT_DIM);
 
@@ -495,7 +489,8 @@ fn draw_wex(canvas: &mut Canvas<'_>, pointer: Option<(u16, u16)>, pressed: bool,
     let search_x = w - 200;
     canvas.fill_rect(search_x, toolbar_y + 5, 180, 20, PANEL_BG);
     stroke_rect(canvas, search_x, toolbar_y + 5, 180, 20, BORDER);
-    canvas.draw_text_system(search_x + 6, toolbar_y + 9, "Search files...", TEXT_DIM);
+    KitIcon::Search.draw(canvas, search_x + 4, toolbar_y + 7, 16);
+    canvas.draw_text_system(search_x + 24, toolbar_y + 8, "Search files", TEXT_DIM);
 
     // Sidebar
     let sidebar_w = 190i32;
@@ -508,13 +503,18 @@ fn draw_wex(canvas: &mut Canvas<'_>, pointer: Option<(u16, u16)>, pressed: bool,
     let mut sy = content_top + 8;
     canvas.draw_text_system(12, sy, "QUICK ACCESS", ACCENT);
     sy += 18;
-    let places = [("Mounted files", true), ("USB drives", false), ("Recent", false), ("Favorites", false), ("Trash", false)];
-    for (name, active) in &places {
+    let places = [
+        ("Mounted files", true, KitIcon::Drive),
+        ("USB drives", false, KitIcon::Drive),
+        ("Recent", false, KitIcon::Document),
+        ("Favorites", false, KitIcon::Folder),
+        ("Trash", false, KitIcon::Trash),
+    ];
+    for (name, active, icon) in &places {
         let bg = if *active { HOVER_COLOR } else { SIDEBAR_BG };
         canvas.fill_rect(8, sy, (sidebar_w - 16) as usize, 20, bg);
         if *active { canvas.fill_rect(8, sy, 3, 20, ACCENT); }
-        let icon_color = if *name == "Trash" { TRASH_COLOR } else if *active { FOLDER_COLOR } else { TEXT_DIM };
-        canvas.fill_rect(14, sy + 4, 12, 12, icon_color);
+        icon.draw(canvas, 12, sy + 2, 16);
         canvas.draw_text_system(30, sy + 4, name, if *active { TEXT } else { TEXT_DIM });
         sy += 22;
     }
@@ -525,7 +525,8 @@ fn draw_wex(canvas: &mut Canvas<'_>, pointer: Option<(u16, u16)>, pressed: bool,
     let places2 = ["/mnt", "/usb", "/tmp"];
     for place in &places2 {
         canvas.fill_rect(8, sy, (sidebar_w - 16) as usize, 18, SIDEBAR_BG);
-        canvas.fill_rect(14, sy + 3, 12, 12, TEXT_DIM);
+        let icon = if *place == "/tmp" { KitIcon::Folder } else { KitIcon::Drive };
+        icon.draw(canvas, 12, sy + 1, 16);
         canvas.draw_text_system(30, sy + 2, place, TEXT_DIM);
         sy += 20;
     }
@@ -560,26 +561,10 @@ fn draw_wex(canvas: &mut Canvas<'_>, pointer: Option<(u16, u16)>, pressed: bool,
                     canvas.fill_rect(content_x, row_y, content_w as usize, row_h as usize, PANEL_BG);
                 }
 
-                // File icon with type color and shape
-                let icon_color = Tab::file_type_color(&name_buf[..length], is_dir);
+                // File icons and type labels represent the same directory row.
                 let icon_x = content_x + 4;
                 let icon_y = row_y + 2;
-                if is_dir {
-                    // Folder shape: tab + body
-                    canvas.fill_rect(icon_x, icon_y, 8, 4, icon_color);
-                    canvas.fill_rect(icon_x, icon_y + 3, 16, 13, icon_color);
-                    canvas.fill_rect(icon_x + 1, icon_y + 4, 14, 11, BG);
-                    canvas.fill_rect(icon_x + 1, icon_y + 4, 14, 2, icon_color);
-                } else {
-                    // File shape: document with corner fold
-                    canvas.fill_rect(icon_x, icon_y, 12, 16, icon_color);
-                    canvas.fill_rect(icon_x + 10, icon_y, 6, 6, PANEL_BG);
-                    canvas.fill_rect(icon_x + 10, icon_y, 4, 2, icon_color);
-                    canvas.fill_rect(icon_x + 12, icon_y + 2, 2, 4, icon_color);
-                    // File type label
-                    let icon_label = Tab::file_type_icon(&name_buf[..length], is_dir);
-                    canvas.draw_text_system(icon_x + 1, icon_y + 5, icon_label, BG);
-                }
+                Tab::file_type_icon(&name_buf[..length], is_dir).draw(canvas, icon_x, icon_y, 16);
 
                 // Name
                 let text = core::str::from_utf8(&name_buf[..length]).unwrap_or("?");
@@ -659,7 +644,13 @@ fn render(window: &GraphicsSurface, pointer: Option<(u16, u16)>, pressed: bool, 
     let pixels = unsafe { &mut *CANVAS_PIXELS.0.get() };
     let Some(mut canvas) = Canvas::new(pixels, 0, 0, window.width() as usize, window.height() as usize) else { return false; };
     draw_wex(&mut canvas, pointer, pressed, view);
-    window.write_canvas(&canvas).is_ok()
+    let width = window.width() as u16;
+    let rows_per_write = 32;
+    canvas.pixels().chunks(usize::from(width) * rows_per_write).enumerate().all(|(index, pixels)| {
+        let y = (index * rows_per_write) as u16;
+        let rows = (pixels.len() / usize::from(width)) as u16;
+        window.write(0, y, width, rows, pixels).is_ok()
+    })
 }
 
 macro_rules! render_wex {
@@ -777,8 +768,14 @@ fn search(path: &[u8], query: &[u8]) -> i32 {
 fn run_gui(shell: Option<&[u8]>) -> ! {
     let Some(shell) = shell.and_then(parse_u64).map(libwoven::process::Id) else { fail(7) };
     let mut window = match GraphicsSurface::create(WIDTH, HEIGHT) { Ok(w) => w, Err(_) => fail(1) };
-    let mut tabs: [Tab; MAX_TABS] = [Tab::new("/mnt"), Tab::new("/mnt"), Tab::new("/mnt"), Tab::new("/mnt"),
-        Tab::new("/mnt"), Tab::new("/mnt"), Tab::new("/mnt"), Tab::new("/mnt")];
+    if TABS_CLAIMED.swap(true, Ordering::AcqRel) {
+        fail(1);
+    }
+    // SAFETY: this invocation exclusively owns the process-local array.
+    let tabs = unsafe { &mut *TABS.0.get() };
+    for tab in tabs.iter_mut() {
+        tab.open("/mnt");
+    }
     let mut tab_count = 1usize;
     let mut active_tab = 0usize;
     let mut dual_pane = false;
