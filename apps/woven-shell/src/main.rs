@@ -200,7 +200,7 @@ const DESKTOP_ICON_STEP: i32 = 80;
 const DESKTOP_ICON_SIZE: i32 = 40;
 
 mod icons;
-use icons::{app_icon, draw_app_icon, draw_app_icon_light};
+use icons::{app_icon, draw_app_icon};
 use libwoven::icons::KitIcon;
 mod status;
 use status::{BatteryStatus, NetworkStatus, StatusSnapshot, VolumeStatus};
@@ -408,11 +408,23 @@ fn wallpaper(x: i32, y: i32, height: i32) -> u32 {
     weave_color(wallpaper_base(y, height, high_contrast()), weave_band(x, y))
 }
 
-/// The login wallpaper remains decorative and theme-neutral. High contrast
-/// applies to the opaque login card and controls, so toggling it needs only a
-/// bounded card repaint rather than a full framebuffer transition.
+/// The login wallpaper: a modern sunset gradient (warm orange/pink/purple).
 fn login_wallpaper(x: i32, y: i32, height: i32) -> u32 {
-    weave_color(wallpaper_base(y, height, false), weave_band(x, y))
+    let span = (height - 1).max(1);
+    let t = (y.clamp(0, span) * 255 / span) as u8;
+    // Sunset gradient: deep purple at top -> warm orange/pink at bottom
+    let top = rgb(20, 10, 40);      // deep purple
+    let mid = rgb(120, 40, 80);    // magenta
+    let bottom = rgb(240, 120, 60); // warm orange
+    let color = if t < 128 {
+        blend(mid, top, (t as u16 * 2) as u8)
+    } else {
+        blend(bottom, mid, ((t as u16 - 128) * 2) as u8)
+    };
+    // Add subtle weave texture
+    let band = usize::from(((x + y) / 220) % 2 != 0);
+    let tint = if band == 0 { rgb(255, 200, 150) } else { rgb(20, 10, 40) };
+    blend(tint, color, 4)
 }
 
 fn wallpaper_base(y: i32, height: i32, contrast: bool) -> u32 {
@@ -775,22 +787,14 @@ const TASKBAR_ENTRY_GAP: i32 = 2;
 
 /// Bounded WovenStart menu. It stays above the bottom taskbar instead of
 /// becoming a full-screen workspace/Activities overview.
-const START_MENU_WIDTH: i32 = 160;
-const START_MENU_ROW: i32 = 14;
-const OVERVIEW_MARGIN: i32 = 1;
-const OVERVIEW_DASH_ICON: i32 = 40;
-const OVERVIEW_DASH_GAP: i32 = 10;
-const OVERVIEW_DASH_ROW_HEIGHT: i32 = OVERVIEW_DASH_ICON;
-const OVERVIEW_THUMB_WIDTH: i32 = 120;
-const OVERVIEW_THUMB_HEIGHT: i32 = 72;
-const OVERVIEW_THUMB_GAP: i32 = 10;
-const OVERVIEW_THUMB_ROW_HEIGHT: i32 = OVERVIEW_THUMB_HEIGHT;
-const DASH_MAX: usize = 8;
-const OVERVIEW_SEARCH_HEIGHT: i32 = START_MENU_ROW;
-const OVERVIEW_CELL_WIDTH: i32 = START_MENU_WIDTH - 2;
-const OVERVIEW_CELL_HEIGHT: i32 = START_MENU_ROW;
-const OVERVIEW_CELL_GAP: i32 = 0;
-const OVERVIEW_APP_ICON_SIZE: i32 = 12;
+const OVERVIEW_MARGIN: i32 = 18;
+const OVERVIEW_SEARCH_HEIGHT: i32 = 40;
+const OVERVIEW_CELL_HEIGHT: i32 = 42;
+const OVERVIEW_CELL_GAP: i32 = 6;
+const OVERVIEW_APP_ICON_SIZE: i32 = 24;
+const OVERVIEW_FOOTER_HEIGHT: i32 = 32;
+const OVERVIEW_TEXT_HEIGHT: i32 = font::HEIGHT as i32 * font::SCALE as i32;
+const OVERVIEW_TEXT_ADVANCE: i32 = font::ADVANCE * font::SCALE as i32;
 
 struct Desktop {
     /// The primary monitor's width; the taskbar spans it.
@@ -908,7 +912,6 @@ struct Desktop {
     launcher_open: bool,
     /// The first overview frame publishes the panel and search field; the
     /// app grid follows on the next frame so a cold paint cannot stall input.
-    overview_detail: bool,
     query: [u8; MAX_QUERY],
     query_length: usize,
     /// Bounded hit list from the semantic search service, mapped to catalog
@@ -1019,7 +1022,6 @@ impl Desktop {
         apps: [None; MAX_APPS],
         app_count: 0,
         launcher_open: false,
-        overview_detail: false,
         query: [0; MAX_QUERY],
         query_length: 0,
         semantic_indices: [0; MAX_APPS],
@@ -1268,137 +1270,104 @@ impl Desktop {
         Area::new(x, self.taskbar_top() + 4, width, START_HEIGHT as i32)
     }
 
-    /// The full-screen launcher has no projected halo; its bounded overview
-    /// area is the complete damage region.
     fn panel_damage_area(&self) -> Area {
         self.overview_area()
     }
 
-    /// Win11-style floating Start panel, centered above the taskbar.
-    /// Empty unless the launcher is open.
+    /// Floating Start panel above the taskbar. Empty while closed.
     fn overview_area(&self) -> Area {
         if !self.launcher_open {
             return Area::new(0, 0, 0, 0);
         }
-        let width = (self.width - 48).clamp(320, 700);
-        let max_height = (self.taskbar_top() - 24).max(240);
-        let height = max_height.clamp(240, 560);
-        let x = (self.width - width) / 2;
-        let y = (self.taskbar_top() - height - 8).max(8);
-        Area::new(x, y, width, height)
+        let width = (self.width - 32).clamp(0, 660);
+        let height = (self.taskbar_top() - 16).clamp(0, 420);
+        Area::new(
+            (self.width - width) / 2,
+            self.taskbar_top() - height - 8,
+            width,
+            height,
+        )
     }
 
-    /// The search field, top of the overview.
     fn overview_search_area(&self) -> Area {
-        let overview = self.overview_area();
+        let panel = self.overview_area();
         Area::new(
-            overview.x + OVERVIEW_MARGIN,
-            overview.y + 1 + START_MENU_ROW,
-            overview.width - 2 * OVERVIEW_MARGIN,
+            panel.x + OVERVIEW_MARGIN,
+            panel.y + OVERVIEW_MARGIN,
+            panel.width - 2 * OVERVIEW_MARGIN,
             OVERVIEW_SEARCH_HEIGHT,
         )
     }
 
-    /// Top of the Dash row, below the "Pinned" label.
-    fn overview_dash_row_top(&self) -> i32 {
-        self.overview_search_area().y + OVERVIEW_SEARCH_HEIGHT + OVERVIEW_MARGIN + 14
+    fn overview_cols(&self) -> usize {
+        ((self.overview_search_area().width + OVERVIEW_CELL_GAP) / 164).clamp(1, 3) as usize
     }
 
-    /// Dash entry `index`'s area, left to right. See [`Self::dash_apps`].
-    fn overview_dash_area(&self, index: usize) -> Area {
-        let overview = self.overview_area();
-        Area::new(
-            overview.x + OVERVIEW_MARGIN + index as i32 * (OVERVIEW_DASH_ICON + OVERVIEW_DASH_GAP),
-            self.overview_dash_row_top(),
-            OVERVIEW_DASH_ICON,
-            OVERVIEW_DASH_ICON,
-        )
+    fn overview_cell_area(&self, top: i32, index: usize) -> Area {
+        let search = self.overview_search_area();
+        let cols = self.overview_cols();
+        let width = (search.width - (cols as i32 - 1) * OVERVIEW_CELL_GAP) / cols as i32;
+        let x = search.x + (index % cols) as i32 * (width + OVERVIEW_CELL_GAP);
+        let y = top + (index / cols) as i32 * (OVERVIEW_CELL_HEIGHT + OVERVIEW_CELL_GAP);
+        Area::new(x, y, width, OVERVIEW_CELL_HEIGHT)
     }
 
-    /// Pinned catalog names from the installed settings record first, then
-    /// any other app with a running instance ([`Self::children`]) not already
-    /// pinned, deduplicated and bounded to `DASH_MAX`. A pin whose package is
-    /// absent is skipped rather than fabricated.
-    fn dash_apps(&self) -> ([usize; DASH_MAX], usize) {
-        let mut apps = [0usize; DASH_MAX];
+    fn overview_pinned_top(&self) -> i32 {
+        let search = self.overview_search_area();
+        search.y + search.height + 40
+    }
+
+    fn overview_pins(&self) -> ([usize; PIN_CAP], usize) {
+        let mut apps = [0; PIN_CAP];
         let mut count = 0;
+        let panel = self.overview_area();
+        let row_stride = OVERVIEW_CELL_HEIGHT + OVERVIEW_CELL_GAP;
+        let available = panel.y + panel.height
+            - OVERVIEW_FOOTER_HEIGHT
+            - self.overview_pinned_top()
+            - 30
+            - OVERVIEW_CELL_HEIGHT;
+        let limit = ((available / row_stride).max(0) as usize * self.overview_cols()).min(PIN_CAP);
         for index in 0..self.pinned.len() {
-            if count >= DASH_MAX {
+            if count == limit {
                 break;
             }
-            if let Some(name) = self.pinned.get(index) {
-                if let Some(app_index) = self.app_by_name(name.as_bytes()) {
-                    apps[count] = app_index;
-                    count += 1;
-                }
-            }
-        }
-        for child in self.children.iter().flatten() {
-            if count >= DASH_MAX {
-                break;
-            }
-            if !apps[..count].contains(&child.app) {
-                apps[count] = child.app;
+            if let Some(app) = self
+                .pinned
+                .get(index)
+                .and_then(|name| self.app_by_name(name.as_bytes()))
+            {
+                apps[count] = app;
                 count += 1;
             }
         }
         (apps, count)
     }
 
-    /// Top of the window-thumbnails row, below the Dash.
-    fn overview_thumb_row_top(&self) -> i32 {
-        self.overview_dash_row_top() + OVERVIEW_DASH_ROW_HEIGHT + OVERVIEW_MARGIN
+    fn overview_grid_top(&self, pins: usize) -> i32 {
+        if self.query_length > 0 || pins == 0 {
+            return self.overview_pinned_top();
+        }
+        self.overview_pinned_top()
+            + pins.div_ceil(self.overview_cols()) as i32
+                * (OVERVIEW_CELL_HEIGHT + OVERVIEW_CELL_GAP)
+            + 30
     }
 
-    /// Window-card `index`'s area, left to right, one per current-workspace
-    /// window ([`Self::entries`]); a title-card placeholder, not a live
-    /// thumbnail, since the compositor ABI has no scaled blit (see
-    /// `docs/graphics/overview-desktop-2026-11-03.md`).
-    fn overview_thumb_area(&self, index: usize) -> Area {
-        let overview = self.overview_area();
-        Area::new(
-            overview.x
-                + OVERVIEW_MARGIN
-                + index as i32 * (OVERVIEW_THUMB_WIDTH + OVERVIEW_THUMB_GAP),
-            self.overview_thumb_row_top(),
-            OVERVIEW_THUMB_WIDTH,
-            OVERVIEW_THUMB_HEIGHT,
-        )
+    fn overview_page_size(&self, grid_top: i32) -> usize {
+        let panel = self.overview_area();
+        let available = panel.y + panel.height - OVERVIEW_FOOTER_HEIGHT - grid_top;
+        let rows =
+            ((available + OVERVIEW_CELL_GAP) / (OVERVIEW_CELL_HEIGHT + OVERVIEW_CELL_GAP)).max(1);
+        rows as usize * self.overview_cols()
     }
 
-    /// Top of the app grid, below the window cards (if any) and "All apps" label.
-    fn overview_grid_top(&self) -> i32 {
-        let has_windows = self.entries().next().is_some();
-        self.overview_dash_row_top()
-            + OVERVIEW_DASH_ROW_HEIGHT
-            + OVERVIEW_MARGIN
-            + if has_windows {
-                OVERVIEW_THUMB_ROW_HEIGHT + OVERVIEW_MARGIN
-            } else {
-                0
-            }
-            + 14
-    }
-
-    /// Grid columns that fit the overview's width.
-    fn overview_cols(&self) -> usize {
-        1
-    }
-
-    /// App grid cell `index`'s area (row-major). `MAX_APPS` (64) always
-    /// fits within the rows a typical desktop height offers at this cell
-    /// size without paging; a future larger catalog would need real paging
-    /// here, not assumed by this layout.
-    fn overview_cell_area(&self, index: usize) -> Area {
-        let overview = self.overview_area();
-        let cols = self.overview_cols();
-        let (col, row) = (index % cols, index / cols);
-        Area::new(
-            overview.x + OVERVIEW_MARGIN + col as i32 * (OVERVIEW_CELL_WIDTH + OVERVIEW_CELL_GAP),
-            self.overview_grid_top() + row as i32 * (OVERVIEW_CELL_HEIGHT + OVERVIEW_CELL_GAP),
-            OVERVIEW_CELL_WIDTH,
-            OVERVIEW_CELL_HEIGHT,
-        )
+    fn overview_page_controls(&self) -> (Area, Area) {
+        let panel = self.overview_area();
+        let y = panel.y + panel.height - OVERVIEW_FOOTER_HEIGHT;
+        let left = Area::new(panel.x + OVERVIEW_MARGIN, y, 106, 26);
+        let right = Area::new(panel.x + panel.width - OVERVIEW_MARGIN - 88, y, 88, 26);
+        (left, right)
     }
 
     /// Open or close the launcher. Returns the area to repaint.
@@ -1415,7 +1384,6 @@ impl Desktop {
             self.qs_open = false;
         }
         self.launcher_open = !self.launcher_open;
-        self.overview_detail = !self.launcher_open;
         self.query_length = 0;
         self.semantic_count = 0;
         self.selected = 0;
@@ -1495,16 +1463,30 @@ impl Desktop {
                 self.refresh_semantic_search();
                 self.log_search_latency();
             }
-            Key::Tab | Key::ArrowDown | Key::ArrowRight => {
+            Key::Tab
+            | Key::ArrowDown
+            | Key::ArrowRight
+            | Key::ArrowUp
+            | Key::ArrowLeft
+            | Key::PageUp
+            | Key::PageDown
+            | Key::Home
+            | Key::End => {
                 let count = self.filtered().1;
                 if count > 0 {
-                    self.selected = (self.selected + 1) % count;
-                }
-            }
-            Key::ArrowUp | Key::ArrowLeft => {
-                let count = self.filtered().1;
-                if count > 0 {
-                    self.selected = (self.selected + count - 1) % count;
+                    let cols = self.overview_cols();
+                    let page =
+                        self.overview_page_size(self.overview_grid_top(self.overview_pins().1));
+                    self.selected = match key {
+                        Key::ArrowDown => (self.selected + cols).min(count - 1),
+                        Key::ArrowUp => self.selected.saturating_sub(cols),
+                        Key::ArrowLeft => (self.selected + count - 1) % count,
+                        Key::PageUp => self.selected.saturating_sub(page),
+                        Key::PageDown => (self.selected + page).min(count - 1),
+                        Key::Home => 0,
+                        Key::End => count - 1,
+                        _ => (self.selected + 1) % count,
+                    };
                 }
             }
             Key::Escape => return before.union(self.toggle_launcher()),
@@ -1516,9 +1498,14 @@ impl Desktop {
             }
             Key::F1 => return self.toggle_launcher(),
             // Tiling waits until the launcher closes.
-            Key::Char(_) | Key::WindowNext | Key::WindowPrevious | Key::F2 | Key::F3 | Key::F4
-            | Key::Home | Key::End | Key::PageUp | Key::PageDown
-            | Key::Delete | Key::Insert => {}
+            Key::Char(_)
+            | Key::WindowNext
+            | Key::WindowPrevious
+            | Key::F2
+            | Key::F3
+            | Key::F4
+            | Key::Delete
+            | Key::Insert => {}
         }
         before.union(self.overview_area())
     }
@@ -2079,236 +2066,132 @@ impl Desktop {
         }
     }
 
-    /// WovenStart content: a branded header, search row and bounded result
-    /// rows. Workspaces remain on the taskbar; this is not an Activities
-    /// overview and does not render workspace/window previews.
     fn paint_overview_content(&self, canvas: &mut Canvas<'_>) {
-        let overview = self.overview_area();
-        fill_rounded_blended(canvas, overview, CHROME_CARD_RADIUS, theme_panel(), 240);
-        outline(canvas, overview, blend(theme_stroke(), theme_panel(), 36));
-        // The shell paints in small tiles and calls this for every tile. Skip
-        // items whose own footprint misses the tile: the canvas would clip
-        // their pixels anyway, but redrawing every icon and label in all ~76
-        // tiles made the first overview frame take several seconds on TCG.
+        let panel = self.overview_area();
+        fill_rounded(canvas, panel, CHROME_CARD_RADIUS, theme_panel());
+        outline(canvas, panel, theme_stroke());
+
         let visible = Area::new(
             canvas.x(),
             canvas.y(),
             canvas.width() as i32,
             canvas.height() as i32,
         );
-
-        // Search field.
         let catalog = shell_catalog(self.language);
         let search = self.overview_search_area();
         if !visible.intersect(search).is_empty() {
             fill_rounded(canvas, search, CHROME_RADIUS, theme_taskbar());
-            KitIcon::Search.draw(canvas, search.x + 4, search.y + 1, search.height - 2);
-            let query = &self.query[..self.query_length];
-            if query.is_empty() {
-                canvas.draw_text_system(
-                    search.x + 20,
-                    search.y + (OVERVIEW_SEARCH_HEIGHT - font::WIDTH as i32) / 2 - 2,
+            KitIcon::Search.draw(canvas, search.x + 12, search.y + 12, 16);
+            let query = core::str::from_utf8(&self.query[..self.query_length]).unwrap_or("");
+            let (text, ink) = if query.is_empty() {
+                (
                     catalog.lookup("type_to_search", "Type to search"),
                     theme_muted(),
-                );
+                )
             } else {
-                let mut buffer = [0u8; 32];
-                let length = label(query, MAX_QUERY, &mut buffer);
-                let text = core::str::from_utf8(&buffer[..length]).unwrap_or("");
-                canvas.draw_text_system(
-                    search.x + 20,
-                    search.y + (OVERVIEW_SEARCH_HEIGHT - font::WIDTH as i32) / 2 - 2,
-                    text,
-                    theme_text(),
-                );
-            }
-        }
-
-        // Pinned / favorites section.
-        canvas.draw_text_system(
-            overview.x + OVERVIEW_MARGIN,
-            self.overview_search_area().y + OVERVIEW_SEARCH_HEIGHT + 4,
-            catalog.lookup("pinned", "Pinned"),
-            theme_muted(),
-        );
-        let (dash_apps, dash_count) = self.dash_apps();
-        for (index, &app_index) in dash_apps[..dash_count].iter().enumerate() {
-            let Some(app) = self.apps[app_index] else {
-                continue;
+                (query, theme_text())
             };
-            let area = self.overview_dash_area(index);
-            if visible.intersect(area).is_empty() {
-                continue;
-            }
-            if area.contains(self.pointer.0, self.pointer.1) {
-                fill_rounded(
-                    canvas,
-                    Area::new(area.x - 2, area.y - 2, area.width + 4, area.height + 4),
-                    CHROME_RADIUS_SMALL,
-                    lighten(theme_taskbar(), 10),
-                );
-            }
-            draw_app_icon_light(
-                canvas,
-                area.x,
-                area.y,
-                app_icon(app.name()),
-                OVERVIEW_DASH_ICON,
+            canvas.draw_text_system(
+                search.x + 40,
+                search.y + (search.height - OVERVIEW_TEXT_HEIGHT) / 2,
+                text,
+                ink,
             );
         }
 
-        // The first frame only publishes the panel and search field. The
-        // window cards and app grid are filled on the following frame.
-        if self.overview_detail {
-            // This workspace's window cards: a title-card placeholder per
-            // window, not a live thumbnail -- the compositor ABI has no scaled
-            // blit (see `docs/graphics/overview-desktop-2026-11-03.md`).
-            let entries: [Option<&Window>; MAX_WINDOWS] = {
-                let mut cards = [None; MAX_WINDOWS];
-                for (slot, (_, window)) in self.entries().enumerate() {
-                    if slot < MAX_WINDOWS {
-                        cards[slot] = Some(window);
-                    }
-                }
-                cards
-            };
-            if entries.iter().all(Option::is_none) {
-                canvas.draw_text_system(
-                    overview.x + OVERVIEW_MARGIN,
-                    self.overview_thumb_row_top() + OVERVIEW_THUMB_HEIGHT / 2 - 3,
-                    catalog.lookup("no_open_windows", "No open windows on this workspace"),
-                    theme_muted(),
-                );
-            } else {
-                for (index, window) in entries.iter().enumerate() {
-                    let Some(window) = window else { continue };
-                    let card = self.overview_thumb_area(index);
-                    if visible.intersect(card).is_empty() {
-                        continue;
-                    }
-                    let hovered = card.contains(self.pointer.0, self.pointer.1);
-                    fill_rounded(
-                        canvas,
-                        card,
-                        CHROME_RADIUS_SMALL,
-                        if hovered {
-                            lighten(theme_entry(false), 10)
-                        } else {
-                            theme_entry(false)
-                        },
-                    );
-                    outline(canvas, card, theme_accent());
-                    let mut buffer = [0u8; 32];
-                    let length = label(
-                        &window.title[..window.title_length],
-                        ((card.width - 8) / font::ADVANCE) as usize,
-                        &mut buffer,
-                    );
-                    let text = core::str::from_utf8(&buffer[..length]).unwrap_or("");
-                    canvas.draw_text_system(
-                        card.x + 4,
-                        card.y + card.height / 2 - 3,
-                        text,
-                        theme_text(),
-                    );
-                }
-            }
-
-            // All apps section.
+        let (pins, pin_count) = self.overview_pins();
+        let pinned_top = self.overview_pinned_top();
+        let grid_top = self.overview_grid_top(pin_count);
+        if self.query_length == 0 && pin_count > 0 {
             canvas.draw_text_system(
-                overview.x + OVERVIEW_MARGIN,
-                self.overview_grid_top() - 14,
-                catalog.lookup("all_apps", "All apps"),
+                search.x,
+                pinned_top - 24,
+                catalog.lookup("pinned", "Pinned"),
                 theme_muted(),
             );
-            let (found, count) = self.filtered();
-            if count == 0 {
-                canvas.draw_text_system(
-                    overview.x + OVERVIEW_MARGIN,
-                    self.overview_grid_top() + 4,
-                    catalog.lookup("no_matches", "No matches"),
-                    theme_muted(),
-                );
-            }
-            for (index, &app_index) in found[..count].iter().enumerate() {
-                let Some(app) = self.apps[app_index] else {
-                    continue;
-                };
-                let cell = self.overview_cell_area(index);
-                if visible.intersect(cell).is_empty() {
-                    continue;
+            for (index, &app) in pins[..pin_count].iter().enumerate() {
+                let cell = self.overview_cell_area(pinned_top, index);
+                if !visible.intersect(cell).is_empty() {
+                    self.paint_overview_app(canvas, cell, app, false);
                 }
-                let cell_bg = Area::new(cell.x + 2, cell.y, cell.width - 4, cell.height - 4);
-                if index == self.selected {
-                    fill_rounded(canvas, cell_bg, CHROME_RADIUS, lighten(theme_taskbar(), 18));
-                } else if cell.contains(self.pointer.0, self.pointer.1) {
-                    fill_rounded(canvas, cell_bg, CHROME_RADIUS, lighten(theme_taskbar(), 10));
-                }
-                draw_app_icon_light(
-                    canvas,
-                    cell.x + (cell.width - OVERVIEW_APP_ICON_SIZE) / 2,
-                    cell.y + 2,
-                    app_icon(app.name()),
-                    OVERVIEW_APP_ICON_SIZE,
-                );
-                // Catalog names are "Woven<App>"; the grid already shows the
-                // WovenHat-branded icon beside each one, so the repeated
-                // prefix only costs width better spent on the rest of the
-                // name before truncation.
-                let display_name = app.name().strip_prefix(b"Woven").unwrap_or(app.name());
-                let mut buffer = [0u8; 32];
-                let length = label(
-                    display_name,
-                    (cell.width / font::ADVANCE) as usize,
-                    &mut buffer,
-                );
-                let text = core::str::from_utf8(&buffer[..length]).unwrap_or("");
-                let text_x = cell.x + (cell.width - font::text_width(text) as i32) / 2;
-                canvas.draw_text_system(
-                    text_x.max(cell.x),
-                    cell.y + OVERVIEW_APP_ICON_SIZE + 12,
-                    text,
-                    theme_text(),
-                );
             }
+        }
 
-            // Footer: user and power hint, Win11-style bottom bar.
-            let footer_h = 28;
-            let footer_y = overview.y + overview.height - footer_h;
-            let footer = Area::new(overview.x, footer_y, overview.width, footer_h);
-            canvas.fill_rect(
-                footer.x,
-                footer.y,
-                footer.width as usize,
-                1,
-                blend(theme_stroke(), theme_panel(), 28),
-            );
-            let mut user_buf = [0u8; 32];
-            let user_name = if let Some(account) = self
-                .session
-                .and_then(|index| self.accounts.get(index).copied().flatten())
-            {
-                let name = account.name();
-                let len = name.len().min(user_buf.len());
-                user_buf[..len].copy_from_slice(&name[..len]);
-                core::str::from_utf8(&user_buf[..len]).unwrap_or("User")
-            } else {
-                "User"
-            };
-            canvas.draw_text_system(footer.x + 12, footer.y + 9, user_name, theme_text());
-            let power = catalog.lookup("power", "Power");
-            let power_w = font::text_width(power) as i32;
-            let power_x = footer.x + footer.width - power_w - 12;
-            KitIcon::Power.draw(canvas, power_x - 18, footer.y + 8, 14);
+        let heading = if self.query_length == 0 {
+            catalog.lookup("all_apps", "All apps")
+        } else {
+            "Search results"
+        };
+        canvas.draw_text_system(search.x, grid_top - 24, heading, theme_muted());
+        let (found, count) = self.filtered();
+        if count == 0 {
             canvas.draw_text_system(
-                power_x,
-                footer.y + 9,
-                power,
-                theme_muted(),
+                search.x,
+                grid_top + 8,
+                catalog.lookup("no_matches", "No matches"),
+                theme_text(),
             );
+        }
+        let page_size = self.overview_page_size(grid_top);
+        let start = self.selected / page_size * page_size;
+        for (index, &app) in found[..count]
+            .iter()
+            .enumerate()
+            .skip(start)
+            .take(page_size)
+        {
+            let cell = self.overview_cell_area(grid_top, index - start);
+            if !visible.intersect(cell).is_empty() {
+                self.paint_overview_app(canvas, cell, app, index == self.selected);
+            }
+        }
+
+        let (previous, next) = self.overview_page_controls();
+        for (area, text, enabled) in [
+            (previous, "Previous", start > 0),
+            (next, "Next", start + page_size < count),
+        ] {
+            if enabled && !visible.intersect(area).is_empty() {
+                fill_rounded(canvas, area, CHROME_RADIUS_SMALL, theme_taskbar());
+                canvas.draw_text_system(area.x + 4, area.y + 6, text, theme_text());
+            }
         }
     }
 
+    fn paint_overview_app(&self, canvas: &mut Canvas<'_>, cell: Area, app: usize, selected: bool) {
+        let Some(app) = self.apps[app] else { return };
+        let hovered = cell.contains(self.pointer.0, self.pointer.1);
+        let fill = if selected || hovered {
+            lighten(theme_taskbar(), if selected { 25 } else { 14 })
+        } else {
+            theme_taskbar()
+        };
+        fill_rounded(canvas, cell, CHROME_RADIUS_SMALL, fill);
+        if selected {
+            outline(canvas, cell, theme_accent());
+        }
+        let icon = app_icon(app.name());
+        draw_app_icon(
+            canvas,
+            cell.x + 8,
+            cell.y + (cell.height - OVERVIEW_APP_ICON_SIZE) / 2,
+            icon,
+            OVERVIEW_APP_ICON_SIZE,
+            false,
+        );
+        let name = app.name().strip_prefix(b"Woven").unwrap_or(app.name());
+        let mut buffer = [0; 32];
+        let text_x = cell.x + 42;
+        let capacity = ((cell.width - 50) / OVERVIEW_TEXT_ADVANCE).max(0) as usize;
+        let length = label(name, capacity, &mut buffer);
+        let text = core::str::from_utf8(&buffer[..length]).unwrap_or("");
+        canvas.draw_text_system(
+            text_x,
+            cell.y + (cell.height - OVERVIEW_TEXT_HEIGHT) / 2,
+            text,
+            theme_text(),
+        );
+    }
     /// One of the three bounded system-status icons, between the Quick Settings
     /// button and the application tray: network, volume, battery (left to
     /// right). Keeping them in their own slots leaves the existing `TRAY`
@@ -5446,13 +5329,32 @@ impl Desktop {
                     if !overview.contains(x, y) {
                         return self.toggle_launcher();
                     }
-                    // An app grid cell launches it.
+                    let (pins, pin_count) = self.overview_pins();
+                    if self.query_length == 0 {
+                        let top = self.overview_pinned_top();
+                        if let Some(index) = (0..pin_count)
+                            .find(|&index| self.overview_cell_area(top, index).contains(x, y))
+                        {
+                            return self.launch(pins[index]);
+                        }
+                    }
                     let (found, count) = self.filtered();
-                    if let Some(app_index) = (0..count)
-                        .find(|&index| self.overview_cell_area(index).contains(x, y))
-                        .map(|index| found[index])
+                    let top = self.overview_grid_top(pin_count);
+                    let page_size = self.overview_page_size(top);
+                    let start = self.selected / page_size * page_size;
+                    if let Some(index) = (start..count.min(start + page_size))
+                        .find(|&index| self.overview_cell_area(top, index - start).contains(x, y))
                     {
-                        return self.launch(app_index);
+                        return self.launch(found[index]);
+                    }
+                    let (previous, next) = self.overview_page_controls();
+                    if start > 0 && previous.contains(x, y) {
+                        self.selected = start - page_size;
+                        return overview;
+                    }
+                    if start + page_size < count && next.contains(x, y) {
+                        self.selected = start + page_size;
+                        return overview;
                     }
                     return empty;
                 }
@@ -6306,7 +6208,6 @@ fn main(args: Args) -> ! {
     let mut desktop_frame_ready = false;
     let mut frame_trace_samples = 0u64;
     let mut overview_frame_ready = false;
-    let mut overview_refresh_pending = false;
     loop {
         // Switch frame rate as animations start and finish.
         if desktop.animating() != fast {
@@ -6314,10 +6215,6 @@ fn main(args: Args) -> ! {
             clock = libwoven::FrameClock::new(if fast { ANIMATION_PERIOD } else { FRAME_PERIOD });
         }
         let mut dirty = Dirty::new();
-        if overview_refresh_pending {
-            overview_refresh_pending = false;
-            dirty.add(desktop.overview_area());
-        }
         match clock.wait(sources) {
             Ok(FrameEvent::Frame { skipped }) => {
                 dirty.add(desktop.animate(skipped + 1));
@@ -6426,8 +6323,6 @@ fn main(args: Args) -> ! {
         if desktop.launcher_open && !overview_frame_ready {
             overview_frame_ready = true;
             log(&[b"woven-shell: overview frame ready"]);
-            desktop.overview_detail = true;
-            overview_refresh_pending = true;
         } else if !desktop.launcher_open {
             overview_frame_ready = false;
         }
