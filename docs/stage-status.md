@@ -2,6 +2,11 @@
 
 ## G0 native xHCI retest preparation — 2026-12-03
 
+The subsequent laptop run still showed no USB drives in the OS. Native
+enumeration remains failed. The test image's flash read-back and the emulated
+results are recorded separately. The physical F12 port snapshot and boot log
+are still needed to identify which stage of discovery failed.
+
 Controller readiness, port power and reset writes were corrected. Driver
 bring-up, boot HID, report HID, USB storage, and pointer reconnect passed
 on 1, 2, and 4 CPUs. Host tests and warning-denying host and affected-feature
