@@ -12476,3 +12476,13 @@ Files launch and F12 console validated in QEMU on 1/2/4 CPUs. The tested image p
 Adding root-port and HID evidence to F12 status. No QEMU lane reserved.
 Reserved QEMU lane for the 12-CPU USB boot preflight.
 12-CPU release USB boot passed. QEMU lane released. Native port snapshot pending.
+
+## Codex - latest native USB rebuild
+Reserving the serialized QEMU lane for the hardware-demo USB preflight at current master.
+12-CPU WHPX USB preflight passed at 729f9d79. Released QEMU lane.
+
+## Codex - arrow key delivery
+Tracing navigation keys through the input drivers and desktop dispatch.
+Reserved QEMU lane for USB keyboard acceptance at 1/2/4 CPUs.
+USB input acceptance passed at 1/2/4 CPUs with all four arrows. Keeping the QEMU lane for laptop image preflight.
+Host tests, host and Stage 13.13 Clippy, WovenShell Clippy, and 12-CPU USB boot preflight passed. Released QEMU lane. Native rerun pending.

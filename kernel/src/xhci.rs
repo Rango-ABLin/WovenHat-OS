@@ -3182,6 +3182,16 @@ fn usage_key(usage: u8, shift: bool, control: bool, alt: bool) -> Option<Key> {
         0x3c => return Some(Key::F3),
         0x3d => return Some(Key::F4),
         0x45 => return Some(Key::F12),
+        0x49 => return Some(Key::Insert),
+        0x4a => return Some(Key::Home),
+        0x4b => return Some(Key::PageUp),
+        0x4c => return Some(Key::Delete),
+        0x4d => return Some(Key::End),
+        0x4e => return Some(Key::PageDown),
+        0x4f => return Some(Key::ArrowRight),
+        0x50 => return Some(Key::ArrowLeft),
+        0x51 => return Some(Key::ArrowDown),
+        0x52 => return Some(Key::ArrowUp),
         _ => return None,
     };
     Some(Key::Char(char::from(character)))
@@ -3880,6 +3890,10 @@ pub fn input_self_test() -> bool {
         Key::Char('A'),
         Key::Enter,
         Key::Escape,
+        Key::ArrowUp,
+        Key::ArrowDown,
+        Key::ArrowLeft,
+        Key::ArrowRight,
     ];
     let mut keys = Vec::new();
     let mut motion = (0i32, 0i32);

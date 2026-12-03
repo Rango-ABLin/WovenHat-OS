@@ -1494,10 +1494,16 @@ impl Desktop {
                 self.refresh_semantic_search();
                 self.log_search_latency();
             }
-            Key::Tab => {
+            Key::Tab | Key::ArrowDown | Key::ArrowRight => {
                 let count = self.filtered().1;
                 if count > 0 {
                     self.selected = (self.selected + 1) % count;
+                }
+            }
+            Key::ArrowUp | Key::ArrowLeft => {
+                let count = self.filtered().1;
+                if count > 0 {
+                    self.selected = (self.selected + count - 1) % count;
                 }
             }
             Key::Escape => return before.union(self.toggle_launcher()),
@@ -1510,7 +1516,6 @@ impl Desktop {
             Key::F1 => return self.toggle_launcher(),
             // Tiling waits until the launcher closes.
             Key::Char(_) | Key::WindowNext | Key::WindowPrevious | Key::F2 | Key::F3 | Key::F4
-            | Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight
             | Key::Home | Key::End | Key::PageUp | Key::PageDown
             | Key::Delete | Key::Insert => {}
         }
