@@ -94,6 +94,17 @@ pub enum Key {
     /// Switches between the desktop and the diagnostic console; handled by
     /// the kernel and never delivered (Stage 20.15).
     F12,
+    /// Arrow keys.
+    ArrowUp,
+    ArrowDown,
+    ArrowLeft,
+    ArrowRight,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Delete,
+    Insert,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -514,6 +525,16 @@ pub fn read_bytes(buffer: &mut [u8]) -> usize {
             | Key::F3
             | Key::F4
             | Key::F12
+            | Key::ArrowUp
+            | Key::ArrowDown
+            | Key::ArrowLeft
+            | Key::ArrowRight
+            | Key::Home
+            | Key::End
+            | Key::PageUp
+            | Key::PageDown
+            | Key::Delete
+            | Key::Insert
             | Key::Char(_) => continue,
         };
         let termios = crate::terminal::termios();

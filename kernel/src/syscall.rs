@@ -4815,6 +4815,16 @@ const INPUT_KIND_POINTER_ABSOLUTE: u64 = 10;
 const INPUT_KIND_TOUCH: u64 = 11;
 const INPUT_KIND_PEN: u64 = 12;
 const INPUT_KIND_GAME_CONTROLLER: u64 = 13;
+const INPUT_KIND_ARROW_UP: u64 = 20;
+const INPUT_KIND_ARROW_DOWN: u64 = 21;
+const INPUT_KIND_ARROW_LEFT: u64 = 22;
+const INPUT_KIND_ARROW_RIGHT: u64 = 23;
+const INPUT_KIND_HOME: u64 = 24;
+const INPUT_KIND_END: u64 = 25;
+const INPUT_KIND_PAGE_UP: u64 = 26;
+const INPUT_KIND_PAGE_DOWN: u64 = 27;
+const INPUT_KIND_DELETE: u64 = 28;
+const INPUT_KIND_INSERT: u64 = 29;
 
 fn encode_input(event: crate::woven_input::Event) -> Option<u64> {
     use crate::woven_input::{Event, Key};
@@ -4835,6 +4845,16 @@ fn encode_input(event: crate::woven_input::Event) -> Option<u64> {
         Event::Key(Key::F4) => Some(packed(INPUT_KIND_F4, 0)),
         // The kernel's own key; never published to a focus holder.
         Event::Key(Key::F12) => None,
+        Event::Key(Key::ArrowUp) => Some(packed(INPUT_KIND_ARROW_UP, 0)),
+        Event::Key(Key::ArrowDown) => Some(packed(INPUT_KIND_ARROW_DOWN, 0)),
+        Event::Key(Key::ArrowLeft) => Some(packed(INPUT_KIND_ARROW_LEFT, 0)),
+        Event::Key(Key::ArrowRight) => Some(packed(INPUT_KIND_ARROW_RIGHT, 0)),
+        Event::Key(Key::Home) => Some(packed(INPUT_KIND_HOME, 0)),
+        Event::Key(Key::End) => Some(packed(INPUT_KIND_END, 0)),
+        Event::Key(Key::PageUp) => Some(packed(INPUT_KIND_PAGE_UP, 0)),
+        Event::Key(Key::PageDown) => Some(packed(INPUT_KIND_PAGE_DOWN, 0)),
+        Event::Key(Key::Delete) => Some(packed(INPUT_KIND_DELETE, 0)),
+        Event::Key(Key::Insert) => Some(packed(INPUT_KIND_INSERT, 0)),
         // dx and dy as two's-complement u16 halves.
         Event::PointerMove { dx, dy } => Some(packed(
             INPUT_KIND_POINTER_MOVE,

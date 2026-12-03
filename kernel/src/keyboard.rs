@@ -71,6 +71,7 @@ pub struct Keyboard {
     shift: bool,
     control: bool,
     alt: bool,
+    extended: bool,
 }
 
 impl Keyboard {
@@ -79,6 +80,7 @@ impl Keyboard {
             shift: false,
             control: false,
             alt: false,
+            extended: false,
         }
     }
 
@@ -106,36 +108,49 @@ impl Keyboard {
     }
 
     fn decode(&mut self, scancode: u8) -> Option<Key> {
+        // Extended scancode prefix (arrow keys, Home, End, etc.)
+        if scancode == 0xE0 {
+            self.extended = true;
+            return None;
+        }
+        let extended = self.extended;
+        self.extended = false;
+
         if scancode & 0x80 != 0 {
+            let released = scancode & 0x7F;
+            // Clear modifier state on release
+            match released {
+                0x2A | 0x36 => { self.shift = false; }
+                0x1D => { self.control = false; }
+                0x38 => { self.alt = false; }
+                _ => {}
+            }
+            return None;
+        }
+        // Modifier presses
+        match scancode {
+            0x2A | 0x36 => { self.shift = true; return None; }
+            0x1D => { self.control = true; return None; }
+            0x38 => { self.alt = true; return None; }
+            _ => {}
+        }
+        // Extended keys
+        if extended {
             return match scancode {
-                0xAA | 0xB6 => {
-                    self.shift = false;
-                    None
-                }
-                0x9D => {
-                    self.control = false;
-                    None
-                }
-                0xB8 => {
-                    self.alt = false;
-                    None
-                }
+                0x48 => Some(Key::ArrowUp),
+                0x50 => Some(Key::ArrowDown),
+                0x4B => Some(Key::ArrowLeft),
+                0x4D => Some(Key::ArrowRight),
+                0x47 => Some(Key::Home),
+                0x4F => Some(Key::End),
+                0x49 => Some(Key::PageUp),
+                0x51 => Some(Key::PageDown),
+                0x52 => Some(Key::Insert),
+                0x53 => Some(Key::Delete),
                 _ => None,
             };
         }
         match scancode {
-            0x2A | 0x36 => {
-                self.shift = true;
-                None
-            }
-            0x1D => {
-                self.control = true;
-                None
-            }
-            0x38 => {
-                self.alt = true;
-                None
-            }
             0x1C => Some(Key::Enter),
             0x0E => Some(Key::Backspace),
             0x0F if self.alt && self.shift => Some(Key::WindowPrevious),

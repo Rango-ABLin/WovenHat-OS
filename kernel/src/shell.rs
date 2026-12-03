@@ -94,7 +94,17 @@ impl Shell {
             | Key::F2
             | Key::F3
             | Key::F4
-            | Key::F12 => {}
+            | Key::F12
+            | Key::ArrowUp
+            | Key::ArrowDown
+            | Key::ArrowLeft
+            | Key::ArrowRight
+            | Key::Home
+            | Key::End
+            | Key::PageUp
+            | Key::PageDown
+            | Key::Delete
+            | Key::Insert => {}
         }
     }
 
