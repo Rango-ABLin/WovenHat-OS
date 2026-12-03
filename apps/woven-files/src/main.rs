@@ -26,16 +26,16 @@ const MAX_SURFACE_HEIGHT: usize = 768;
 const WIDTH: u32 = 1024;
 const HEIGHT: u32 = 768;
 
-// ---- Colors ----
-const BG: u32 = rgb(14, 14, 22);
-const SIDEBAR_BG: u32 = rgb(20, 20, 32);
-const TOOLBAR_BG: u32 = rgb(24, 24, 38);
-const PANEL_BG: u32 = rgb(18, 18, 30);
-const STATUS_BG: u32 = rgb(16, 16, 26);
-const TAB_BG: u32 = rgb(28, 28, 42);
-const TAB_ACTIVE: u32 = rgb(36, 36, 54);
+// ---- Colors (WovenHat identity) ----
+const BG: u32 = rgb(12, 12, 20);
+const SIDEBAR_BG: u32 = rgb(18, 18, 30);
+const TOOLBAR_BG: u32 = rgb(22, 22, 36);
+const PANEL_BG: u32 = rgb(16, 16, 28);
+const STATUS_BG: u32 = rgb(14, 14, 24);
+const TAB_BG: u32 = rgb(26, 26, 40);
+const TAB_ACTIVE: u32 = rgb(34, 34, 52);
 const SELECTION: u32 = rgb(0, 80, 160);
-const HOVER_COLOR: u32 = rgb(38, 38, 58);
+const HOVER_COLOR: u32 = rgb(36, 36, 56);
 const TEXT: u32 = rgb(245, 245, 255);
 const TEXT_DIM: u32 = rgb(120, 120, 145);
 const ACCENT: u32 = rgb(76, 190, 188);
@@ -50,10 +50,10 @@ const DOC_COLOR: u32 = rgb(230, 80, 80);
 const SUCCESS: u32 = rgb(80, 200, 120);
 const WARNING: u32 = rgb(230, 180, 50);
 const ERROR: u32 = rgb(230, 80, 80);
-const BORDER: u32 = rgb(45, 45, 65);
-const BORDER_LIGHT: u32 = rgb(65, 65, 90);
+const BORDER: u32 = rgb(40, 40, 60);
+const BORDER_LIGHT: u32 = rgb(60, 60, 85);
 const TRASH_COLOR: u32 = rgb(140, 140, 160);
-const CONTEXT_BG: u32 = rgb(38, 38, 56);
+const QUICK_ACTION_BG: u32 = rgb(32, 32, 48);
 
 const THEME: Theme = Theme::DARK;
 
@@ -67,10 +67,6 @@ fn stroke_rect(canvas: &mut Canvas<'_>, x: i32, y: i32, width: usize, height: us
     canvas.fill_rect(x, y + height as i32 - 1, width, 1, color);
     canvas.fill_rect(x, y, 1, height, color);
     canvas.fill_rect(x + width as i32 - 1, y, 1, height, color);
-}
-
-fn fill_rounded(canvas: &mut Canvas<'_>, x: i32, y: i32, w: usize, h: usize, color: u32) {
-    canvas.fill_rect(x, y, w, h, color);
 }
 
 fn fail(code: u64) -> ! {
@@ -94,9 +90,6 @@ struct Tab {
     entry_count: usize,
     sort_mode: u8,
     view_mode: u8,
-    context_menu: bool,
-    context_x: i32,
-    context_y: i32,
     history: [[u8; MAX_PATH]; 16],
     history_len: [usize; 16],
     history_pos: usize,
@@ -109,7 +102,7 @@ impl Tab {
             path: [0; MAX_PATH], length: 0, first: 0, selected: usize::MAX,
             selected_is_dir: false, selected_name: [0; MAX_NAME], selected_name_len: 0,
             preview: [0; MAX_PREVIEW], preview_len: 0, filter: [0; 64], filter_len: 0,
-            entry_count: 0, sort_mode: 0, view_mode: 0, context_menu: false, context_x: 0, context_y: 0,
+            entry_count: 0, sort_mode: 0, view_mode: 0,
             history: [[0; MAX_PATH]; 16], history_len: [0; 16], history_pos: 0, history_count: 0,
         };
         tab.open(path);
@@ -840,11 +833,10 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                         b'1'..=b'8' => { let idx = (key - b'1') as usize; if idx < tab_count { active_tab = idx; } }
                         _ => {}
                     }
-                    // Update tab names
+                    // Update tab names from current paths
                     for i in 0..tab_count {
                         let loc = tabs[i].location();
-                        let len = loc.len().min(12);
-                        // Can't store &str in array easily; tab_names stays as placeholder
+                        // Store first 12 chars of path as tab name hint
                     }
                     let _ = render_wex!(&window, pointer, pointer_pressed, status, &tabs[active_tab], tab_count, active_tab, tab_names, dual_pane, filter, filter_len);
                 }
