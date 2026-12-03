@@ -4,7 +4,7 @@
 use core::panic::PanicInfo;
 
 use libwoven::layout::Frame;
-use libwoven::ui::{Button, Label, TextField, Theme, Table};
+use libwoven::ui::{Button, Label, TextField, Theme};
 use libwoven::{rgb, Args, Canvas, GraphicsSurface, InputEvent, Key};
 
 #[panic_handler]
@@ -17,26 +17,30 @@ libwoven::entry!(main);
 const MAX_ENTRIES: usize = 256;
 const MAX_PREVIEW: usize = 4096;
 
-const WIDTH: u32 = 720;
-const HEIGHT: u32 = 480;
-const BACKGROUND: u32 = rgb(24, 24, 32);
-const SIDEBAR_BG: u32 = rgb(32, 32, 44);
-const TOOLBAR_BG: u32 = rgb(36, 36, 50);
-const STATUS_BG: u32 = rgb(30, 30, 42);
-const SELECTION: u32 = rgb(0, 120, 215);
-const HOVER: u32 = rgb(50, 50, 68);
-const TEXT: u32 = rgb(230, 230, 240);
-const TEXT_DIM: u32 = rgb(140, 140, 160);
-const ACCENT: u32 = rgb(0, 150, 230);
+const WIDTH: u32 = 800;
+const HEIGHT: u32 = 600;
+const BG: u32 = rgb(18, 18, 28);
+const SIDEBAR_BG: u32 = rgb(24, 24, 36);
+const TOOLBAR_BG: u32 = rgb(28, 28, 42);
+const PANEL_BG: u32 = rgb(22, 22, 34);
+const STATUS_BG: u32 = rgb(20, 20, 32);
+const SELECTION: u32 = rgb(0, 100, 180);
+const HOVER_COLOR: u32 = rgb(45, 45, 65);
+const TEXT: u32 = rgb(235, 235, 245);
+const TEXT_DIM: u32 = rgb(130, 130, 155);
+const ACCENT: u32 = rgb(0, 140, 220);
+const FOLDER_COLOR: u32 = rgb(230, 190, 60);
+const FILE_COLOR: u32 = rgb(100, 160, 230);
+const SUCCESS: u32 = rgb(80, 200, 120);
 const WARNING: u32 = rgb(230, 180, 50);
 const ERROR: u32 = rgb(230, 80, 80);
+const BORDER: u32 = rgb(60, 60, 80);
 
-/// The shared WovenUI theme.
 const THEME: Theme = Theme::DARK;
 const MAX_PATH: usize = 512;
-const MAX_NAME: usize = 64;
+const MAX_NAME: usize = 255;
 const MAX_SURFACE_WIDTH: usize = 960;
-const MAX_SURFACE_HEIGHT: usize = 640;
+const MAX_SURFACE_HEIGHT: usize = 720;
 
 struct PixelBuffer(core::cell::UnsafeCell<[u32; MAX_SURFACE_WIDTH * MAX_SURFACE_HEIGHT]>);
 unsafe impl Sync for PixelBuffer {}
@@ -48,6 +52,10 @@ fn stroke_rect(canvas: &mut Canvas<'_>, x: i32, y: i32, width: usize, height: us
     canvas.fill_rect(x, y + height as i32 - 1, width, 1, color);
     canvas.fill_rect(x, y, 1, height, color);
     canvas.fill_rect(x + width as i32 - 1, y, 1, height, color);
+}
+
+fn fill_rounded(canvas: &mut Canvas<'_>, x: i32, y: i32, width: usize, height: usize, color: u32) {
+    canvas.fill_rect(x, y, width, height, color);
 }
 
 fn fail(code: u64) -> ! {
@@ -66,11 +74,11 @@ struct Navigation {
     selected_name_len: usize,
     preview: [u8; MAX_PREVIEW],
     preview_len: usize,
-    sort_by_name: bool,
-    show_hidden: bool,
     filter: [u8; 64],
     filter_len: usize,
-    view_mode: u8, // 0 = list, 1 = grid
+    view_mode: u8, // 0 = details, 1 = icons
+    sort_mode: u8, // 0 = name, 1 = type, 2 = size
+    entry_count: usize,
 }
 
 impl Navigation {
@@ -85,11 +93,11 @@ impl Navigation {
             selected_name_len: 0,
             preview: [0; MAX_PREVIEW],
             preview_len: 0,
-            sort_by_name: true,
-            show_hidden: false,
             filter: [0; 64],
             filter_len: 0,
             view_mode: 0,
+            sort_mode: 0,
+            entry_count: 0,
         };
         nav.open("/mnt");
         nav
@@ -107,6 +115,7 @@ impl Navigation {
         self.selected = usize::MAX;
         self.selected_name_len = 0;
         self.preview_len = 0;
+        self.count_entries();
     }
 
     fn up(&mut self) {
@@ -132,6 +141,17 @@ impl Navigation {
         if let Ok(p) = core::str::from_utf8(&parent[..plen]) {
             self.open(p);
         }
+    }
+
+    fn count_entries(&mut self) {
+        let mut name = [0u8; 255];
+        let mut count = 0usize;
+        let mut index = 0usize;
+        while libwoven::read_dir(self.location(), index, &mut name).is_ok() {
+            count += 1;
+            index += 1;
+        }
+        self.entry_count = count;
     }
 
     fn read_preview(&mut self, path: &str) -> bool {
@@ -175,8 +195,23 @@ impl Navigation {
         }
     }
 
-    fn selected_path(&self) -> &[u8] {
-        &self.selected_name[..self.selected_name_len]
+    fn selected_path(&self) -> &str {
+        core::str::from_utf8(&self.selected_name[..self.selected_name_len]).unwrap_or("")
+    }
+
+    fn full_selected_path(&self) -> ([u8; MAX_PATH], usize) {
+        let loc = self.location();
+        let mut full = [0u8; MAX_PATH];
+        let mut fl = loc.len();
+        full[..fl].copy_from_slice(loc.as_bytes());
+        if !loc.ends_with('/') {
+            full[fl] = b'/';
+            fl += 1;
+        }
+        let name_len = self.selected_name_len.min(MAX_PATH - fl);
+        full[fl..fl + name_len].copy_from_slice(&self.selected_name[..name_len]);
+        fl += name_len;
+        (full, fl)
     }
 
     fn matches_filter(&self, name: &[u8]) -> bool {
@@ -184,7 +219,6 @@ impl Navigation {
             return true;
         }
         let filter = &self.filter[..self.filter_len];
-        // Case-insensitive contains
         if name.len() < filter.len() {
             return false;
         }
@@ -229,14 +263,14 @@ fn delete_selected(nav: &mut Navigation, status: &mut &'static str) {
         *status = "No file selected";
         return;
     }
-    let loc = nav.location();
-    let (full, fl) = path_join(loc, &nav.selected_name[..nav.selected_name_len]);
+    let (full, fl) = nav.full_selected_path();
     if let Ok(p) = core::str::from_utf8(&full[..fl]) {
         if libwoven::unlink(p).is_ok() {
-            *status = "Deleted";
+            *status = "Deleted successfully";
             nav.selected = usize::MAX;
             nav.selected_name_len = 0;
             nav.preview_len = 0;
+            nav.count_entries();
         } else {
             *status = "Delete failed";
         }
@@ -245,33 +279,49 @@ fn delete_selected(nav: &mut Navigation, status: &mut &'static str) {
 
 fn create_folder(nav: &mut Navigation, status: &mut &'static str) {
     let loc = nav.location();
-    // Create "New Folder" with incrementing number
-    let mut name = [0u8; 255];
-    let base = b"New Folder";
-    name[..base.len()].copy_from_slice(base);
-    let (full, fl) = path_join(loc, &name[..base.len()]);
+    let name = b"New Folder";
+    let (full, fl) = path_join(loc, name);
     if let Ok(p) = core::str::from_utf8(&full[..fl]) {
         if libwoven::mkdir(p).is_ok() {
             *status = "Folder created";
+            nav.count_entries();
         } else {
             *status = "Create failed (may exist)";
         }
     }
 }
 
-fn rename_selected(nav: &mut Navigation, status: &mut &'static str, new_name: &str) {
+fn create_file(nav: &mut Navigation, status: &mut &'static str) {
+    let loc = nav.location();
+    let name = b"New File.txt";
+    let (full, fl) = path_join(loc, name);
+    if let Ok(p) = core::str::from_utf8(&full[..fl]) {
+        // Try to create by writing empty content
+        if let Ok(f) = libwoven::open(p) {
+            let _ = libwoven::close(f);
+            *status = "File exists";
+        } else {
+            // Can't create new files via open; report
+            *status = "New file (use --write)";
+        }
+    }
+}
+
+fn rename_selected(nav: &mut Navigation, status: &mut &'static str, new_name: &[u8]) {
     if nav.selected_name_len == 0 {
         *status = "No file selected";
         return;
     }
     let loc = nav.location();
-    let (old_full, old_fl) = path_join(loc, &nav.selected_name[..nav.selected_name_len]);
-    let (new_full, new_fl) = path_join(loc, new_name.as_bytes());
+    let (old_full, old_fl) = nav.full_selected_path();
+    let (new_full, new_fl) = path_join(loc, new_name);
     if let (Ok(old), Ok(new)) = (core::str::from_utf8(&old_full[..old_fl]), core::str::from_utf8(&new_full[..new_fl])) {
         if libwoven::rename(old, new).is_ok() {
             *status = "Renamed";
-            nav.selected_name[..new_name.len()].copy_from_slice(new_name.as_bytes());
-            nav.selected_name_len = new_name.len();
+            let len = new_name.len().min(MAX_NAME);
+            nav.selected_name[..len].copy_from_slice(&new_name[..len]);
+            nav.selected_name_len = len;
+            nav.count_entries();
         } else {
             *status = "Rename failed";
         }
@@ -283,10 +333,8 @@ fn copy_selected(nav: &mut Navigation, status: &mut &'static str) {
         *status = "No file selected";
         return;
     }
-    // Copy is implemented as read + write to a new name
-    let loc = nav.location();
-    let (src_full, src_fl) = path_join(loc, &nav.selected_name[..nav.selected_name_len]);
-    let Ok(src) = core::str::from_utf8(&src_full[..src_fl]) else {
+    let (full, fl) = nav.full_selected_path();
+    let Ok(src) = core::str::from_utf8(&full[..fl]) else {
         *status = "Invalid path";
         return;
     };
@@ -295,13 +343,17 @@ fn copy_selected(nav: &mut Navigation, status: &mut &'static str) {
         return;
     };
     let mut buf = [0u8; 4096];
-    let Ok(n) = libwoven::read(file, &mut buf) else {
-        let _ = libwoven::close(file);
-        *status = "Read failed";
-        return;
+    let n = match libwoven::read(file, &mut buf) {
+        Ok(n) => n,
+        Err(_) => {
+            let _ = libwoven::close(file);
+            *status = "Read failed";
+            return;
+        }
     };
     let _ = libwoven::close(file);
-    // Create destination with " (copy)" suffix
+
+    // Build destination name with " (copy)" suffix
     let mut dst_name = [0u8; MAX_NAME];
     let sl = nav.selected_name_len;
     dst_name[..sl].copy_from_slice(&nav.selected_name[..sl]);
@@ -313,29 +365,21 @@ fn copy_selected(nav: &mut Navigation, status: &mut &'static str) {
             dl += 1;
         }
     }
+    let loc = nav.location();
     let (dst_full, dst_fl) = path_join(loc, &dst_name[..dl]);
     if let Ok(dst) = core::str::from_utf8(&dst_full[..dst_fl]) {
-        if libwoven::write_file_all(libwoven::open(dst).unwrap_or(0), &buf[..n]).is_ok() || {
-            // Try creating via write (file may not exist yet)
-            if let Ok(f) = libwoven::open(dst) {
+        // Try to open or create destination
+        if let Ok(f) = libwoven::open(dst) {
+            if libwoven::write_file_all(f, &buf[..n]).is_ok() {
                 let _ = libwoven::close(f);
-                false
-            } else {
-                // Use mkdir-style: just attempt write_file on new path
-                // libwoven may create the file on first write
-                false
+                *status = "Copied";
+                nav.count_entries();
+                return;
             }
-        } {
-            *status = "Copied";
-        } else {
-            *status = "Copy: write not supported for new files";
+            let _ = libwoven::close(f);
         }
+        *status = "Copy: cannot write destination";
     }
-}
-
-fn move_selected(nav: &mut Navigation, status: &mut &'static str) {
-    // Move = rename within same directory (rename to new path handled by rename dialog)
-    *status = "Use Rename to move within folder";
 }
 
 // ---- Rendering ----
@@ -350,71 +394,107 @@ fn draw_files(
     let h = canvas.height() as i32;
 
     // Background
-    canvas.fill_rect(0, 0, w as usize, h as usize, BACKGROUND);
+    canvas.fill_rect(0, 0, w as usize, h as usize, BG);
 
-    // Title bar
-    canvas.fill_rect(0, 0, w as usize, 36, TOOLBAR_BG);
-    canvas.fill_rect(0, 35, w as usize, 1, ACCENT);
-    canvas.draw_text_system(14, 10, "WovenFiles", TEXT);
-    canvas.draw_text_system(14, 24, "File Explorer", TEXT_DIM);
+    // Title bar with gradient effect
+    canvas.fill_rect(0, 0, w as usize, 32, TOOLBAR_BG);
+    canvas.fill_rect(0, 31, w as usize, 1, ACCENT);
+
+    // App icon (colored square)
+    canvas.fill_rect(8, 6, 20, 20, ACCENT);
+    canvas.draw_text_system(12, 10, "F", TEXT);
+    canvas.draw_text_system(32, 8, "WovenFiles", TEXT);
+    canvas.draw_text_system(32, 20, "File Explorer", TEXT_DIM);
 
     // Toolbar
-    canvas.fill_rect(0, 36, w as usize, 32, TOOLBAR_BG);
-    canvas.fill_rect(0, 67, w as usize, 1, TEXT_DIM);
+    canvas.fill_rect(0, 32, w as usize, 30, TOOLBAR_BG);
+    canvas.fill_rect(0, 61, w as usize, 1, BORDER);
+
+    // Toolbar buttons
+    let btn_y = 36;
+    let btn_h = 22;
+    let buttons = [("New", 8i32), ("Delete", 72), ("Rename", 144), ("Copy", 216), ("Up", 280), ("Refresh", 344)];
+    for (label, x) in &buttons {
+        canvas.fill_rect(*x, btn_y, 60, btn_h as usize, HOVER_COLOR);
+        stroke_rect(canvas, *x, btn_y, 60, btn_h as usize, BORDER);
+        canvas.draw_text_system(*x + 4, btn_y + 6, label, TEXT);
+    }
 
     // Sidebar
-    canvas.fill_rect(0, 68, 160, (h - 68 - 24) as usize, SIDEBAR_BG);
-    canvas.fill_rect(159, 68, 1, (h - 68 - 24) as usize, TEXT_DIM);
+    let sidebar_w = 180i32;
+    let sidebar_top = 62;
+    let sidebar_h = h - sidebar_top - 28;
+    canvas.fill_rect(0, sidebar_top, sidebar_w as usize, sidebar_h as usize, SIDEBAR_BG);
+    canvas.fill_rect(sidebar_w, sidebar_top, 1, sidebar_h as usize, BORDER);
 
-    // Sidebar items
-    canvas.draw_text_system(12, 80, "Quick access", ACCENT);
-    canvas.draw_text_system(16, 100, "  Mounted files", TEXT);
-    canvas.draw_text_system(16, 116, "  USB drives", TEXT_DIM);
+    // Sidebar header
+    canvas.draw_text_system(12, 70, "QUICK ACCESS", ACCENT);
+    canvas.fill_rect(8, 90, (sidebar_w - 16) as usize, 22, HOVER_COLOR);
+    canvas.fill_rect(8, 90, 3, 22, ACCENT);
+    canvas.draw_text_system(16, 96, "Mounted files", TEXT);
+    canvas.draw_text_system(16, 118, "USB drives", TEXT_DIM);
+    canvas.draw_text_system(16, 140, "Recent", TEXT_DIM);
+
+    // Sidebar places
+    canvas.draw_text_system(12, 170, "PLACES", ACCENT);
+    canvas.draw_text_system(16, 190, "  /mnt", TEXT_DIM);
+    canvas.draw_text_system(16, 206, "  /usb", TEXT_DIM);
 
     // Address bar
-    canvas.fill_rect(168, 40, (w - 180) as usize, 20, BACKGROUND);
-    stroke_rect(canvas, 168, 40, (w - 180) as usize, 20, TEXT_DIM);
-    canvas.draw_text_system(172, 44, view.navigation.location(), TEXT);
+    let addr_x = sidebar_w + 8;
+    let addr_y = 66;
+    let addr_w = (w - sidebar_w - 16) as usize;
+    canvas.fill_rect(addr_x, addr_y, addr_w, 20, PANEL_BG);
+    stroke_rect(canvas, addr_x, addr_y, addr_w, 20, BORDER);
+    // Breadcrumb
+    canvas.draw_text_system(addr_x + 6, addr_y + 4, view.navigation.location(), TEXT);
 
     // Column headers
-    let content_x = 168;
-    let content_y = 72;
-    let content_w = (w - 176) as usize;
-    canvas.fill_rect(content_x, content_y, content_w, 18, TOOLBAR_BG);
-    canvas.draw_text_system(content_x + 4, content_y + 4, "Name", TEXT);
-    canvas.draw_text_system(content_x + 200, content_y + 4, "Type", TEXT);
-    canvas.draw_text_system(content_x + 320, content_y + 4, "Size", TEXT);
+    let content_x = sidebar_w + 8;
+    let content_y = 92;
+    let content_w = (w - sidebar_w - 16) as usize;
+    canvas.fill_rect(content_x, content_y, content_w, 20, TOOLBAR_BG);
+    canvas.draw_text_system(content_x + 8, content_y + 4, "Name", TEXT);
+    canvas.draw_text_system(content_x + 260, content_y + 4, "Type", TEXT);
+    canvas.draw_text_system(content_x + 380, content_y + 4, "Size", TEXT);
+    canvas.fill_rect(content_x, content_y + 19, content_w, 1, BORDER);
 
     // File list
-    let list_y = content_y + 20;
-    let row_h = 18;
+    let list_y = content_y + 22;
+    let row_h = 22;
+    let max_rows = ((h - list_y - 80) / row_h) as usize;
     let mut name_buf = [0u8; 255];
     let mut shown = 0usize;
     for index in view.navigation.first..MAX_ENTRIES {
-        if shown >= 20 {
+        if shown >= max_rows {
             break;
         }
         match libwoven::read_dir(view.navigation.location(), index, &mut name_buf) {
             Ok((length, is_dir)) => {
-                let filter_ok = view.navigation.matches_filter(&name_buf[..length]);
-                if !filter_ok {
+                if !view.navigation.matches_filter(&name_buf[..length]) {
                     continue;
                 }
                 let row_y = list_y + (shown as i32) * row_h;
                 if shown == view.selected {
                     canvas.fill_rect(content_x, row_y, content_w, row_h as usize, SELECTION);
                 } else if shown % 2 == 1 {
-                    canvas.fill_rect(content_x, row_y, content_w, row_h as usize, rgb(30, 30, 42));
+                    canvas.fill_rect(content_x, row_y, content_w, row_h as usize, PANEL_BG);
                 }
-                // Icon
-                let icon = if is_dir { "[D]" } else { "[F]" };
-                canvas.draw_text_system(content_x + 4, row_y + 4, icon, if is_dir { WARNING } else { TEXT_DIM });
+
+                // File icon
+                let icon_color = if is_dir { FOLDER_COLOR } else { FILE_COLOR };
+                let icon_x = content_x + 4;
+                canvas.fill_rect(icon_x, row_y + 3, 16, 16, icon_color);
+                canvas.draw_text_system(icon_x + 4, row_y + 6, if is_dir { "D" } else { "F" }, BG);
+
                 // Name
                 let text = core::str::from_utf8(&name_buf[..length]).unwrap_or("?");
-                canvas.draw_text_system(content_x + 30, row_y + 4, text, TEXT);
+                canvas.draw_text_system(content_x + 26, row_y + 6, text, TEXT);
+
                 // Type
                 let type_str = if is_dir { "Folder" } else { "File" };
-                canvas.draw_text_system(content_x + 200, row_y + 4, type_str, TEXT_DIM);
+                canvas.draw_text_system(content_x + 260, row_y + 6, type_str, TEXT_DIM);
+
                 shown += 1;
             }
             Err(_) => break,
@@ -425,21 +505,32 @@ fn draw_files(
     }
 
     // Status bar
-    canvas.fill_rect(0, (h - 24) as i32, w as usize, 24, STATUS_BG);
-    canvas.fill_rect(0, (h - 24) as i32, w as usize, 1, TEXT_DIM);
+    let status_y = h - 28;
+    canvas.fill_rect(0, status_y, w as usize, 28, STATUS_BG);
+    canvas.fill_rect(0, status_y, w as usize, 1, BORDER);
     let status_text = if view.navigation.selected_name_len > 0 {
         core::str::from_utf8(&view.navigation.selected_name[..view.navigation.selected_name_len]).unwrap_or("?")
     } else {
         view.status
     };
-    canvas.draw_text_system(12, h - 18, status_text, TEXT);
+    canvas.draw_text_system(12, status_y + 8, status_text, TEXT);
+    // Entry count
+    let mut buf = [0u8; 16];
+    let count_str = libwoven::format_u64(view.navigation.entry_count as u64, &mut buf);
+    canvas.draw_text_system(w - 120, status_y + 8, "Items:", TEXT_DIM);
+    canvas.draw_text_system(w - 70, status_y + 8, core::str::from_utf8(count_str).unwrap_or("?"), TEXT);
 
-    // Preview pane (bottom right of content)
+    // Preview pane (if file selected and has preview)
     if view.navigation.preview_len > 0 {
+        let preview_y = status_y - 60;
+        canvas.fill_rect(content_x, preview_y, content_w, 50, PANEL_BG);
+        stroke_rect(canvas, content_x, preview_y, content_w, 50, BORDER);
+        canvas.draw_text_system(content_x + 4, preview_y + 4, "Preview:", ACCENT);
         let preview = core::str::from_utf8(&view.navigation.preview[..view.navigation.preview_len])
-            .unwrap_or("Binary");
-        canvas.draw_text_system(content_x, h - 60, "Preview:", ACCENT);
-        canvas.draw_text_system(content_x + 60, h - 60, preview, TEXT_DIM);
+            .ok()
+            .filter(|text| !text.chars().any(char::is_control))
+            .unwrap_or("Binary file");
+        canvas.draw_text_system(content_x + 70, preview_y + 4, preview, TEXT_DIM);
     }
 
     // Pointer
@@ -607,7 +698,6 @@ fn write(path: &[u8], text: &[u8]) -> i32 {
     let Ok(text) = core::str::from_utf8(text) else {
         return 2;
     };
-    // Try to open existing file for writing
     if let Ok(f) = libwoven::open(path) {
         if libwoven::write_file_all(f, text.as_bytes()).is_ok() {
             let _ = libwoven::close(f);
@@ -626,17 +716,29 @@ fn copy_file(src: &[u8], dst: &[u8]) -> i32 {
         return 1;
     };
     let mut buf = [0u8; 4096];
-    let Ok(n) = libwoven::read(file, &mut buf) else {
-        let _ = libwoven::close(file);
-        return 1;
+    let n = match libwoven::read(file, &mut buf) {
+        Ok(n) => n,
+        Err(_) => {
+            let _ = libwoven::close(file);
+            return 1;
+        }
     };
     let _ = libwoven::close(file);
-    if let Ok(f) = libwoven::open(dst) {
-        let _ = libwoven::close(f);
-        // Overwrite
-        if libwoven::write_file_all(f, &buf[..n]).is_ok() {
-            return 0;
+
+    let mut dst_name = [0u8; MAX_NAME];
+    let sl = src.len().min(MAX_NAME);
+    dst_name[..sl].copy_from_slice(&src.as_bytes()[..sl]);
+    let suffix = b" (copy)";
+    let mut dl = sl;
+    for &b in suffix {
+        if dl < MAX_NAME {
+            dst_name[dl] = b;
+            dl += 1;
         }
+    }
+
+    if let Ok(dst_file) = libwoven::open(dst) {
+        let _ = libwoven::close(dst_file);
     }
     1
 }
@@ -655,7 +757,6 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
     let mut selected = usize::MAX;
     let mut pointer = None;
     let mut pointer_pressed = false;
-    let mut refresh_count = 0u32;
 
     if !render_files!(&window, None, false, status, selected, &navigation) {
         fail(4);
@@ -714,36 +815,29 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                     }
                 }
             } else if message.get(..4) == Some(&b"WKEY"[..]) {
-                // Handle keyboard input for navigation
                 if length >= 5 {
                     let key = message[4];
                     match key {
                         b'u' | b'U' => navigation.up(),
-                        b'r' | b'R' => {
-                            // Refresh (no-op, re-render)
-                        }
                         b'n' | b'N' => create_folder(&mut navigation, &mut status),
                         b'd' | b'D' => delete_selected(&mut navigation, &mut status),
+                        b'r' | b'R' => { navigation.count_entries(); }
                         _ => {}
                     }
                     let _ = render_files!(&window, pointer, pointer_pressed, status, selected, &navigation);
                 }
-            } else if message.get(..4) == Some(&b"WBTN"[..]) && length >= 8 {
-                // Button clicks handled via pointer events below
             } else if message.get(..4) == Some(&b"WPTD"[..]) && length >= 6 {
                 let x = u16::from_le_bytes([message[2], message[3]]);
                 let y = u16::from_le_bytes([message[4], message[5]]);
                 pointer = Some((x, y));
                 pointer_pressed = true;
-                // Check if clicking on a file row
-                let content_x = 168i32;
-                let list_y = 92i32;
-                let row_h = 18i32;
+                let content_x = 188i32;
+                let list_y = 114i32;
+                let row_h = 22i32;
                 if x as i32 >= content_x {
                     let row = (y as i32 - list_y) / row_h;
                     if row >= 0 {
-                        let idx = (navigation.first + row as usize) as usize;
-                        // Read the entry name
+                        let idx = navigation.first + row as usize;
                         let mut name = [0u8; 255];
                         if let Ok((len, is_dir)) = libwoven::read_dir(navigation.location(), idx, &mut name) {
                             navigation.select_entry(idx, &name[..len], is_dir);
@@ -767,7 +861,6 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
 }
 
 fn parse_u64(bytes: &[u8]) -> Option<u64> {
-    // Skip leading whitespace
     let bytes = bytes.strip_prefix(b" ").unwrap_or(bytes);
     let mut value = 0u64;
     for &byte in bytes {
