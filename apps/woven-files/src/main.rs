@@ -22,7 +22,6 @@ const MAX_NAME: usize = 255;
 const MAX_TABS: usize = 8;
 const MAX_SURFACE_WIDTH: usize = 1024;
 const MAX_SURFACE_HEIGHT: usize = 768;
-const MAX_CLIPBOARD: usize = 4096;
 
 const WIDTH: u32 = 960;
 const HEIGHT: u32 = 700;
@@ -53,6 +52,7 @@ const WARNING: u32 = rgb(230, 180, 50);
 const ERROR: u32 = rgb(230, 80, 80);
 const BORDER: u32 = rgb(50, 50, 70);
 const TRASH_COLOR: u32 = rgb(140, 140, 160);
+const CONTEXT_BG: u32 = rgb(40, 40, 58);
 
 const THEME: Theme = Theme::DARK;
 
@@ -87,8 +87,8 @@ struct Tab {
     filter: [u8; 64],
     filter_len: usize,
     entry_count: usize,
-    sort_mode: u8, // 0=name, 1=type, 2=size
-    view_mode: u8, // 0=details, 1=icons
+    sort_mode: u8,
+    view_mode: u8,
     history: [[u8; MAX_PATH]; 16],
     history_len: [usize; 16],
     history_pos: usize,
@@ -368,24 +368,50 @@ fn move_selected(tab: &mut Tab, status: &mut &'static str) {
     if tab.selected_name_len == 0 { *status = "No file selected"; return; }
     let (full, fl) = tab.full_selected_path();
     let Ok(src) = core::str::from_utf8(&full[..fl]) else { *status = "Invalid path"; return; };
-    // Move = copy to new location + delete source
-    // For now, just report (full move requires destination selection)
-    *status = "Move: use Rename to relocate";
+    let mut dst_name = [0u8; MAX_NAME];
+    let sl = tab.selected_name_len;
+    dst_name[..sl].copy_from_slice(&tab.selected_name[..sl]);
+    let loc = tab.location();
+    // Move requires destination; for now, move to parent
+    let parent = if let Some(pos) = loc.rfind('/') { if pos == 0 { "/" } else { &loc[..pos] } } else { loc };
+    let (dst_full, dst_fl) = path_join(parent, &dst_name[..sl]);
+    if let Ok(dst) = core::str::from_utf8(&dst_full[..dst_fl]) {
+        if let Ok(f) = libwoven::open(src) {
+            let mut buf = [0u8; 4096];
+            if let Ok(n) = libwoven::read(f, &mut buf) {
+                let _ = libwoven::close(f);
+                if let Ok(df) = libwoven::open(dst) {
+                    if libwoven::write_file_all(df, &buf[..n]).is_ok() {
+                        let _ = libwoven::close(df);
+                        if libwoven::unlink(src).is_ok() {
+                            *status = "Moved";
+                            tab.selected = usize::MAX;
+                            tab.selected_name_len = 0;
+                            tab.preview_len = 0;
+                            tab.count_entries();
+                            return;
+                        }
+                    }
+                    let _ = libwoven::close(df);
+                }
+            } else {
+                let _ = libwoven::close(f);
+            }
+        }
+        *status = "Move failed";
+    }
 }
 
 fn trash_selected(tab: &mut Tab, status: &mut &'static str) {
     if tab.selected_name_len == 0 { *status = "No file selected"; return; }
-    // Trash = move to /mnt/.trash/
-    let loc = tab.location();
-    let mut trash_dir = [0u8; MAX_PATH];
-    let trash_str = "/mnt/.trash";
-    trash_dir[..trash_str.len()].copy_from_slice(trash_str.as_bytes());
-    let _ = libwoven::mkdir(trash_str);
-    let (src_full, src_fl) = tab.full_selected_path();
-    if let Ok(src) = core::str::from_utf8(&src_full[..src_fl]) {
-        let (dst_full, dst_fl) = path_join(trash_str, &tab.selected_name[..tab.selected_name_len]);
+    let (full, fl) = tab.full_selected_path();
+    if let Ok(src) = core::str::from_utf8(&full[..fl]) {
+        let _ = libwoven::mkdir("/mnt/.trash");
+        let mut dst_name = [0u8; MAX_NAME];
+        let sl = tab.selected_name_len;
+        dst_name[..sl].copy_from_slice(&tab.selected_name[..sl]);
+        let (dst_full, dst_fl) = path_join("/mnt/.trash", &dst_name[..sl]);
         if let Ok(dst) = core::str::from_utf8(&dst_full[..dst_fl]) {
-            // Copy then delete
             if let Ok(f) = libwoven::open(src) {
                 let mut buf = [0u8; 4096];
                 if let Ok(n) = libwoven::read(f, &mut buf) {
@@ -458,7 +484,7 @@ fn draw_wex(canvas: &mut Canvas<'_>, pointer: Option<(u16, u16)>, pressed: bool,
     canvas.fill_rect(0, toolbar_y + 29, w as usize, 1, BORDER);
     let btn_y = toolbar_y + 3;
     let btn_h = 22usize;
-    let buttons = [("New", 8i32), ("Delete", 76), ("Rename", 144), ("Copy", 212), ("Move", 280), ("Up", 348), ("Back", 416), ("Fwd", 484), ("Refresh", 552), ("Grid", 620), ("Sort", 688), ("Trash", 756)];
+    let buttons = [("New", 8i32), ("Delete", 76), ("Rename", 144), ("Copy", 212), ("Move", 280), ("Trash", 348), ("Up", 416), ("Back", 484), ("Fwd", 552), ("Refresh", 620), ("Grid", 688), ("Sort", 756)];
     for (label, x) in &buttons {
         canvas.fill_rect(*x, btn_y, 64, btn_h, HOVER_COLOR);
         stroke_rect(canvas, *x, btn_y, 64, btn_h, BORDER);
@@ -466,15 +492,15 @@ fn draw_wex(canvas: &mut Canvas<'_>, pointer: Option<(u16, u16)>, pressed: bool,
     }
 
     // Search bar
-    let search_x = w - 230;
-    canvas.fill_rect(search_x, toolbar_y + 5, 220, 20, PANEL_BG);
-    stroke_rect(canvas, search_x, toolbar_y + 5, 220, 20, BORDER);
-    canvas.draw_text_system(search_x + 6, toolbar_y + 9, "Search files...", TEXT_DIM);
+    let search_x = w - 200;
+    canvas.fill_rect(search_x, toolbar_y + 5, 180, 20, PANEL_BG);
+    stroke_rect(canvas, search_x, toolbar_y + 5, 180, 20, BORDER);
+    canvas.draw_text_system(search_x + 6, toolbar_y + 9, "Search...", TEXT_DIM);
 
     // Sidebar
     let sidebar_w = 190i32;
     let content_top = 88;
-    let content_h = h - content_top - 36;
+    let content_h = h - content_top - 32;
     canvas.fill_rect(0, content_top, sidebar_w as usize, content_h as usize, SIDEBAR_BG);
     canvas.fill_rect(sidebar_w, content_top, 1, content_h as usize, BORDER);
 
@@ -507,13 +533,14 @@ fn draw_wex(canvas: &mut Canvas<'_>, pointer: Option<(u16, u16)>, pressed: bool,
     // Main content area
     let content_x = sidebar_w + 8;
     let content_y = content_top + 4;
-    let content_w = (w - sidebar_w - 16) as usize;
-    canvas.fill_rect(content_x, content_y, content_w, 20, TOOLBAR_BG);
+    let content_w = if view.dual_pane { (w - sidebar_w) / 2 - 12 } else { w - sidebar_w - 16 };
+    canvas.fill_rect(content_x, content_y, content_w as usize, 20, TOOLBAR_BG);
     canvas.draw_text_system(content_x + 8, content_y + 4, "Name", TEXT);
     canvas.draw_text_system(content_x + (content_w * 2 / 3) as i32, content_y + 4, "Type", TEXT);
     canvas.draw_text_system(content_x + (content_w - 80) as i32, content_y + 4, "Size", TEXT);
-    canvas.fill_rect(content_x, content_y + 19, content_w, 1, BORDER);
+    canvas.fill_rect(content_x, content_y + 19, content_w as usize, 1, BORDER);
 
+    // File list
     let list_y = content_y + 22;
     let row_h = 20;
     let max_rows = ((content_h - 60) / row_h) as usize;
@@ -528,9 +555,9 @@ fn draw_wex(canvas: &mut Canvas<'_>, pointer: Option<(u16, u16)>, pressed: bool,
                 }
                 let row_y = list_y + (shown as i32) * row_h;
                 if shown == tab.selected {
-                    canvas.fill_rect(content_x, row_y, content_w, row_h as usize, SELECTION);
+                    canvas.fill_rect(content_x, row_y, content_w as usize, row_h as usize, SELECTION);
                 } else if shown % 2 == 1 {
-                    canvas.fill_rect(content_x, row_y, content_w, row_h as usize, PANEL_BG);
+                    canvas.fill_rect(content_x, row_y, content_w as usize, row_h as usize, PANEL_BG);
                 }
 
                 // File icon with type color
@@ -650,7 +677,7 @@ fn main(args: Args) -> ! {
     if args.get(1) == Some(b"--gui") { run_gui(args.get(2)) }
     let status = match args.get(1) {
         Some(b"--view") => match args.get(2) { Some(p) => view(p), None => 2 },
-        Some(b"--help") => { let _ = libwoven::print("WEX: --path PATH | --view PATH | --mkdir PATH | --rm PATH | --rename OLD NEW | --write PATH TEXT | --copy SRC DST | --search PATH QUERY | --move SRC DST\n"); 0 }
+        Some(b"--help") => { let _ = libwoven::print("WEX: --path PATH | --view PATH | --mkdir PATH | --rm PATH | --rename OLD NEW | --write PATH TEXT | --copy SRC DST | --move SRC DST | --search PATH QUERY\n"); 0 }
         Some(b"--path") => match args.get(2) { Some(p) => list(p), None => 2 },
         Some(b"--mkdir") => match args.get(2) { Some(p) => create_dir(p), None => 2 },
         Some(b"--rm") => match args.get(2) { Some(p) => remove(p), None => 2 },
@@ -705,7 +732,6 @@ fn copy_file(src: &[u8], dst: &[u8]) -> i32 {
 }
 fn move_file(src: &[u8], dst: &[u8]) -> i32 {
     let (Ok(src), Ok(dst)) = (core::str::from_utf8(src), core::str::from_utf8(dst)) else { return 2; };
-    // Move = copy + delete source
     let Ok(file) = libwoven::open(src) else { return 1; };
     let mut buf = [0u8; 4096];
     let n = match libwoven::read(file, &mut buf) { Ok(n) => n, Err(_) => { let _ = libwoven::close(file); return 1; } };
@@ -799,7 +825,7 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                         b'd' | b'D' => delete_selected(&mut tabs[active_tab], &mut status),
                         b'c' | b'C' => copy_selected(&mut tabs[active_tab], &mut status),
                         b'm' | b'M' => move_selected(&mut tabs[active_tab], &mut status),
-                        b't' | b'T' => { if tab_count < MAX_TABS { tab_count += 1; tabs[tab_count-1] = Tab::new(tabs[active_tab].location()); } }
+                        b't' | b'r' | b'T' | b'R' => { tabs[active_tab].count_entries(); }
                         b'w' | b'W' => { if tab_count > 1 { tab_count -= 1; if active_tab >= tab_count { active_tab = tab_count - 1; } } }
                         b'p' | b'P' => { dual_pane = !dual_pane; }
                         b'v' | b'V' => { tabs[active_tab].view_mode = if tabs[active_tab].view_mode == 0 { 1 } else { 0 }; }
@@ -807,11 +833,11 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                         b'1'..=b'8' => { let idx = (key - b'1') as usize; if idx < tab_count { active_tab = idx; } }
                         _ => {}
                     }
-                    // Update tab names
+                    // Update tab names from paths
                     for i in 0..tab_count {
                         let loc = tabs[i].location();
                         let len = loc.len().min(12);
-                        // Store in a temp buffer (can't store &str in array)
+                        // Can't store &str easily; tab_names stays as placeholder
                     }
                     let _ = render_wex!(&window, pointer, pointer_pressed, status, &tabs[active_tab], tab_count, active_tab, tab_names, dual_pane, filter, filter_len);
                 }
