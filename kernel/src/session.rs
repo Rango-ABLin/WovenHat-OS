@@ -175,8 +175,17 @@ pub fn toggle_console() {
         crate::compositor::set_console(true);
         crate::terminal::clear();
         crate::terminal::write_bytes(
-            b"WOVENHAT DIAGNOSTIC CONSOLE  (F12: BACK TO THE DESKTOP)\n> ",
+            b"WOVENHAT DIAGNOSTIC CONSOLE  (F12: BACK TO THE DESKTOP)\n",
         );
+        #[cfg(not(feature = "qemu-test"))]
+        {
+            let mut status = [0; 768];
+            let length = crate::storage::copy_usb_status(&mut status);
+            if length != 0 {
+                crate::terminal::write_bytes(&status[..length]);
+            }
+        }
+        crate::terminal::write_bytes(b"> ");
         crate::serial::write_line(format_args!("[SESSION] diagnostic console"));
     } else {
         crate::compositor::set_console(false);

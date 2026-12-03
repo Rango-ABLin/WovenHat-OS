@@ -16228,3 +16228,16 @@ the sidebar. The release image passed 12-CPU USB boot and sign-in. Kernel
 and host Clippy and workspace tests passed. Physical diagnosis is pending.
 Image SHA-256: dcac61475ef05adaca98892582785c685b6b2eddeb755fb060e11c68e6064b2c.
 Evidence: audit-artifacts/usb-status-20261203-103517.
+
+## USB status without WovenFiles (2026-12-03)
+
+F12 now prints the latest USB controller and mount summary on entry to
+the diagnostic console. WovenFiles starts at 440x300 to fit more scaled
+desktops. The laptop's original launch failure remains unconfirmed.
+QEMU opened Files and captured the F12 console with two mounted disks
+on 1/2/4 CPUs. The same release artifact passed USB boot and sign-in
+on 12 CPUs. The matrix reused the artifact after concurrent I2C
+edits blocked a fresh build. Kernel and host Clippy passed earlier in
+the run. Workspace tests reported three existing font-rendering assertion
+failures on this source baseline. Evidence is in
+audit-artifacts/usb-console-20261203-105136.

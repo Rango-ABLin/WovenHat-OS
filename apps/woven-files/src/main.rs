@@ -17,8 +17,8 @@ libwoven::entry!(main);
 const MAX_ENTRIES: usize = 256;
 const MAX_PREVIEW: usize = 4096;
 
-const WIDTH: u32 = 560;
-const HEIGHT: u32 = 320;
+const WIDTH: u32 = 440;
+const HEIGHT: u32 = 300;
 const BG: u32 = rgb(18, 18, 28);
 const SIDEBAR_BG: u32 = rgb(24, 24, 36);
 const TOOLBAR_BG: u32 = rgb(28, 28, 42);
@@ -474,8 +474,7 @@ fn draw_files(
     let content_w = (w - sidebar_w - 16) as usize;
     canvas.fill_rect(content_x, content_y, content_w, 20, TOOLBAR_BG);
     canvas.draw_text_system(content_x + 8, content_y + 4, "Name", TEXT);
-    canvas.draw_text_system(content_x + 260, content_y + 4, "Type", TEXT);
-    canvas.draw_text_system(w - 66, content_y + 4, "Size", TEXT);
+    canvas.draw_text_system(w - 105, content_y + 4, "Type", TEXT);
     canvas.fill_rect(content_x, content_y + 19, content_w, 1, BORDER);
 
     // File list
@@ -512,7 +511,7 @@ fn draw_files(
 
                 // Type
                 let type_str = if is_dir { "Folder" } else { "File" };
-                canvas.draw_text_system(content_x + 260, row_y + 6, type_str, TEXT_DIM);
+                canvas.draw_text_system(w - 105, row_y + 6, type_str, TEXT_DIM);
 
                 shown += 1;
             }

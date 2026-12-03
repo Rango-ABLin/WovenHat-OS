@@ -12467,3 +12467,7 @@ Fresh rebuild blocked by concurrent uncommitted WovenFiles API errors. Staged th
 ## Codex - persistent USB status
 Adding a read-only USB status view in WovenFiles. Reserving the QEMU lane.
 USB status rendered in QEMU. Release USB boot passed at 12 CPUs. QEMU lane released.
+
+## Codex - USB diagnostics without WovenFiles
+Adding status to F12 console and testing a smaller Files startup window. Reserving QEMU lane.
+Files launch and F12 console validated in QEMU on 1/2/4 CPUs. The tested image passed USB boot on 12 CPUs. QEMU lane released.

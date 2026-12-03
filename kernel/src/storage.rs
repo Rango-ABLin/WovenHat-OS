@@ -3636,6 +3636,21 @@ pub(crate) fn usb_mount_path(path: &str) -> bool {
 }
 
 #[cfg(not(feature = "qemu-test"))]
+static USB_STATUS_SCREEN: crate::irq_lock::IrqMutex<([u8; 768], usize)> =
+    // F12 can arrive while the xHCI or PS/2 input path holds rank 10.
+    crate::irq_lock::IrqMutex::with_rank(([0; 768], 0), 11);
+
+#[cfg(not(feature = "qemu-test"))]
+pub(crate) fn copy_usb_status(out: &mut [u8]) -> usize {
+    let Some(status) = USB_STATUS_SCREEN.try_lock() else {
+        return 0;
+    };
+    let count = out.len().min(status.1);
+    out[..count].copy_from_slice(&status.0[..count]);
+    count
+}
+
+#[cfg(not(feature = "qemu-test"))]
 static USB_MOUNT_TASK: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(not(feature = "qemu-test"))]
@@ -3736,6 +3751,12 @@ fn usb_mount_worker() -> ! {
             }
         }
         let _ = vfs::overwrite_trusted("/usb-status.txt", status.as_bytes());
+        {
+            let mut screen = USB_STATUS_SCREEN.lock();
+            let count = screen.0.len().min(status.len());
+            screen.0[..count].copy_from_slice(&status.as_bytes()[..count]);
+            screen.1 = count;
+        }
         previous = current;
         crate::task::wait_for_event();
     }
