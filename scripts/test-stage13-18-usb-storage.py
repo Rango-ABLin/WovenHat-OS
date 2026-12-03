@@ -65,9 +65,14 @@ def main():
     parser.add_argument('--qemu', default=shutil.which('qemu-system-x86_64') or r'C:\Program Files\qemu\qemu-system-x86_64.exe')
     parser.add_argument('--firmware', type=Path)
     parser.add_argument('--timeout', type=float, default=300)
+    parser.add_argument('--two-disks', action='store_true')
+    parser.add_argument('--second-disk-hub', action='store_true',
+                        help='put the second disk behind an emulated USB hub')
     parser.add_argument('--no-input', action='store_true',
                         help='negative control: type nothing (the gate must fail)')
     args = parser.parse_args()
+    if args.second_disk_hub and not args.two_disks:
+        parser.error('--second-disk-hub requires --two-disks')
     root = Path(__file__).resolve().parents[1]
     qemu = Path(args.qemu)
     firmware = args.firmware or qemu.parent / 'share' / 'edk2-x86_64-code.fd'
@@ -96,6 +101,17 @@ def main():
                '-device', 'usb-kbd,bus=xhci.0,id=kbd0',
                '-drive', f'if=none,id=stick,format=raw,file={stick}',
                '-device', 'usb-storage,bus=xhci.0,drive=stick,id=stick0']
+    if args.two_disks:
+        second = out / 'second.img'
+        with second.open('xb') as disk:
+            disk.write(b'WOVEN-SECOND-DISK')
+            disk.truncate(2048 * SECTOR)
+        usb_port = '3'
+        if args.second_disk_hub:
+            command.extend(['-device', 'usb-hub,bus=xhci.0,port=3,id=hub'])
+            usb_port = '3.1'
+        command.extend(['-drive', f'if=none,id=second,format=raw,readonly=on,file={second}',
+                        '-device', f'usb-storage,bus=xhci.0,port={usb_port},drive=second,id=stick1'])
     flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
     errors = []
     with (out / 'qemu.log').open('w') as output:
@@ -128,6 +144,8 @@ def main():
     log = serial.read_text(errors='replace') if serial.exists() else ''
     if process.returncode != 33:
         errors.append(f'exit code {process.returncode}, expected 33')
+    if args.two_disks and '[S13.18] second disk address and payload are independent PASS' not in log:
+        errors.append('second USB disk was not read independently')
     if PASS_MARKER not in log:
         errors.append(f'missing {PASS_MARKER!r}')
     data = stick.read_bytes()

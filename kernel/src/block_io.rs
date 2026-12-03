@@ -242,6 +242,8 @@ pub enum RootDevice {
 }
 
 static ROOT: AtomicU8 = AtomicU8::new(0);
+#[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
+static USB_ROOT: AtomicU64 = AtomicU64::new(0);
 
 /// Select the primary storage device. Call before mounting; the selection
 /// holds for the rest of the boot.
@@ -251,7 +253,16 @@ pub fn select_root(device: RootDevice) {
         RootDevice::Ata => 0,
         RootDevice::Nvme => 1,
         RootDevice::Ahci => 2,
-        RootDevice::Usb => 3,
+        RootDevice::Usb => {
+            let id = crate::xhci::usb_disks()
+                .into_iter()
+                .flatten()
+                .next()
+                .map_or(0, |disk| disk.0);
+            // A repeated boot-time selection must never substitute another disk.
+            let _ = USB_ROOT.compare_exchange(0, id, Ordering::AcqRel, Ordering::Acquire);
+            3
+        }
     };
     ROOT.store(code, Ordering::Release);
 }
@@ -342,7 +353,10 @@ pub fn with_root<R>(operation: impl FnOnce(&mut dyn BlockDevice) -> R) -> Option
         #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
         RootDevice::Ahci => crate::ahci::with_controller(|disk| guarded(disk)),
         #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
-        RootDevice::Usb => crate::xhci::with_usb_disk(|disk| guarded(disk)),
+        RootDevice::Usb => {
+            let mut disk = crate::xhci::UsbDisk(USB_ROOT.load(Ordering::Acquire));
+            (disk.sector_count() != 0).then(|| guarded(&mut disk))
+        }
     }
 }
 
@@ -367,7 +381,10 @@ pub(crate) fn with_root_install_target<R>(
         #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
         RootDevice::Ahci => crate::ahci::with_controller(|disk| guarded(disk)),
         #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
-        RootDevice::Usb => crate::xhci::with_usb_disk(|disk| guarded(disk)),
+        RootDevice::Usb => {
+            let mut disk = crate::xhci::UsbDisk(USB_ROOT.load(Ordering::Acquire));
+            (disk.sector_count() != 0).then(|| guarded(&mut disk))
+        }
     }
 }
 

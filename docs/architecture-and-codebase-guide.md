@@ -5597,3 +5597,22 @@ selection for FAT32 or WovenFS when no other root owns it. The boot stick
 can occupy the USB storage slot. Multiple external drives alongside the
 boot stick, independent mounts alongside an internal root, and safe
 filesystem rebinding after physical removal remain open.
+
+## Multiple USB storage devices (2026-12-03)
+
+The xHCI controller holds up to 16 active Bulk-Only SCSI disks. Root-port
+and USB 2.0 hub enumeration share the same attach path. The input-device
+limit no longer stops enumeration of later root ports. Actual capacity
+also depends on controller slots, hub topology, and available DMA pages.
+
+Each disk gets a new identity at enumeration. USB block handles validate
+that identity under the controller lock for each operation. The selected
+USB root and the live logger retain their original handles. A replacement
+disk cannot inherit their sector addresses. The logger can find WOVENLOG
+on any registered disk, and the diagnostic console's usblog command lists
+all attached disk IDs, ports, and sizes.
+
+This is multi-disk discovery and block I/O. The filesystem still selects
+one root for /mnt, and WovenFiles still browses that root. Separate mounts
+for every disk, UAS, 4 KiB native sectors, and native hardware qualification
+remain open.

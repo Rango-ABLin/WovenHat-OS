@@ -12450,3 +12450,7 @@ Captured the USB diagnostic screen and verified sign-in at 1/2/4/12 CPUs. QEMU l
 ## Codex - external USB storage audit
 Auditing xHCI discovery, enumeration and mount behavior. Reserving serialized QEMU USB acceptance.
 Late FAT32 attachment, Stage 13.18 and pointer reconnect passed at 1/2/4 CPUs in the isolated checkout. USB boot preflight passed at 12 CPUs. QEMU lane released. Native external storage and multiple drive mounting are still open.
+
+## Codex - multiple USB storage devices
+Working on xHCI disk registry and stable root/logger handles. Reserving USB QEMU acceptance.
+Multiple-disk QEMU acceptance complete. Released the serialized QEMU lane. Per-disk mounts and native validation remain open.

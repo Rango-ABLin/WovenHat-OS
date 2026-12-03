@@ -584,15 +584,18 @@ fn cmd_devices(console: &mut Console) {
 
 #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
 fn cmd_usblog(console: &mut Console) {
-    match crate::xhci::usb_disk_info() {
-        Some(info) => {
-            console.print("usb-log-disk: port=");
-            print_u64(console, u64::from(info.port));
-            console.print(" blocks=");
-            print_u64(console, info.blocks);
-            console.newline();
-        }
-        None => console.println("usb-log-disk: no enumerated USB mass-storage disk"),
+    let disks = crate::xhci::usb_disk_inventory();
+    if disks.iter().all(Option::is_none) {
+        console.println("usb-log-disk: no enumerated USB mass-storage disk");
+    }
+    for (disk, info) in disks.into_iter().flatten() {
+        console.print("usb-disk: id=");
+        print_u64(console, disk.0);
+        console.print(" port=");
+        print_u64(console, u64::from(info.port));
+        console.print(" blocks=");
+        print_u64(console, info.blocks);
+        console.newline();
     }
     console.println(if crate::livelog::active() {
         "livelog: active"

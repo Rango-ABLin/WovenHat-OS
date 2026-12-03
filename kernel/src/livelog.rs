@@ -54,6 +54,7 @@ const ISSUE_WORDS: [&str; 8] = [
 ];
 
 struct Log {
+    disk: xhci::UsbDisk,
     partition: partition::Partition,
     /// Partition-relative LBA of every sector of the file, in order.
     sectors: Vec<u64>,
@@ -134,7 +135,14 @@ fn initialize() -> Result<u32, Error> {
     if LOG.lock().is_some() {
         return Err(Error::AlreadyStarted);
     }
-    let mut log = xhci::with_usb_disk(open).ok_or(Error::NoUsbDisk)??;
+    let mut found = Err(Error::NoUsbDisk);
+    for mut disk in xhci::usb_disks().into_iter().flatten() {
+        found = open(&mut disk);
+        if !matches!(found, Err(Error::NoLogPartition)) {
+            break;
+        }
+    }
+    let mut log = found?;
     let boot = log.boot;
     serial::write_line(format_args!(
         "[LIVELOG] writing LOGS/BOOT{:04}.TXT on the WovenHat USB stick ({} KiB)",
@@ -142,7 +150,8 @@ fn initialize() -> Result<u32, Error> {
         CAPACITY / 1024
     ));
     inventory();
-    let _ = xhci::with_usb_disk(|disk| flush(&mut log, disk));
+    let mut disk = log.disk;
+    let _ = flush(&mut log, &mut disk);
     *LOG.lock() = Some(log);
     Ok(boot)
 }
@@ -153,7 +162,8 @@ pub fn flush_now() -> bool {
     let Some(mut log) = LOG.lock().take() else {
         return false;
     };
-    let ok = xhci::with_usb_disk(|disk| flush(&mut log, disk)).unwrap_or(false);
+    let mut disk = log.disk;
+    let ok = flush(&mut log, &mut disk);
     *LOG.lock() = Some(log);
     ok
 }
@@ -167,7 +177,8 @@ pub fn panic_flush() {
     let Some(mut log) = LOG.try_lock().and_then(|mut slot| slot.take()) else {
         return;
     };
-    let _ = xhci::with_usb_disk(|disk| flush(&mut log, disk));
+    let mut disk = log.disk;
+    let _ = flush(&mut log, &mut disk);
     if let Some(mut slot) = LOG.try_lock() {
         *slot = Some(log);
     }
@@ -262,6 +273,7 @@ fn open(disk: &mut xhci::UsbDisk) -> Result<Log, Error> {
         };
     }
     Ok(Log {
+        disk: *disk,
         partition,
         sectors,
         boot,

@@ -293,8 +293,13 @@ def main():
         external = out / 'external.img'
         fixture = runpy.run_path(str(root / 'scripts' / 'test-stage13-17-foreign-disk.py'))
         fixture['foreign_fat32'](external)
+        second = out / 'external-second.img'
+        fixture['foreign_fat32'](second)
+        with second.open('r+b') as disk:
+            disk.truncate(80000 * 512)
         boot_devices += ['-device', 'qemu-xhci,id=external-xhci',
-                         '-drive', f'if=none,id=external,format=raw,readonly=on,file={external}']
+                         '-drive', f'if=none,id=external,format=raw,readonly=on,file={external}',
+                         '-drive', f'if=none,id=external-second,format=raw,readonly=on,file={second}']
     command = [str(qemu), '-accel', accelerator, '-machine',
                'q35' if args.usb_boot or args.late_usb_storage else 'pc', '-m', args.memory, '-smp', str(args.cpus),
                '-display', 'none', '-serial', f'file:{serial}', '-no-reboot',
@@ -483,6 +488,26 @@ def main():
                             break
                         if process.poll() is not None or time.monotonic() > deadline:
                             raise RuntimeError(f'USB hotplug or FAT32 mount was not observed; evidence: {out}')
+                        time.sleep(0.1)
+                    execute('device_add', {'driver': 'usb-storage', 'bus': 'external-xhci.0',
+                                           'drive': 'external-second', 'id': 'external-stick-second'})
+                    deadline = time.monotonic() + 30
+                    while True:
+                        second_disk = re.search(
+                            r'mass storage on port (\d+): 80000 blocks of 512 bytes \(disk 2\)',
+                            serial.read_text(errors='replace'),
+                        )
+                        if second_disk:
+                            break
+                        if process.poll() is not None or time.monotonic() > deadline:
+                            raise RuntimeError(f'Second USB disk was not enumerated; evidence: {out}')
+                        time.sleep(0.1)
+                    execute('device_del', {'id': 'external-stick-second'})
+                    disconnect = f'[USB] disconnected on port {second_disk[1]}\n'
+                    deadline = time.monotonic() + 30
+                    while disconnect not in serial.read_text(errors='replace'):
+                        if process.poll() is not None or time.monotonic() > deadline:
+                            raise RuntimeError(f'Second USB disk removal was not observed; evidence: {out}')
                         time.sleep(0.1)
                 if args.system_apps:
                     # The desktop session holds the keyboard (Stage 20.15):

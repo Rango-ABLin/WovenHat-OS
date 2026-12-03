@@ -258,6 +258,8 @@ const MAX_HUB_DEPTH: u8 = 4;
 /// downstream devices are attached and after, so its contexts stay valid.
 #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
 struct HubDevice {
+    root_port: u8,
+    depth: u8,
     slot_id: u8,
     speed: u8,
     route: u32,
@@ -337,6 +339,7 @@ const READY_ATTEMPTS: usize = 10;
 /// wrappers. One command is in flight at a time, under the controller lock.
 #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
 struct StorageDevice {
+    id: u64,
     slot_id: u8,
     port: u8,
     route: u32,
@@ -357,6 +360,12 @@ struct StorageDevice {
     output_context: Option<DmaPage>,
     ep0_ring: Option<Ring>,
 }
+
+#[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
+pub const MAX_USB_DISKS: usize = 16;
+
+#[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
+static NEXT_STORAGE_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Why a USB disk command failed.
 #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
@@ -443,7 +452,7 @@ pub struct XhciController {
     hubs: [Option<HubDevice>; MAX_HUBS],
     /// The USB disk (Stage 13.18).
     #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
-    storage: Option<StorageDevice>,
+    storage: [Option<StorageDevice>; MAX_USB_DISKS],
     /// Input reports a storage transfer drained while waiting for its own
     /// completion, kept for the input worker's next pass.
     #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
@@ -594,7 +603,7 @@ impl XhciController {
             #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
             hubs: [const { None }; MAX_HUBS],
             #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
-            storage: None,
+            storage: [const { None }; MAX_USB_DISKS],
             #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
             stashed: [(HidKind::Other, 0, [0; MAX_REPORT]); STASHED_REPORTS],
             #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
@@ -1355,18 +1364,14 @@ impl XhciController {
         Ok(None)
     }
 
-    /// Stage 13.13: enumerate a keyboard or mouse on every connected root
-    /// port, each with its own slot, and arm one interrupt transfer for each.
-    /// A port whose device is not a boot keyboard or mouse is skipped.
+    /// Enumerate root devices using the same path as devices behind hubs.
     #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
     fn enumerate_inputs(&mut self, ports: core::ops::RangeInclusive<u8>) -> usize {
         let mut count = self.inputs.iter().flatten().count();
         for port in ports {
-            if count == MAX_INPUTS {
-                break;
-            }
             if self.inputs.iter().flatten().any(|device| device.port == port)
-                || self.storage.as_ref().is_some_and(|device| device.port == port)
+                || self.storage.iter().flatten().any(|device| device.port == port)
+                || self.hubs.iter().flatten().any(|hub| hub.root_port == port)
             {
                 continue;
             }
@@ -1374,8 +1379,6 @@ impl XhciController {
             if mmio_read32(portsc).map_or(true, |value| value & 1 == 0) {
                 continue;
             }
-            // The first connected port was reset and given a slot when the
-            // controller started; every other port gets its own here.
             if port != self.connected_port || self.slot_id == 0 {
                 if self.reset_port(port).is_err() {
                     continue;
@@ -1391,91 +1394,14 @@ impl XhciController {
                     Err(_) => continue,
                 };
             }
-            // A mass-storage device becomes the USB disk (Stage 13.18);
-            // anything else is tried as an input device.
-            let Ok((descriptor, total_length, configuration)) = self
-                .address_device()
-                .and_then(|()| self.read_configuration())
-            else {
-                self.slot_id = 0;
-                continue;
-            };
-            if self.storage.is_none() {
-                if let Some(interface) = crate::usb_msc::parse_interface(
-                    &descriptor.bytes()[..total_length],
-                    configuration,
-                ) {
-                    match self.attach_storage(port, interface) {
-                        Ok(device) => {
-                            crate::serial::write_line(format_args!(
-                                "[USB] mass storage on port {}: {} blocks of {} bytes",
-                                port, device.blocks, device.block_size
-                            ));
-                            self.storage = Some(device);
-                        }
-                        Err(error) => {
-                            crate::serial::write_line(format_args!(
-                                "[USB] mass storage on port {}: {:?}",
-                                port, error
-                            ));
-                        }
-                    }
-                    self.slot_id = 0;
-                    self.hid = None;
-                    continue;
-                }
-            }
-            let summary = self.finish_hid(&descriptor, total_length, configuration);
-            let device = summary.ok().and_then(|summary| {
-                let hid = self.hid?;
-                // Boot keyboards and mice have fixed reports; anything else
-                // must describe its reports in a layout this kernel decodes.
-                let layout = if summary.kind == HidKind::Other {
-                    Some(self.report_layout(hid)?)
-                } else {
-                    None
-                };
-                // Report only on change: the enumeration's short idle period
-                // exists for the Stage 13.6 probe, not for input devices.
-                self.control_no_data(0x21, USB_REQUEST_SET_IDLE, 0, u16::from(hid.interface))
-                    .ok()?;
-                let limit = if layout.is_some() { MAX_REPORT } else { 8 };
-                Some(InputDevice {
-                    slot_id: self.slot_id,
-                    port,
-                    route: self.dev_route,
-                    kind: summary.kind,
-                    layout,
-                    dci: (hid.endpoint_address & 0x0f)
-                        .saturating_mul(2)
-                        .saturating_add(1),
-                    length: cmp::min(usize::from(hid.max_packet), limit),
-                    ring: self.hid_ring.take()?,
-                    buffer: self.hid_buffer.take()?,
-                    pending: 0,
-                    _output_context: self.output_context.take(),
-                    _ep0_ring: self.ep0_ring.take(),
-                })
-            });
-            // The active slot is consumed either way; the next port starts
-            // from a fresh one.
-            self.slot_id = 0;
-            self.hid = None;
-            let Some(mut device) = device else { continue };
-            if arm_input(self.doorbell_base, &mut device).is_err() {
-                continue;
-            }
-            if let Some(slot) = self.inputs.iter_mut().find(|slot| slot.is_none()) {
-                *slot = Some(device);
-                count += 1;
-            }
+            self.attach_current(port, 0, &mut count);
         }
         count
     }
 
     /// Address the device in the active slot (on a root port, or behind a
     /// hub per `dev_speed`, `dev_route`, `dev_tt`) and attach it: a hub is
-    /// enumerated in turn, a mass-storage device becomes the USB disk, and
+    /// enumerated in turn, a mass-storage device enters the disk registry, and
     /// anything else is tried as an input device. The active slot is
     /// consumed either way.
     #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
@@ -1508,15 +1434,15 @@ impl XhciController {
             self.slot_id = 0;
             return;
         }
-        if self.storage.is_none() {
+        if let Some(index) = self.storage.iter().position(Option::is_none) {
             if let Some(interface) = crate::usb_msc::parse_interface(config, configuration) {
                 match self.attach_storage(port, interface) {
                     Ok(device) => {
                         crate::serial::write_line(format_args!(
-                            "[USB] mass storage on port {}: {} blocks of {} bytes",
-                            port, device.blocks, device.block_size
+                            "[USB] mass storage on port {}: {} blocks of {} bytes (disk {})",
+                            port, device.blocks, device.block_size, device.id
                         ));
-                        self.storage = Some(device);
+                        self.storage[index] = Some(device);
                     }
                     Err(error) => {
                         crate::serial::write_line(format_args!(
@@ -1617,6 +1543,8 @@ impl XhciController {
         self.mark_hub(ports, protocol == 2 && speed == 3, think_time)?;
 
         let mut hub = HubDevice {
+            root_port,
+            depth,
             slot_id: self.slot_id,
             speed,
             route: self.dev_route,
@@ -1958,14 +1886,18 @@ impl XhciController {
                     (self.slot_id, self.ep0_ring, self.output_context) = saved;
                 }
                 let connected = port_status & HUB_PORT_STATUS_CONNECTION != 0;
-                let route_mask = u32::from(hub_port) << 4;
-                let has_dev = self.inputs.iter().flatten().any(|d| d.route != 0 && (d.route & 0xF0) == route_mask)
-                    || self.storage.as_ref().is_some_and(|d| d.route != 0 && (d.route & 0xF0) == route_mask);
+                let hub = self.hubs[hub_index].as_ref().unwrap();
+                let root_port = hub.root_port;
+                let depth = hub.depth;
+                let child_route = hub.route | (u32::from(hub_port) << (4 * u32::from(depth)));
+                let route_mask = (1 << (4 * (u32::from(depth) + 1))) - 1;
+                let has_dev = self.inputs.iter().flatten().any(|d| d.port == root_port && (d.route & route_mask) == child_route)
+                    || self.storage.iter().flatten().any(|d| d.port == root_port && (d.route & route_mask) == child_route);
                 if connected && !has_dev {
                     // Enumerate this downstream port.
-                    let (hub_slot_id, hub_speed, hub_route, hub_tt) = {
+                    let (hub_slot_id, hub_speed, hub_tt) = {
                         let hub = self.hubs[hub_index].as_mut().unwrap();
-                        (hub.slot_id, hub.speed, hub.route, hub.tt)
+                        (hub.slot_id, hub.speed, hub.tt)
                     };
                     // Save controller state and take hub's ep0/output.
                     let saved_slot = self.slot_id;
@@ -1980,13 +1912,16 @@ impl XhciController {
                     hold_ticks(1);
                     if let Ok(Some(ps)) = self.reset_hub_port(hub_port) {
                         self.dev_speed = ps;
-                        self.dev_route = hub_route | (u32::from(hub_port) << 4);
+                        self.dev_route = child_route;
                         self.dev_tt = if hub_speed == 3 && ps < 3 { (hub_slot_id, hub_port) } else { hub_tt };
                         self.output_context = None;
                         self.ep0_ring = None;
                         if let Ok(slot) = self.enable_slot() {
                             self.slot_id = slot;
-                            self.attach_current(self.connected_port, 2, &mut 0);
+                            let parent_port = core::mem::replace(&mut self.connected_port, root_port);
+                            let mut count = self.inputs.iter().flatten().count();
+                            self.attach_current(root_port, depth + 1, &mut count);
+                            self.connected_port = parent_port;
                         }
                     }
                     // Restore.
@@ -2002,19 +1937,19 @@ impl XhciController {
                     self.ep0_ring = saved.1;
                     self.output_context = saved.2;
                     changed = true;
-                } else if !connected && has_dev {
+                } else if !connected && has_dev && change & 1 != 0 {
                     // Retire devices with matching route.
                     let mut retire: [Option<u8>; 4] = [None; 4];
                     let mut rc = 0;
                     for d in self.inputs.iter().flatten() {
-                        if d.route != 0 && (d.route & 0xF0) == route_mask && rc < 4 {
+                        if d.port == root_port && (d.route & route_mask) == child_route && rc < 4 {
                             retire[rc] = Some(d.slot_id); rc += 1;
                         }
                     }
                     for sid in retire.iter().flatten().copied() { let _ = self.disable_slot(sid); }
                     for slot in self.inputs.iter_mut() {
                         if let Some(d) = slot.as_ref() {
-                            if d.route != 0 && (d.route & 0xF0) == route_mask {
+                            if d.port == root_port && (d.route & route_mask) == child_route {
                                 let d = slot.take().unwrap();
                                 d.ring.release(); d.buffer.release();
                                 if let Some(p) = d._output_context { p.release(); }
@@ -2023,15 +1958,7 @@ impl XhciController {
                             }
                         }
                     }
-                    if self.storage.as_ref().is_some_and(|d| d.route != 0 && (d.route & 0xF0) == route_mask) {
-                        if let Some(d) = self.storage.take() {
-                            let _ = self.disable_slot(d.slot_id);
-                            d.in_ring.release(); d.out_ring.release(); d.data.release(); d.wrappers.release();
-                            if let Some(p) = d.output_context { p.release(); }
-                            if let Some(r) = d.ep0_ring { r.release(); }
-                            changed = true;
-                        }
-                    }
+                    changed |= self.retire_storage(|d| d.port == root_port && (d.route & route_mask) == child_route);
                 }
             }
         }
@@ -2099,18 +2026,17 @@ impl XhciController {
                 let _ = crate::woven_input::retire_absolute_pointer_source();
             }
 
-            let storage_removed = self.storage.as_ref().is_some_and(|d| d.port == port);
-            if storage_removed {
-                let device = self.storage.take().unwrap();
-                if self.disable_slot(device.slot_id).is_ok() {
-                    device.in_ring.release();
-                    device.out_ring.release();
-                    device.data.release();
-                    device.wrappers.release();
-                    if let Some(pages) = device.output_context {
-                        pages.release();
+            let storage_removed = self.retire_storage(|device| device.port == port);
+            for index in (0..self.hubs.len()).rev() {
+                if !self.hubs[index].as_ref().is_some_and(|hub| hub.root_port == port) {
+                    continue;
+                }
+                let hub = self.hubs[index].take().unwrap();
+                if self.disable_slot(hub.slot_id).is_ok() {
+                    if let Some(context) = hub.output_context {
+                        context.release();
                     }
-                    if let Some(ring) = device.ep0_ring {
+                    if let Some(ring) = hub.ep0_ring {
                         ring.release();
                     }
                 }
@@ -2123,12 +2049,12 @@ impl XhciController {
         }
 
         let already = self.inputs.iter().flatten().any(|d| d.port == port)
-            || self.storage.as_ref().is_some_and(|d| d.port == port);
+            || self.storage.iter().flatten().any(|d| d.port == port);
         if !already {
             let occupied = core::array::from_fn::<_, MAX_INPUTS, _>(|i| self.inputs[i].is_some());
-            let before_storage = self.storage.is_some();
+            let before_storage = self.storage.iter().flatten().count();
             self.enumerate_inputs(port..=port);
-            let mut added = self.storage.is_some() != before_storage;
+            let mut added = self.storage.iter().flatten().count() != before_storage;
             for (index, device) in self.inputs.iter().enumerate() {
                 if !occupied[index] && device.is_some() {
                     input_changed[index] = true;
@@ -2156,6 +2082,31 @@ impl XhciController {
 /// Stage 13.18: the USB disk.
 #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
 impl XhciController {
+    fn retire_storage(&mut self, matches: impl Fn(&StorageDevice) -> bool) -> bool {
+        let mut removed = false;
+        for index in 0..self.storage.len() {
+            if !self.storage[index].as_ref().is_some_and(&matches) {
+                continue;
+            }
+            let device = self.storage[index].take().unwrap();
+            removed = true;
+            // Ownership stays with the controller if it cannot acknowledge Disable Slot.
+            if self.disable_slot(device.slot_id).is_ok() {
+                device.in_ring.release();
+                device.out_ring.release();
+                device.data.release();
+                device.wrappers.release();
+                if let Some(page) = device.output_context {
+                    page.release();
+                }
+                if let Some(ring) = device.ep0_ring {
+                    ring.release();
+                }
+            }
+        }
+        removed
+    }
+
     /// Configure the addressed device's Bulk-Only interface and bring the
     /// disk up: INQUIRY, TEST UNIT READY until ready, READ CAPACITY. Only
     /// 512-byte blocks addressable by 10-byte commands are accepted.
@@ -2227,6 +2178,9 @@ impl XhciController {
         self.wait_command_completion(command_ptr)?;
 
         let mut device = StorageDevice {
+            id: NEXT_STORAGE_ID
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+                .map_err(|_| InitError::DmaUnavailable)?,
             slot_id: self.slot_id,
             port,
             route: self.dev_route,
@@ -2479,11 +2433,17 @@ impl XhciController {
     /// Read or write one 512-byte block of the USB disk.
     fn storage_block(
         &mut self,
+        id: u64,
         lba: u64,
         write: Option<&[u8]>,
         read: Option<&mut [u8]>,
     ) -> Result<(), StorageError> {
-        let mut device = self.storage.take().ok_or(StorageError::NoDisk)?;
+        let index = self
+            .storage
+            .iter()
+            .position(|entry| entry.as_ref().is_some_and(|disk| disk.id == id))
+            .ok_or(StorageError::NoDisk)?;
+        let mut device = self.storage[index].take().unwrap();
         let result = (|| {
             let block = u32::try_from(lba)
                 .ok()
@@ -2513,12 +2473,17 @@ impl XhciController {
             }
             Ok(())
         })();
-        self.storage = Some(device);
+        self.storage[index] = Some(device);
         result
     }
 
-    fn storage_flush(&mut self) -> Result<(), StorageError> {
-        let mut device = self.storage.take().ok_or(StorageError::NoDisk)?;
+    fn storage_flush(&mut self, id: u64) -> Result<(), StorageError> {
+        let index = self
+            .storage
+            .iter()
+            .position(|entry| entry.as_ref().is_some_and(|disk| disk.id == id))
+            .ok_or(StorageError::NoDisk)?;
+        let mut device = self.storage[index].take().unwrap();
         let result = self
             .scsi(
                 &mut device,
@@ -2526,7 +2491,7 @@ impl XhciController {
                 Direction::None,
             )
             .map(|_| ());
-        self.storage = Some(device);
+        self.storage[index] = Some(device);
         result
     }
 }
@@ -2563,7 +2528,8 @@ impl From<BulkError> for StorageError {
 /// for one Bulk-Only command and releases it, so a long run of I/O never
 /// holds the lock, or keeps interrupts masked, for more than one block.
 #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
-pub struct UsbDisk;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UsbDisk(pub(crate) u64);
 
 #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
 impl crate::block::BlockDevice for UsbDisk {
@@ -2571,14 +2537,14 @@ impl crate::block::BlockDevice for UsbDisk {
         CONTROLLER
             .lock()
             .as_ref()
-            .and_then(|controller| controller.storage.as_ref())
+            .and_then(|controller| controller.storage.iter().flatten().find(|disk| disk.id == self.0))
             .map_or(0, |device| device.blocks)
     }
 
     fn flush(&mut self) -> Result<(), crate::block::Error> {
         let mut slot = CONTROLLER.lock();
         let controller = slot.as_mut().ok_or(crate::block::Error::DeviceFault)?;
-        controller.storage_flush().map_err(storage_error)
+        controller.storage_flush(self.0).map_err(storage_error)
     }
 
     fn read_sector(&mut self, lba: u64, sector: &mut [u8]) -> Result<(), crate::block::Error> {
@@ -2588,7 +2554,7 @@ impl crate::block::BlockDevice for UsbDisk {
         let mut slot = CONTROLLER.lock();
         let controller = slot.as_mut().ok_or(crate::block::Error::DeviceFault)?;
         controller
-            .storage_block(lba, None, Some(sector))
+            .storage_block(self.0, lba, None, Some(sector))
             .map_err(storage_error)
     }
 
@@ -2599,7 +2565,7 @@ impl crate::block::BlockDevice for UsbDisk {
         let mut slot = CONTROLLER.lock();
         let controller = slot.as_mut().ok_or(crate::block::Error::DeviceFault)?;
         controller
-            .storage_block(lba, Some(sector), None)
+            .storage_block(self.0, lba, Some(sector), None)
             .map_err(storage_error)
     }
 }
@@ -2625,13 +2591,24 @@ pub struct UsbDiskInfo {
 /// The attached USB disk, if any (enumerated by `start_input`).
 #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
 pub fn usb_disk_info() -> Option<UsbDiskInfo> {
+    usb_disk_inventory().into_iter().flatten().next().map(|(_, info)| info)
+}
+
+/// Snapshot the attached devices while their metadata is consistent.
+#[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
+pub fn usb_disk_inventory() -> [Option<(UsbDisk, UsbDiskInfo)>; MAX_USB_DISKS] {
     let slot = CONTROLLER.lock();
-    let device = slot.as_ref()?.storage.as_ref()?;
-    Some(UsbDiskInfo {
-        port: device.port,
-        blocks: device.blocks,
-        vendor: device.vendor,
-        product: device.product,
+    core::array::from_fn(|index| {
+        let device = slot.as_ref()?.storage[index].as_ref()?;
+        Some((
+            UsbDisk(device.id),
+            UsbDiskInfo {
+                port: device.port,
+                blocks: device.blocks,
+                vendor: device.vendor,
+                product: device.product,
+            },
+        ))
     })
 }
 
@@ -2642,11 +2619,10 @@ pub fn controller_free() -> bool {
     CONTROLLER.try_lock().is_some()
 }
 
-/// Run `operation` on the USB disk, if one is attached.
+/// Snapshot handles so callers can probe each disk without holding the controller lock.
 #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
-pub fn with_usb_disk<R>(operation: impl FnOnce(&mut UsbDisk) -> R) -> Option<R> {
-    usb_disk_info()?;
-    Some(operation(&mut UsbDisk))
+pub fn usb_disks() -> [Option<UsbDisk>; MAX_USB_DISKS] {
+    usb_disk_inventory().map(|entry| entry.map(|(disk, _)| disk))
 }
 
 /// Queue one interrupt-IN transfer for `device` and ring its doorbell.
@@ -3974,8 +3950,19 @@ pub fn storage_self_test() -> bool {
     ) {
         return false;
     }
-    let mut disk = UsbDisk;
+    let mut disks = usb_disks().into_iter().flatten();
+    let mut disk = disks.next().expect("enumerated disk");
     let mut sector = [0u8; SECTOR_SIZE];
+    if disks.next().is_some_and(|mut second| {
+        !step(
+            "second disk address and payload are independent",
+            second.sector_count() == 2048
+                && second.read_sector(0, &mut sector).is_ok()
+                && sector.starts_with(b"WOVEN-SECOND-DISK"),
+        )
+    }) {
+        return false;
+    }
     let reads = (0..8u64)
         .chain([BLOCKS - 1])
         .all(|lba| disk.read_sector(lba, &mut sector).is_ok() && sector[..18] == pattern(lba));

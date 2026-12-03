@@ -164,6 +164,8 @@ class Fat32:
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--mode', choices=('test', 'production', 'unlabelled', 'windows-label'), default='test')
+    parser.add_argument('--second-disk', action='store_true',
+                        help='place WOVENLOG after a separate unlabelled USB disk')
     parser.add_argument('--cpus', type=int, choices=(1, 2, 4), default=1)
     parser.add_argument('--qemu', default=shutil.which('qemu-system-x86_64') or r'C:\Program Files\qemu\qemu-system-x86_64.exe')
     parser.add_argument('--firmware', type=Path)
@@ -206,6 +208,13 @@ def main():
                '-device', 'qemu-xhci,id=xhci',
                '-drive', f'if=none,id=stick,format=raw,file={stick}',
                '-device', 'usb-storage,bus=xhci.0,drive=stick,id=stick0']
+    if args.second_disk:
+        decoy = out / 'decoy.img'
+        with decoy.open('xb') as disk:
+            disk.truncate(1024 * 1024)
+        command[-1] += ',port=2'
+        command.extend(['-drive', f'if=none,id=decoy,format=raw,readonly=on,file={decoy}',
+                        '-device', 'usb-storage,bus=xhci.0,drive=decoy,id=decoy0,port=1'])
     flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
     errors = []
     with (out / 'qemu.log').open('w') as output:

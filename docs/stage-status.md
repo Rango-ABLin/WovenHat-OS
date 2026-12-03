@@ -16189,3 +16189,23 @@ The release image also booted through emulated USB and signed in at 12 CPUs.
 Image SHA-256 is 1cee6c9f5fe08cb7b141207a216050eba4a755b0899cc7809d7662c8c2fc948d. Build and test logs are under
 audit-artifacts/external-storage-20261203-091952. Native external-drive
 recognition remains unverified, particularly with the USB boot drive present.
+
+## Multiple USB disks (2026-12-03)
+
+The xHCI registry now admits up to 16 active USB mass-storage disks.
+Root selection and WOVENLOG writes pin a non-reused device identity.
+The USB console inventory lists each disk. WovenFiles still browses the
+single /mnt root. Independent per-disk mounts, native hardware, UAS, and
+4 KiB native block sizes remain open. Sixteen is the configured capacity;
+the runtime matrix used two disks and did not exercise the capacity limit.
+
+QEMU passed on 1/2/4 CPUs for late second-disk attachment and removal,
+separate sector reads on two disks including a USB hub case, WOVENLOG on
+the second disk, and pointer reconnect. The updated release image booted
+from emulated USB and signed in on 12 CPUs. Workspace tests and host and
+affected kernel Clippy passed. Earlier harness attempts caught a Rust
+edition mismatch and a QMP port variable collision. Both were corrected
+and the failed logs were preserved.
+
+Evidence: audit-artifacts/multi-usb-20261203-094058.
+Tested release image SHA-256: 45997c2460d88c9f62cdaaef2de8578a69669c775bac49c7904e987dbc95363c.
