@@ -12498,3 +12498,8 @@ Files two-drive preview checksum and framebuffer checks passed on 1/2/4 CPUs; se
 ## Codex - latest interactive boot
 Reserved QEMU lane for release USB preflight then visible desktop boot at current master with Files changes.
 87e952d0 plus current Files changes passed 12-CPU USB boot. The same image is running in visible 4-CPU QEMU, signed in as Ada. Released the serialized acceptance lane; interactive VM remains running.
+
+## Codex - physical boot stick refresh
+Reserved the serialized QEMU lane for the USB boot preflight at 91a02727.
+Clean checkout c08b8210 passed 12-CPU USB boot through sign-in. Released the QEMU lane. The physical writer is awaiting Windows elevation.
+Flashed the clean c08b8210 image to the 15.7 GB stick ending 6378. Raw image read-back SHA-256 matched and WOVENLOG was recreated. Native boot pending.
