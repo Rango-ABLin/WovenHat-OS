@@ -1383,7 +1383,8 @@ pub fn self_test() {
     for cpu in 0..online_count() {
         unsafe { task::spawn_on(cpu, "smp-probe", parallel_probe) }.expect("SMP probe slots");
     }
-    let deadline = crate::timer::ticks() + 500 + (online_count() as u64 * 100);
+    let deadline = crate::timer::ticks() + 500;
+    while FINISHED.load(Ordering::Acquire) < online_count() {
         assert!(
             crate::timer::ticks() < deadline,
             "multicore scheduling timeout"
@@ -1397,7 +1398,7 @@ pub fn self_test() {
     );
     // SAFETY: This job touches only an atomic and the CPU-owned scheduler.
     unsafe { task::spawn_parallel("balanced-probe", balanced_probe) }.expect("balanced probe slot");
-    let deadline = crate::timer::ticks() + 500 + (online_count() as u64 * 100);
+    let deadline = crate::timer::ticks() + 500;
     while !BALANCED_DONE.load(Ordering::Acquire) {
         assert!(crate::timer::ticks() < deadline, "balanced job timeout");
         task::yield_now();
