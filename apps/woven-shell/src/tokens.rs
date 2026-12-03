@@ -40,7 +40,7 @@ pub const STROKE: u32 = rgb(255, 255, 255);
 /// Desktop/taskbar shell surface ("mica-like" approximation in software).
 pub const TASKBAR: u32 = rgb(24, 32, 46);
 pub const TASKBAR_OPACITY: u8 = 188;
-pub const TASKBAR_HEIGHT: i32 = 24;
+pub const TASKBAR_HEIGHT: i32 = 52;
 
 /// Floating panels/cards (Start, Quick Settings, Notification Center).
 pub const PANEL_FILL: u32 = rgb(32, 40, 56);
@@ -54,12 +54,10 @@ pub const TOAST_OPACITY: u8 = 236;
 // Taskbar / chrome geometry
 // ---------------------------------------------------------------------------
 
-pub const START_HEIGHT: usize = 16;
+pub const TASKBAR_CONTROL_HEIGHT: i32 = 36;
 pub const START_FILL: u32 = ACCENT_SOFT;
-/// Clock text is right-aligned this far from the right edge.
-pub const CLOCK_MARGIN: i32 = 6;
-/// Room for the widest clock reading, `HH:MM:SS`, plus its margin.
-pub const CLOCK_WIDTH: i32 = 8 * font::ADVANCE + CLOCK_MARGIN;
+/// Space for the scaled clock and its optional unread count.
+pub const CLOCK_WIDTH: i32 = 8 * font::ADVANCE * font::SCALE as i32 + 34;
 
 pub const ENTRY_ACTIVE: u32 = rgb(58, 96, 132);
 pub const ENTRY_INACTIVE: u32 = rgb(48, 58, 74);
@@ -95,7 +93,7 @@ pub const MAX_WINDOWS: usize = 4;
 // ---------------------------------------------------------------------------
 
 pub const WORKSPACES: usize = 4;
-pub const WORKSPACE_BOX: i32 = 12;
+pub const WORKSPACE_BOX: i32 = 24;
 pub const WORKSPACE_GAP: i32 = 2;
 /// New windows cascade from here, this far apart.
 pub const CASCADE_ORIGIN: i32 = 40;

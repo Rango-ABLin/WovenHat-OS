@@ -12542,3 +12542,13 @@ fdeb22ee diagnostic image passed 12-CPU USB boot. Exact image opened in visible 
 ## Codex - WovenHat icon kit integration
 Mapping the supplied icons to existing shell and Files surfaces. No QEMU lane reserved yet.
 Reserved QEMU lane for the supplied icon kit screenshot and boot checks.
+Validating 077a3ac2 plus Explorer launch fixes in D:/wh-icons-077. Concurrent shell icon and Canvas edits overlap the shared KitIcon design and are outside this isolated build. The tested atlas uses KitIcon enum order, not AppIcon enum order.
+Icon frames and sustained Explorer presentation verified on 4 CPUs with late USB storage. USB boot preflight passed on 12 CPUs. The shared shell now uses the verified semantic mapping and passes warning-denying shell Clippy. Visible QEMU launched from the verified image. Released the QEMU lane. G0 acceptance remains pending.
+
+## Codex - launcher layout
+Repairing shell launcher geometry and hit targets. Reserved QEMU lane.
+Launcher grid, search, and pointer activation passed 1/2/4 CPU hardware-demo boots. Host tests and host/shell Clippy passed. Audit frames and serial logs are in audit-artifacts/wovenhat-launcher-20261203. Interactive QEMU started from the verified image. QEMU lane released.
+
+## Codex - taskbar and launcher visual refinement
+Updating shell chrome and its hit geometry. Reserved QEMU lane.
+Taskbar and launcher screenshots verified on 1280x800. The hardware-demo gate and Start/search pointer checks passed on 1/2/4 CPUs. Minimize/restore, workspace switching and auto-hide passed on 1/2 CPUs. Host tests, standalone taskbar preference tests, and host/kernel/shell Clippy passed. Interactive 4-CPU QEMU is open with the verified image. Evidence is in audit-artifacts/wovenhat-chrome-20261203. QEMU lane released.

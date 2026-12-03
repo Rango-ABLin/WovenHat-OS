@@ -14320,10 +14320,36 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    pub fn blend_pixel(&mut self, x: i32, y: i32, color: u32, opacity: u8) {
-        if let Some(index) = self.index(x, y) {
-            self.pixels[index] = blend(color, self.pixels[index], opacity) & 0x00ff_ffff;
+    /// Draw an RGBA icon (raw 4-byte-per-pixel data) at (x, y) with the given
+    /// size. Alpha blending is applied against the existing canvas content.
+    pub fn draw_rgba_icon(&mut self, x: i32, y: i32, size: usize, data: &[u8]) {
+        let pixels = size * size;
+        if data.len() < pixels * 4 {
+            return;
         }
+        for py in 0..size {
+            for px in 0..size {
+                let idx = (py * size + px) * 4;
+                let r = data[idx] as u32;
+                let g = data[idx + 1] as u32;
+                let b = data[idx + 2] as u32;
+                let a = data[idx + 3] as u32;
+                if a == 0 {
+                    continue;
+                }
+                let color = (r << 16) | (g << 8) | b;
+                let opacity = a as u8;
+                if opacity == 255 {
+                    self.set(x + px as i32, y + py as i32, color);
+                } else {
+                    self.blend_pixel(x + px as i32, y + py as i32, color, opacity);
+                }
+            }
+        }
+    }
+
+    pub fn blend_pixel(&mut self, x: i32, y: i32, color: u32, opacity: u8) {
+        self.blend_rect(x, y, 1, 1, color, opacity);
     }
 
     /// Set every pixel from `shader(x, y)`, in caller coordinates.

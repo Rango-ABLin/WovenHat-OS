@@ -25,9 +25,10 @@ const MAX_TABS: usize = 8;
 const MAX_SURFACE_WIDTH: usize = 1024;
 const MAX_SURFACE_HEIGHT: usize = 768;
 
-const WIDTH: u32 = 1024;
-// Leave room for the shell's title bar and taskbar on a 1280×800 desktop.
-const HEIGHT: u32 = 720;
+// Leave room for the shell chrome and for the compositor's initial damage
+// copy. The client can still accept larger surfaces when resized.
+const WIDTH: u32 = 900;
+const HEIGHT: u32 = 500;
 
 // ---- Colors (WovenHat identity) ----
 const BG: u32 = rgb(12, 12, 20);
@@ -487,10 +488,10 @@ fn draw_wex(canvas: &mut Canvas<'_>, pointer: Option<(u16, u16)>, pressed: bool,
 
     // Search bar
     let search_x = w - 200;
-    canvas.fill_rect(search_x, toolbar_y + 5, 180, 20, PANEL_BG);
-    stroke_rect(canvas, search_x, toolbar_y + 5, 180, 20, BORDER);
-    KitIcon::Search.draw(canvas, search_x + 4, toolbar_y + 7, 16);
-    canvas.draw_text_system(search_x + 24, toolbar_y + 8, "Search files", TEXT_DIM);
+    canvas.fill_rect(search_x, 7, 180, 20, PANEL_BG);
+    stroke_rect(canvas, search_x, 7, 180, 20, BORDER);
+    KitIcon::Search.draw(canvas, search_x + 4, 9, 16);
+    canvas.draw_text_system(search_x + 24, 9, "Search files", TEXT_DIM);
 
     // Sidebar
     let sidebar_w = 190i32;

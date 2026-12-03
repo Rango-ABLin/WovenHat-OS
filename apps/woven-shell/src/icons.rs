@@ -1,5 +1,9 @@
-//! App-tile icon drawing using embedded RGBA icon packs.
+//! App-tile icon drawing. Fluent-inspired vector icons drawn with
+//! antialiased primitives instead of 8x8 bitmap masks.
 
+use libwoven::design_system::{IconMetrics, ICON_GRAMMAR};
+use libwoven::graphics::Renderer;
+use libwoven::icons::{IconAppearance, KitIcon};
 use libwoven::{rgb, Canvas};
 
 use crate::geometry::Area;
@@ -12,82 +16,20 @@ pub fn app_icon(name: &[u8]) -> AppIcon {
     libwoven::icons::IconId::from_app_name(name)
 }
 
-// Embedded RGBA icon data (16x16 and 32x32)
-static ICONS_16: &[u8] = include_bytes!("../../../assets/icons/wovenhat-kit/icons-16.rgba");
-static ICONS_32: &[u8] = include_bytes!("../../../assets/icons/wovenhat-kit/icons-32.rgba");
-
-const ICON_SIZE_16: usize = 16;
-const ICON_SIZE_32: usize = 32;
-const ICON_COUNT: usize = 19;
-
-/// Map an IconId to an index in the icon pack.
-pub fn icon_index(id: AppIcon) -> usize {
-    match id {
-        AppIcon::Files => 0,
-        AppIcon::Terminal => 1,
-        AppIcon::Store => 2,
-        AppIcon::Settings => 3,
-        AppIcon::Security => 4,
-        AppIcon::Images => 5,
-        AppIcon::Calculator => 6,
-        AppIcon::Editor => 7,
-        AppIcon::Update => 8,
-        AppIcon::Ai => 9,
-        AppIcon::Monitor => 10,
-        AppIcon::Installer => 11,
-        AppIcon::Generic => 12,
+fn supplied_icon(icon: AppIcon) -> Option<KitIcon> {
+    match icon {
+        AppIcon::Files => Some(KitIcon::Explorer),
+        AppIcon::Terminal => Some(KitIcon::Terminal),
+        AppIcon::Settings => Some(KitIcon::Settings),
+        AppIcon::Security => Some(KitIcon::Security),
+        AppIcon::Images => Some(KitIcon::Photos),
+        AppIcon::Editor => Some(KitIcon::Document),
+        _ => None,
     }
 }
 
-/// Draw an RGBA icon at the given position and size.
-pub fn draw_rgba_icon(canvas: &mut Canvas<'_>, x: i32, y: i32, id: AppIcon, size: i32) {
-    let idx = icon_index(id);
-    let (data, src_size) = if size <= 20 {
-        (ICONS_16, ICON_SIZE_16)
-    } else {
-        (ICONS_32, ICON_SIZE_32)
-    };
-    let size_usize = size as usize;
-    let offset = idx * src_size * src_size * 4;
-    if offset + src_size * src_size * 4 > data.len() {
-        return;
-    }
-    let icon_data = &data[offset..offset + src_size * src_size * 4];
-
-    if size_usize == src_size {
-        canvas.draw_rgba_icon(x, y, src_size, icon_data);
-    } else {
-        // Nearest-neighbor scaling
-        for py in 0..size_usize {
-            for px in 0..size_usize {
-                let src_x = px * src_size / size_usize;
-                let src_y = py * src_size / size_usize;
-                let src_idx = (src_y * src_size + src_x) * 4;
-                if src_idx + 3 < icon_data.len() {
-                    let r = icon_data[src_idx] as u32;
-                    let g = icon_data[src_idx + 1] as u32;
-                    let b = icon_data[src_idx + 2] as u32;
-                    let a = icon_data[src_idx + 3] as u32;
-                    if a > 0 {
-                        let color = (r << 16) | (g << 8) | b;
-                        if a == 255 {
-                            canvas.set(x + px as i32, y + py as i32, color);
-                        } else {
-                            canvas.blend_pixel(x + px as i32, y + py as i32, color, a as u8);
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// Minimal tile for dense grids.
-pub fn draw_app_icon_light(canvas: &mut Canvas<'_>, x: i32, y: i32, icon: AppIcon, size: i32) {
-    draw_rgba_icon(canvas, x, y, icon, size);
-}
-
-/// Draw a compact app tile with RGBA icon.
+/// Draw a compact Fluent-inspired app tile with antialiased edges and
+/// detailed iconography.
 pub fn draw_app_icon(
     canvas: &mut Canvas<'_>,
     x: i32,
@@ -96,8 +38,161 @@ pub fn draw_app_icon(
     size: i32,
     selected: bool,
 ) {
-    draw_rgba_icon(canvas, x, y, icon, size);
-    if selected {
-        outline(canvas, Area::new(x - 1, y - 1, size + 2, size + 2), theme_accent());
+    if let Some(icon) = supplied_icon(icon) {
+        icon.draw(canvas, x, y, size);
+        if selected {
+            outline(canvas, Area::new(x - 1, y - 1, size + 2, size + 2), theme_accent());
+        }
+        return;
     }
+    let IconAppearance { fill, ink } = IconAppearance::for_id(icon);
+    let metrics: IconMetrics = ICON_GRAMMAR.metrics(size);
+    let radius = metrics.radius;
+
+    // Soft shadow
+    Renderer::new(canvas).shadow(
+        rect_of(Area::new(x, y, size, size)),
+        1, 2, radius,
+        color_of(rgb(0, 0, 0)), 72,
+    );
+
+    // Rounded tile
+    fill_rounded(canvas, Area::new(x, y, size, size), radius, fill);
+
+    // Inner highlight (top edge)
+    fill_rounded(
+        canvas,
+        Area::new(x + 1, y + 1, size - 2, (size / 8).max(1)),
+        (radius - 1).max(1),
+        blend_color(fill, rgb(255, 255, 255), 40),
+    );
+
+    let left = x + metrics.glyph_left;
+    let top = y + metrics.glyph_top;
+    let span = metrics.glyph_span;
+
+    // Draw detailed icon per app
+    match icon {
+        AppIcon::Files => {
+            // Folder with tab and inner lines
+            fill_rounded(canvas, Area::new(left, top - 2, span / 2 + 2, 5), 2, ink);
+            fill_rounded(canvas, Area::new(left, top + 3, span, span / 2 + 2), 3, ink);
+            // Inner highlight
+            fill_rounded(canvas, Area::new(left + 2, top + 5, span - 4, 2), 1, blend_color(ink, fill, 60));
+            fill_rounded(canvas, Area::new(left + 2, top + 8, span - 4, 2), 1, blend_color(ink, fill, 60));
+        }
+        AppIcon::Terminal => {
+            // Terminal window
+            fill_rounded(canvas, Area::new(left, top, span, span), 2, ink);
+            fill_rounded(canvas, Area::new(left + 2, top + 2, span - 4, 3), 1, fill);
+            // Prompt: >_
+            canvas.fill_rect(left + 3, top + 7, 2, 2, fill);
+            canvas.fill_rect(left + 5, top + 7, 2, 2, fill);
+            canvas.fill_rect(left + 3, top + 9, 2, 2, fill);
+            fill_rounded(canvas, Area::new(left + 8, top + 7, 5, 2), 0, fill);
+        }
+        AppIcon::Store => {
+            // Shopping bag
+            fill_rounded(canvas, Area::new(left + 2, top, span - 4, 3), 1, ink);
+            fill_rounded(canvas, Area::new(left, top + 3, span, span - 3), 2, ink);
+            // Handle
+            fill_rounded(canvas, Area::new(left + span / 2 - 2, top - 2, 4, 4), 1, fill);
+            // Lines
+            fill_rounded(canvas, Area::new(left + 3, top + 6, span - 6, 1), 0, blend_color(ink, fill, 60));
+            fill_rounded(canvas, Area::new(left + 3, top + 9, span - 6, 1), 0, blend_color(ink, fill, 60));
+        }
+        AppIcon::Settings => {
+            // Gear: outer circle + inner hole + teeth
+            fill_rounded(canvas, Area::new(left + 1, top + 1, span - 2, span - 2), (span / 2 - 1) as usize, ink);
+            fill_rounded(canvas, Area::new(left + 5, top + 5, span - 10, span - 10), (span / 3) as usize, fill);
+            // Teeth (4 cardinal directions)
+            for i in 0..4 {
+                let (tx, ty) = match i {
+                    0 => (left + span / 2 - 1, top - 1),
+                    1 => (left + span - 1, top + span / 2 - 1),
+                    2 => (left + span / 2 - 1, top + span - 1),
+                    _ => (left - 1, top + span / 2 - 1),
+                };
+                canvas.fill_rect(tx, ty, 2, 3, ink);
+            }
+        }
+        AppIcon::Security => {
+            // Shield with checkmark
+            fill_rounded(canvas, Area::new(left + 2, top - 1, span - 4, 4), 2, ink);
+            fill_rounded(canvas, Area::new(left, top + 2, span, span - 2), 2, ink);
+            // Checkmark
+            canvas.fill_rect(left + 4, top + 6, 2, 2, fill);
+            canvas.fill_rect(left + 6, top + 8, 2, 2, fill);
+            canvas.fill_rect(left + 8, top + 6, 2, 2, fill);
+            canvas.fill_rect(left + 10, top + 4, 2, 2, fill);
+        }
+        AppIcon::Images => {
+            // Picture frame with mountain + sun
+            fill_rounded(canvas, Area::new(left, top, span, span), 2, ink);
+            fill_rounded(canvas, Area::new(left + 2, top + 2, span - 4, span - 4), 1, fill);
+            // Mountain
+            canvas.fill_rect(left + 3, top + span - 6, (span - 6) as usize, 2, ink);
+            canvas.fill_rect(left + 5, top + span - 8, (span - 10) as usize, 2, ink);
+            canvas.fill_rect(left + 7, top + span - 10, (span - 14) as usize, 2, ink);
+            // Sun
+            fill_rounded(canvas, Area::new(left + span - 6, top + 4, 4, 4), 2, ink);
+        }
+        AppIcon::Calculator => {
+            // Calculator body + display + buttons
+            fill_rounded(canvas, Area::new(left, top, span, span), 2, ink);
+            fill_rounded(canvas, Area::new(left + 2, top + 2, span - 4, 4), 1, fill);
+            for row in 0..2 {
+                for col in 0..3 {
+                    fill_rounded(canvas, Area::new(left + 2 + col * 5, top + 8 + row * 5, 3, 3), 1, fill);
+                }
+            }
+        }
+        AppIcon::Editor => {
+            // Document with lines
+            fill_rounded(canvas, Area::new(left + 2, top - 1, span - 2, span + 2), 2, ink);
+            for i in 0..4 {
+                fill_rounded(canvas, Area::new(left + 4, top + 2 + i * 4, span - 6, 1), 0, fill);
+            }
+            // Folded corner
+            canvas.fill_rect(left + span - 2, top - 1, 2, 2, fill);
+        }
+        AppIcon::Monitor => {
+            // Monitor with stand
+            fill_rounded(canvas, Area::new(left, top, span, span - 4), 2, ink);
+            fill_rounded(canvas, Area::new(left + 2, top + 2, span - 4, span - 8), 1, fill);
+            fill_rounded(canvas, Area::new(left + span / 2 - 3, top + span - 3, 6, 4), 1, ink);
+        }
+        AppIcon::Installer => {
+            // Box with down arrow
+            fill_rounded(canvas, Area::new(left, top + 2, span, span - 2), 2, ink);
+            canvas.fill_rect(left + span / 2 - 1, top + 4, 2, 6, fill);
+            canvas.fill_rect(left + span / 2 - 3, top + 8, 6, 2, fill);
+            fill_rounded(canvas, Area::new(left, top + span - 4, span, 4), 1, ink);
+        }
+        AppIcon::Update | AppIcon::Ai | AppIcon::Generic => {
+            // Circular refresh arrow
+            fill_rounded(canvas, Area::new(left, top + 2, span, span - 4), (span / 2) as usize, ink);
+            fill_rounded(canvas, Area::new(left + 4, top + 6, span - 8, span - 12), (span / 3) as usize, fill);
+        }
+    }
+    if selected {
+        outline(
+            canvas,
+            Area::new(x - 1, y - 1, size + 2, size + 2),
+            theme_accent(),
+        );
+    }
+}
+
+fn blend_color(a: u32, b: u32, amount: u8) -> u32 {
+    let a_r = (a >> 16) & 0xff;
+    let a_g = (a >> 8) & 0xff;
+    let a_b = a & 0xff;
+    let b_r = (b >> 16) & 0xff;
+    let b_g = (b >> 8) & 0xff;
+    let b_b = b & 0xff;
+    let r = (a_r * (255 - amount as u32) + b_r * amount as u32) / 255;
+    let g = (a_g * (255 - amount as u32) + b_g * amount as u32) / 255;
+    let b = (a_b * (255 - amount as u32) + b_b * amount as u32) / 255;
+    (r << 16) | (g << 8) | b
 }

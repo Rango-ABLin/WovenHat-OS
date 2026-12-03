@@ -1766,6 +1766,21 @@ QMP visual harness accepts `--app settings` and passed on 1/2/4 CPUs. No
 interactive controls, pointer widgets, or hardware GPU output is implied;
 bounded WSIZ/WRSZ handling is covered by the newer Settings resize section.
 
+## WovenStart launcher layout (2026-12-03)
+
+WovenStart shares its card rectangles between rendering and pointer hit
+testing. The panel groups installed pins above a responsive, paged app grid.
+Typing replaces these sections with search results. Tab and the arrow keys
+move selection, Page Up and Page Down move by page, and Enter opens the
+selected app. The first-presented overview marker follows the complete frame.
+
+The 52-pixel taskbar separates the workspace switcher, Start and app entries,
+and system status with clock. The shared layout measures the active font
+scale, centers the app group when space permits, and narrows or limits its
+entries before the tray. Painting and pointer activation use the same bounds.
+The launcher uses the same rounded surfaces, with the account name and
+keyboard guidance in its footer when pagination controls are absent.
+
 ## Graphics WovenFiles QEMU visual acceptance (2026-10-19)
 
 `scripts/test-files-desktop-qemu.py` is the live client-to-desktop gate. It
