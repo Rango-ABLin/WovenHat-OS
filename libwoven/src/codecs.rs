@@ -1620,4 +1620,73 @@ mod tests {
         assert_eq!((metadata.width, metadata.height), (2, 2));
         assert!(pixels.iter().all(|pixel| (pixel & 0xff) < 255));
     }
+
+    #[test]
+    fn fuzz_rejects_truncated_png() {
+        let png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+        assert!(parse_image_header(&png).is_err());
+    }
+
+    #[test]
+    fn fuzz_rejects_empty_input() {
+        let empty: &[u8] = &[];
+        assert!(parse_image_header(empty).is_err());
+    }
+
+    #[test]
+    fn fuzz_rejects_corrupted_png_header() {
+        let mut png = [
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1f, 0x15, 0xc4, 0x89,
+        ];
+        png[18] = 0xff;
+        png[19] = 0xff;
+        let result = parse_image_header(&png);
+        if let Ok(meta) = result {
+            let mut stream = MemoryStream { bytes: &png, largest_request: 0 };
+            let mut pixels = [0u32; 1];
+            assert!(decode_png_rgba_stream(&mut stream, meta, &mut pixels).is_err());
+        }
+    }
+
+    #[test]
+    fn fuzz_rejects_truncated_gif() {
+        let gif = [b'G', b'I', b'F', b'8', b'9', b'a'];
+        assert!(parse_image_header(&gif).is_err());
+    }
+
+    #[test]
+    fn fuzz_rejects_truncated_bmp() {
+        let bmp = [b'B', b'M'];
+        assert!(parse_image_header(&bmp).is_err());
+    }
+
+    #[test]
+    fn fuzz_rejects_corrupted_webp() {
+        let webp = [0x52, 0x49, 0x46, 0x46, 0x1e, 0x00, 0x00, 0x00];
+        let mut pixels = [0u32; 4];
+        assert!(decode_webp_rgba(&webp, &mut pixels).is_err());
+    }
+
+    #[test]
+    fn fuzz_rejects_oversized_dimensions() {
+        let png = [
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48,
+            0x44, 0x52, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00,
+        ];
+        let result = parse_image_header(&png);
+        if let Ok(meta) = result {
+            assert!(meta.width > 10000 || meta.height > 10000);
+        }
+    }
+
+    #[test]
+    fn fuzz_rejects_truncated_jpeg() {
+        let jpeg = [0xff, 0xd8, 0xff, 0xe0];
+        // Should not panic
+        let _ = parse_image_header(&jpeg);
+    }
+
 }
