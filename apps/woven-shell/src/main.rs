@@ -147,7 +147,6 @@ use core::cell::UnsafeCell;
 use core::panic::PanicInfo;
 use core::sync::atomic::Ordering;
 
-use libwoven::design_system::{SemanticPalette, TypeRole};
 use libwoven::graphics::{
     Camera, Color, DepthBuffer, Rect, Renderer, Vertex3, Vertex3Field, Vertex3Tex,
 };
@@ -408,41 +407,6 @@ fn wallpaper(x: i32, y: i32, height: i32) -> u32 {
     weave_color(wallpaper_base(y, height, high_contrast()), weave_band(x, y))
 }
 
-/// The login wallpaper: a modern sunset gradient (warm orange/pink/purple).
-fn login_wallpaper(x: i32, y: i32, height: i32) -> u32 {
-    let span = (height - 1).max(1);
-    let t = (y.clamp(0, span) * 255 / span) as u8;
-    // Sunset gradient: deep purple at top -> warm orange/pink at bottom
-    let top = rgb(20, 10, 40);      // deep purple
-    let mid = rgb(120, 40, 80);    // magenta
-    let bottom = rgb(240, 120, 60); // warm orange
-    let color = if t < 128 {
-        blend(mid, top, (t as u16 * 2) as u8)
-    } else {
-        blend(bottom, mid, ((t as u16 - 128) * 2) as u8)
-    };
-    // Sun glow: bright warm circle in upper-center
-    let center_x = 640; // approximate center for 1280px display
-    let sun_y = height / 4;
-    let dx = x - center_x;
-    let dy = y - sun_y;
-    let dist_sq = (dx * dx + dy * dy) as u32;
-    let sun_r_sq = 60 * 60;
-    let glow = if dist_sq < sun_r_sq {
-        let intensity = 255 - (dist_sq * 255 / sun_r_sq) as u8;
-        blend(rgb(255, 220, 120), color, intensity)
-    } else if dist_sq < sun_r_sq * 4 {
-        let intensity = (64 - (dist_sq * 64 / (sun_r_sq * 4)) as u8).min(64);
-        blend(rgb(255, 160, 80), color, intensity)
-    } else {
-        color
-    };
-    // Add subtle weave texture
-    let band = usize::from(((x + y) / 220) % 2 != 0);
-    let tint = if band == 0 { rgb(255, 200, 150) } else { rgb(20, 10, 40) };
-    blend(tint, glow, 4)
-}
-
 fn wallpaper_base(y: i32, height: i32, contrast: bool) -> u32 {
     if contrast {
         return 0;
@@ -476,20 +440,6 @@ fn shade_flat_wallpaper(canvas: &mut Canvas<'_>, height: i32, contrast: bool, di
             previous_y = Some(y);
         }
         colors[weave_band(x, y)]
-    });
-}
-
-fn shade_flat_login_wallpaper(canvas: &mut Canvas<'_>, height: i32) {
-    let mut previous_y = None;
-    let mut colors = [0; 2];
-    canvas.shade(|x, y| {
-        if previous_y != Some(y) {
-            let base = login_wallpaper(x, y, height);
-            colors = [base, base];
-            colors = colors.map(|color| blend(rgb(0, 0, 0), color, LOCK_DIM));
-            previous_y = Some(y);
-        }
-        colors[0]
     });
 }
 
@@ -729,10 +679,6 @@ const CHROME_RADIUS: usize = 6;
 /// A smaller radius for compact controls (the window close button) where the
 /// full `CHROME_RADIUS` would look disproportionate.
 const CHROME_RADIUS_SMALL: usize = 3;
-/// Corner radius for the larger sign-in/lock-screen card.
-const CHROME_CARD_RADIUS: usize = 14;
-/// Diameter of the sign-in screen's account avatar circle.
-const AVATAR_DIAMETER: i32 = 48;
 
 /// The shared type scale. Sizes come from `libwoven::ui::DesignTokens` so the
 /// shell's sign-in, taskbar, and window chrome agree with every WovenUI app.
@@ -799,10 +745,7 @@ fn lighten(color: u32, amount: u8) -> u32 {
     )
 }
 
-fn centred(text: &str) -> i32 {
-    (640 - font::text_width(text) as i32) / 2
-}
-
+mod sign_in;
 mod model;
 use model::{load_catalog, matches, App, Child, Note, Toast, TrayIcon, Window};
 
@@ -911,6 +854,9 @@ struct Desktop {
     lockout_until: libwoven::time::Ticks,
     prompt: LockPrompt,
     mode: LockMode,
+    login_picker_open: bool,
+    login_reveal_until: u64,
+    login_dimmed: bool,
     accounts: [Option<PublicAccount>; MAX_ACCOUNTS],
     /// The account chosen on the sign-in screen.
     chosen: usize,
@@ -954,34 +900,6 @@ struct Desktop {
 }
 
 impl Desktop {
-    fn login_card(&self) -> Area {
-        let width = (self.width - 16).clamp(1, 360);
-        Area::new((self.width - width) / 2, self.height / 2 - 130, width, 250)
-            .intersect(self.screen())
-    }
-
-    fn login_account_area(&self, index: usize) -> Area {
-        let row = i32::from(TypeRole::Subtitle.line_height_px());
-        Area::new(
-            self.width / 2 - 90,
-            self.height / 2 - 24 + index as i32 * row,
-            180,
-            row,
-        )
-        .intersect(self.screen())
-    }
-
-    fn login_submit_area(&self) -> Area {
-        Area::new(self.width / 2 - 48, self.height / 2 + 30, 96, 18).intersect(self.screen())
-    }
-
-    fn login_action_area(&self, index: usize) -> Area {
-        const WIDTH: i32 = 74;
-        const GAP: i32 = 6;
-        let total = 3 * WIDTH + 2 * GAP;
-        Area::new((self.width - total) / 2 + index as i32 * (WIDTH + GAP), self.height / 2 + 58, WIDTH, 18)
-            .intersect(self.screen())
-    }
     /// The state before `main` fills in the display, options and catalog.
     const INITIAL: Desktop = Desktop {
         width: 0,
@@ -1036,6 +954,9 @@ impl Desktop {
         lockout_until: 0,
         prompt: LockPrompt::Enter,
         mode: LockMode::SignIn,
+        login_picker_open: false,
+        login_reveal_until: 0,
+        login_dimmed: false,
         accounts: [None; MAX_ACCOUNTS],
         chosen: 0,
         session: None,
@@ -1063,28 +984,6 @@ impl Desktop {
 
     fn screen(&self) -> Area {
         Area::new(0, 0, self.desktop_width, self.height)
-    }
-
-    /// The sign-in card: one bounded region that owns every lock-screen
-    /// elements that change when a different account is selected.
-    fn lock_card_area(&self) -> Area {
-        let middle = self.height / 2;
-        self.screen()
-            .intersect(Area::new(self.width / 2 - 180, middle - 150, 360, 260))
-    }
-
-    /// The lock-screen account rows and PIN prompt are the only pixels that
-    /// change while choosing an account. Keeping this damage bounded avoids
-    /// repainting the full 1280x800 wallpaper for every key on SMP boots.
-    fn lock_account_area(&self) -> Area {
-        self.lock_card_area()
-    }
-
-    /// The prompt and masked PIN dots change independently of the wallpaper.
-    fn lock_input_area(&self) -> Area {
-        let card = self.lock_card_area();
-        let top = self.height / 2 + 26;
-        card.intersect(Area::new(card.x, top, card.width, 42))
     }
 
     /// The taskbar sits flush at the bottom edge of the screen. Keep this as a
@@ -1534,7 +1433,8 @@ impl Desktop {
             | Key::F3
             | Key::F4
             | Key::Delete
-            | Key::Insert => {}
+            | Key::Insert
+            | Key::Super => {}
         }
         before.union(self.overview_area())
     }
@@ -2367,218 +2267,6 @@ impl Desktop {
 
     /// The lock screen: the wallpaper dimmed, "Locked", the time, the
     /// prompt, and a masked dot per digit typed, all centred.
-    fn render_lock(&self, canvas: &mut Canvas<'_>) {
-        let height = self.height;
-        if self.three_d {
-            self.render_floor_3d(canvas, |x, y| {
-                blend(rgb(0, 0, 0), login_wallpaper(x, y, height), LOCK_DIM)
-            });
-        } else {
-            // Use sunset wallpaper even in 2D mode
-            shade_flat_login_wallpaper(canvas, height);
-        }
-        let middle = self.height / 2;
-        let catalog = shell_catalog(self.language);
-        // The sign-in pilot consumes the shared design system directly: one
-        // palette for every role here and one type scale for every label, so
-        // this surface cannot drift from the documented identity.
-        let palette = SemanticPalette::resolve(high_contrast(), false);
-
-        // A frosted card behind the sign-in/lock content, Windows-11-style,
-        // instead of text floating directly on the dimmed wallpaper. Its fill
-        // is the design-system surface role rather than a local color literal.
-        let card = self.lock_card_area();
-        // Card shadow
-        fill_rounded(canvas, Area::new(card.x + 2, card.y + 2, card.width, card.height), CHROME_CARD_RADIUS, rgb(0, 0, 0));
-        fill_rounded_blended(canvas, card, CHROME_CARD_RADIUS, palette.surface, 200);
-        // Card border
-        // Card border (manual since stroke_rect not in scope)
-        canvas.fill_rect(card.x, card.y, card.width as usize, 1, blend(palette.accent, palette.surface, 120));
-        canvas.fill_rect(card.x, card.y + card.height - 1, card.width as usize, 1, blend(palette.accent, palette.surface, 120));
-        canvas.fill_rect(card.x, card.y, 1, card.height as usize, blend(palette.accent, palette.surface, 120));
-        canvas.fill_rect(card.x + card.width - 1, card.y, 1, card.height as usize, blend(palette.accent, palette.surface, 120));
-
-        // Welcome text above the card
-        let welcome = "WovenHat";
-        let welcome_role = TypeRole::Headline;
-        canvas.draw_ui_text(
-            self.width / 2 - libwoven::ui_text_width(welcome, welcome_role.em_px()) / 2,
-            card.y - 50,
-            welcome,
-            palette.text,
-            welcome_role.em_px() + 4,
-        );
-        let subtitle = "Welcome back";
-        let sub_role = TypeRole::Subtitle;
-        canvas.draw_ui_text(
-            self.width / 2 - libwoven::ui_text_width(subtitle, sub_role.em_px()) / 2,
-            card.y - 24,
-            subtitle,
-            palette.text_muted,
-            sub_role.em_px(),
-        );
-
-        if self.mode == LockMode::SignIn {
-            let date = date_text(self.time);
-            let date = core::str::from_utf8(&date).unwrap_or("---- -- --");
-            canvas.draw_text_system(centred(date), middle - 112, date, theme_muted());
-            // A circular avatar for the selected account: its initial inside
-            // a filled circle, the same technique used for rounded chrome.
-            let initial = self.accounts[self.chosen]
-                .map(|account| account.name().first().copied().unwrap_or(b'?'))
-                .unwrap_or(b'?')
-                .to_ascii_uppercase();
-            let avatar_y = middle - 92;
-            fill_circle(
-                canvas,
-                self.width / 2,
-                avatar_y,
-                AVATAR_DIAMETER,
-                palette.accent,
-            );
-            let glyph = [initial];
-            let glyph = core::str::from_utf8(&glyph).unwrap_or("?");
-            let avatar_size = (AVATAR_DIAMETER as u16 / 2).max(BODY_TEXT);
-            canvas.draw_ui_text(
-                self.width / 2 - libwoven::ui_text_width(glyph, avatar_size) / 2,
-                avatar_y - libwoven::ui_line_height(avatar_size) / 2,
-                glyph,
-                palette.on_accent,
-                avatar_size,
-            );
-
-            // The sign-in prompt, then the accounts, the chosen one marked
-            // with an accent pill rather than an ASCII caret. The shared type
-            // scale is used for both size and leading, and the selected row
-            // uses `on_accent` ink so the label stays legible on the pill.
-            let text = catalog.lookup("sign_in", "Sign in");
-            let headline = TypeRole::Headline;
-            canvas.draw_ui_text(
-                self.width / 2 - libwoven::ui_text_width(text, headline.em_px()) / 2,
-                middle - 56,
-                text,
-                palette.text,
-                headline.em_px(),
-            );
-            let account_role = TypeRole::Subtitle;
-            let account_line = account_role.line_height_px() as i32;
-            for (index, account) in self.accounts.iter().enumerate() {
-                let Some(account) = account else { continue };
-                let name = core::str::from_utf8(account.name()).unwrap_or("");
-                let width = libwoven::ui_text_width(name, account_role.em_px());
-                let x = self.width / 2 - width / 2;
-                let y = middle - 24 + (index as i32) * account_line;
-                let chosen = index == self.chosen;
-                if chosen {
-                    let pill = Area::new(x - 10, y - 3, width + 20, account_line + 6);
-                    fill_rounded(
-                        canvas,
-                        pill,
-                        (pill.height / 2).max(0) as usize,
-                        palette.accent,
-                    );
-                }
-                let ink = if chosen {
-                    palette.on_accent
-                } else {
-                    palette.text
-                };
-                canvas.draw_ui_text(x, y, name, ink, account_role.em_px());
-            }
-        } else if self.mode == LockMode::ChangePin {
-            let text = catalog.lookup("change_pin", "Change PIN");
-            let headline = TypeRole::Headline;
-            canvas.draw_ui_text(
-                self.width / 2 - libwoven::ui_text_width(text, headline.em_px()) / 2,
-                middle - 44,
-                text,
-                palette.text,
-                headline.em_px(),
-            );
-        } else {
-            let muted = TypeRole::Subtitle;
-            let text = catalog.lookup("locked", "Locked");
-            canvas.draw_ui_text(
-                self.width / 2 - libwoven::ui_text_width(text, muted.em_px()) / 2,
-                middle - 60,
-                text,
-                palette.text_muted,
-                muted.em_px(),
-            );
-            let (bytes, length) = clock_text(self.time, false);
-            let clock = core::str::from_utf8(&bytes[..length]).unwrap_or("");
-            let display = TypeRole::Display;
-            canvas.draw_ui_text(
-                self.width / 2 - libwoven::ui_text_width(clock, display.em_px()) / 2,
-                middle - 48,
-                clock,
-                palette.text,
-                display.em_px(),
-            );
-        }
-        let prompt = if self.mode == LockMode::ChangePin && self.prompt == LockPrompt::Enter {
-            match self.change_pin {
-                Some(ChangePinStep::Current) => catalog.lookup("current_pin", "Current PIN"),
-                Some(ChangePinStep::New) => catalog.lookup("new_pin", "New PIN"),
-                Some(ChangePinStep::Confirm) => {
-                    catalog.lookup("confirm_new_pin", "Confirm new PIN")
-                }
-                None => catalog.lookup("enter_pin", "Enter PIN"),
-            }
-        } else {
-            match self.prompt {
-                LockPrompt::Enter => catalog.lookup("enter_pin", "Enter PIN"),
-                LockPrompt::Wrong => catalog.lookup("wrong_pin", "Wrong PIN"),
-                LockPrompt::LockedOut => catalog.lookup("try_again_shortly", "Try again shortly"),
-            }
-        };
-        let prompt_role = TypeRole::Subtitle;
-        canvas.draw_ui_text(
-            self.width / 2 - libwoven::ui_text_width(prompt, prompt_role.em_px()) / 2,
-            middle + 26,
-            prompt,
-            palette.text_muted,
-            prompt_role.em_px(),
-        );
-        let dots = self.entry_length as i32;
-        if dots > 0 {
-            let left = (self.width - (dots * 10 - 4)) / 2;
-            // A rounded pill behind the dots, Windows-11-style, instead of
-            // the digits floating bare on the card.
-            let pill = Area::new(left - 10, middle + 48, dots * 10 - 4 + 20, 20);
-            fill_rounded(canvas, pill, 10, palette.surface_raised);
-            for index in 0..dots {
-                fill_circle(canvas, left + index * 10 + 3, middle + 57, 6, palette.text);
-            }
-        }
-        if self.mode == LockMode::SignIn {
-            let submit = self.login_submit_area();
-            fill_rounded(canvas, submit, CHROME_RADIUS_SMALL, theme_entry(true));
-            let label = catalog.lookup("sign_in", "Sign in");
-            canvas.draw_text_system(
-                submit.x + (submit.width - font::text_width(label) as i32) / 2,
-                submit.y + 6,
-                label,
-                theme_text(),
-            );
-            for (index, label) in ["Power F2", "Restart F3", "Contrast F4"]
-                .iter()
-                .enumerate()
-            {
-                let action = self.login_action_area(index);
-                fill_rounded(canvas, action, CHROME_RADIUS_SMALL, theme_panel());
-                canvas.draw_text_system(
-                    action.x + (action.width - font::text_width(label) as i32) / 2,
-                    action.y + 6,
-                    label,
-                    theme_text(),
-                );
-            }
-            let hint = "Tab user   Enter sign in";
-            canvas.draw_text_system(centred(hint), middle + 88, hint, theme_muted());
-        }
-    }
-
     fn lock(&mut self) -> Area {
         let _ = self.close_panels();
         if let Some(session) = self.kernel_session {
@@ -2673,6 +2361,7 @@ impl Desktop {
             unsafe { core::ptr::write_volatile(byte, 0) };
         }
         self.entry_length = 0;
+        self.login_reveal_until = 0;
     }
 
     /// Check the legacy `--pin`-only mode. Account-backed authentication is
@@ -2696,12 +2385,16 @@ impl Desktop {
             Key::F2 if self.mode == LockMode::SignIn => self.power(false),
             Key::F3 if self.mode == LockMode::SignIn => self.power(true),
             Key::F4 if self.mode == LockMode::SignIn => self.toggle_login_contrast(),
+            Key::Char(_) | Key::Backspace if self.login_picker_open => {
+                self.login_picker_open = false;
+                self.login_panel().union(self.lock_key(key))
+            }
             Key::Char(digit) if digit.is_ascii_digit() => {
                 if self.entry_length < MAX_PIN {
                     self.entry[self.entry_length] = digit as u8;
                     self.entry_length += 1;
                 }
-                self.lock_input_area()
+                self.login_field()
             }
             Key::Backspace => {
                 if self.entry_length > 0 {
@@ -2714,16 +2407,22 @@ impl Desktop {
                     // through a successful step instead.
                     return self.cancel_change_pin();
                 }
-                self.lock_input_area()
+                self.login_field()
             }
             Key::Tab if self.mode == LockMode::SignIn => {
                 let count = self.accounts.iter().flatten().count().max(1);
                 self.chosen = (self.chosen + 1) % count;
+                self.login_picker_open = false;
                 self.forget_entry();
                 self.prompt = LockPrompt::Enter;
-                self.lock_account_area()
+                self.login_panel()
+            }
+            Key::Escape | Key::Enter if self.login_picker_open => {
+                self.login_picker_open = false;
+                self.login_panel()
             }
             Key::Enter if self.mode == LockMode::ChangePin => self.change_pin_enter(),
+            Key::Enter if self.mode == LockMode::SignIn && self.entry_length == 0 => self.login_field(),
             Key::Enter => {
                 if libwoven::ticks() < self.lockout_until {
                     self.prompt = LockPrompt::LockedOut;
@@ -2792,7 +2491,7 @@ impl Desktop {
                         self.prompt = LockPrompt::Wrong;
                         log(&[b"woven-shell: kernel identity rejected PIN"]);
                         self.forget_entry();
-                        return self.lock_input_area();
+                        return self.login_field();
                     }
                     self.locked = false;
                     self.failures = 0;
@@ -2818,7 +2517,7 @@ impl Desktop {
                 }
                 self.forget_entry();
                 if self.locked {
-                    self.lock_input_area()
+                    self.login_field()
                 } else {
                     self.screen()
                 }
@@ -2835,41 +2534,7 @@ impl Desktop {
         } else {
             &[b"woven-shell: login high contrast off"]
         });
-        self.login_card()
-    }
-
-    fn login_pointer_press(&mut self) -> Area {
-        if self.mode != LockMode::SignIn {
-            return Area::new(0, 0, 0, 0);
-        }
-        let (x, y) = self.pointer;
-        if let Some(index) = self
-            .accounts
-            .iter()
-            .enumerate()
-            .find_map(|(index, account)| {
-                (account.is_some() && self.login_account_area(index).contains(x, y))
-                    .then_some(index)
-            })
-        {
-            self.chosen = index;
-            self.forget_entry();
-            self.prompt = LockPrompt::Enter;
-            return self.lock_account_area();
-        }
-        if self.login_submit_area().contains(x, y) {
-            return self.lock_key(Key::Enter);
-        }
-        if self.login_action_area(0).contains(x, y) {
-            return self.power(false);
-        }
-        if self.login_action_area(1).contains(x, y) {
-            return self.power(true);
-        }
-        if self.login_action_area(2).contains(x, y) {
-            return self.toggle_login_contrast();
-        }
-        Area::new(0, 0, 0, 0)
+        self.screen()
     }
 
     /// Securely wipe the stashed current PIN.
@@ -2911,7 +2576,7 @@ impl Desktop {
                 if libwoven::ticks() < self.lockout_until {
                     self.prompt = LockPrompt::LockedOut;
                     self.forget_entry();
-                    return self.lock_input_area();
+                    return self.login_field();
                 }
                 if self.pin_matches() {
                     self.failures = 0;
@@ -2930,13 +2595,13 @@ impl Desktop {
                     }
                 }
                 self.forget_entry();
-                self.lock_input_area()
+                self.login_field()
             }
             Some(ChangePinStep::New) => {
                 // An empty new PIN is refused silently rather than accepted
                 // as "no PIN": Enter on nothing just does nothing here.
                 if self.entry_length == 0 {
-                    return self.lock_input_area();
+                    return self.login_field();
                 }
                 self.change_pin_new[..self.entry_length]
                     .copy_from_slice(&self.entry[..self.entry_length]);
@@ -2944,7 +2609,7 @@ impl Desktop {
                 self.change_pin = Some(ChangePinStep::Confirm);
                 self.prompt = LockPrompt::Enter;
                 self.forget_entry();
-                self.lock_input_area()
+                self.login_field()
             }
             Some(ChangePinStep::Confirm) => {
                 let matches = self.entry_length == self.change_pin_new_length
@@ -2957,7 +2622,7 @@ impl Desktop {
                     self.wipe_change_pin_new();
                     self.change_pin = Some(ChangePinStep::New);
                     self.prompt = LockPrompt::Wrong;
-                    return self.lock_input_area();
+                    return self.login_field();
                 }
                 let name = self.session.and_then(|index| self.accounts[index]);
                 let session_name = name.map(|account| {
@@ -3009,7 +2674,7 @@ impl Desktop {
                 ]);
                 self.screen()
             }
-            None => self.lock_input_area(),
+            None => self.login_field(),
         }
     }
 
@@ -5210,6 +4875,7 @@ impl Desktop {
                     button: 0,
                     pressed: true,
                 } => self.login_pointer_press(),
+                InputEvent::PointerButton { button: 0, pressed: false } => self.login_pointer_release(),
                 _ => empty,
             };
         }
@@ -5524,6 +5190,10 @@ impl Desktop {
                 log(&[b"woven-shell: F1 received"]);
                 self.toggle_launcher()
             }
+            InputEvent::Key(Key::Super) => {
+                log(&[b"woven-shell: Super/Windows key received"]);
+                self.toggle_launcher()
+            }
             InputEvent::Key(Key::Escape) => {
                 self.cancel_pointer_gesture();
                 let Some(slot) = self.focused() else {
@@ -5610,7 +5280,7 @@ impl Desktop {
         );
         self.pointer_visible = true;
         if self.locked {
-            return Area::new(0, 0, 0, 0);
+            return self.login_pointer_moved();
         }
         self.pointer_visible = true;
         let mut moved = self.drag_to_pointer();
@@ -5822,12 +5492,19 @@ impl Desktop {
         // open Quick Settings panel are dirtied, so this never triggers a
         // full-screen recompose just to update a tray icon.
         let now = libwoven::ticks();
+        if self.login_reveal_until != 0 && now >= self.login_reveal_until {
+            dirty = dirty.union(self.login_pointer_release());
+        }
         if now >= self.status_next_sample {
             self.status_next_sample = now.saturating_add(STATUS_SAMPLE_PERIOD);
             let before = self.status;
             self.status.refresh();
             if before != self.status {
-                dirty = dirty.union(self.status_icons_area()).union(self.qs_area());
+                dirty = dirty.union(if self.locked {
+                    self.login_footer()
+                } else {
+                    self.status_icons_area().union(self.qs_area())
+                });
             }
         }
         // Live settings propagation: re-read the bounded installed record on
@@ -5862,13 +5539,13 @@ impl Desktop {
             self.clock_next_sample = now.saturating_add(period);
             let time = libwoven::clock().ok();
             let changed = if self.locked && self.mode == LockMode::SignIn {
-                date_text(time) != date_text(self.time)
+                date_text(time) != date_text(self.time) || clock_text(time, false) != clock_text(self.time, false)
             } else {
                 clock_text(time, seconds) != clock_text(self.time, seconds)
             };
             if changed {
                 dirty = dirty.union(if self.locked {
-                    self.lock_card_area()
+                    self.login_footer()
                 } else {
                     self.clock_area()
                 });

@@ -4825,6 +4825,7 @@ const INPUT_KIND_PAGE_UP: u64 = 26;
 const INPUT_KIND_PAGE_DOWN: u64 = 27;
 const INPUT_KIND_DELETE: u64 = 28;
 const INPUT_KIND_INSERT: u64 = 29;
+const INPUT_KIND_SUPER: u64 = 30;
 
 fn encode_input(event: crate::woven_input::Event) -> Option<u64> {
     use crate::woven_input::{Event, Key};
@@ -4855,6 +4856,7 @@ fn encode_input(event: crate::woven_input::Event) -> Option<u64> {
         Event::Key(Key::PageDown) => Some(packed(INPUT_KIND_PAGE_DOWN, 0)),
         Event::Key(Key::Delete) => Some(packed(INPUT_KIND_DELETE, 0)),
         Event::Key(Key::Insert) => Some(packed(INPUT_KIND_INSERT, 0)),
+        Event::Key(Key::Super) => Some(packed(INPUT_KIND_SUPER, 0)),
         // dx and dy as two's-complement u16 halves.
         Event::PointerMove { dx, dy } => Some(packed(
             INPUT_KIND_POINTER_MOVE,

@@ -15080,6 +15080,7 @@ pub enum Key {
     F2,
     F3,
     F4,
+    Super,
     ArrowUp,
     ArrowDown,
     ArrowLeft,
@@ -15205,6 +15206,7 @@ fn decode_event(result: u64) -> Result<Option<InputEvent>, Error> {
         27 => InputEvent::Key(Key::PageDown),
         28 => InputEvent::Key(Key::Delete),
         29 => InputEvent::Key(Key::Insert),
+        30 => InputEvent::Key(Key::Super),
         6 => InputEvent::PointerMove {
             dx: payload as u16 as i16,
             dy: (payload >> 16) as u16 as i16,

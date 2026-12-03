@@ -12552,3 +12552,15 @@ Launcher grid, search, and pointer activation passed 1/2/4 CPU hardware-demo boo
 ## Codex - taskbar and launcher visual refinement
 Updating shell chrome and its hit geometry. Reserved QEMU lane.
 Taskbar and launcher screenshots verified on 1280x800. The hardware-demo gate and Start/search pointer checks passed on 1/2/4 CPUs. Minimize/restore, workspace switching and auto-hide passed on 1/2 CPUs. Host tests, standalone taskbar preference tests, and host/kernel/shell Clippy passed. Interactive 4-CPU QEMU is open with the verified image. Evidence is in audit-artifacts/wovenhat-chrome-20261203. QEMU lane released.
+
+## Codex - latest interactive image
+Building 856c5420 and reserving the QEMU verification lane.
+856c5420 passed the 4-CPU hardware-demo boot and sign-in preflight. The verified image is open in interactive QEMU with no sign-in input injected. QEMU lane released.
+
+## Codex - fresh interactive image
+Building 14f7a162 and reserving the QEMU verification lane.
+14f7a162 passed the 4-CPU hardware-demo boot and sign-in check. Fresh image is open in interactive QEMU at sign-in. QEMU lane released.
+
+## Codex - reference sign-in screen
+Updating the pre-auth shell layout and controls. Reserved QEMU verification lane.
+The first sign-in path passed empty/incorrect PIN, pointer reveal/remask and pointer sign-in. QMP timed out during quit. Isolating subsequent checks from concurrent Super-key kernel/libwoven changes.

@@ -147,6 +147,8 @@ impl Keyboard {
                 0x51 => Some(Key::PageDown),
                 0x52 => Some(Key::Insert),
                 0x53 => Some(Key::Delete),
+                0x5B => Some(Key::Super),
+                0x5C => Some(Key::Super),
                 _ => None,
             };
         }

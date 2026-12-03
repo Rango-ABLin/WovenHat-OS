@@ -1766,6 +1766,18 @@ QMP visual harness accepts `--app settings` and passed on 1/2/4 CPUs. No
 interactive controls, pointer widgets, or hardware GPU output is implied;
 bounded WSIZ/WRSZ handling is covered by the newer Settings resize section.
 
+## WovenHat sign-in surface (2026-12-03)
+
+The shell draws the account picker, masked PIN input, submit button, and
+status footer as live controls over a bundled indexed sunset wallpaper.
+The indexed image needs no decoder or heap allocation during repaint.
+The PIN reveal is limited to pointer hold and ends on release, pointer
+exit, or a two-second timeout. Account selection and submission clear
+typed digits. Account-backed authentication still uses the kernel session
+API. PIN edits damage only the field, and the clock and system-status
+indicators update within the footer. The dim control changes wallpaper
+brightness locally. Contrast uses the existing high-contrast setting.
+
 ## WovenStart launcher layout (2026-12-03)
 
 WovenStart shares its card rectangles between rendering and pointer hit

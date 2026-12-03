@@ -94,6 +94,8 @@ pub enum Key {
     /// Switches between the desktop and the diagnostic console; handled by
     /// the kernel and never delivered (Stage 20.15).
     F12,
+    /// Super/Windows key.
+    Super,
     /// Arrow keys.
     ArrowUp,
     ArrowDown,
@@ -525,6 +527,7 @@ pub fn read_bytes(buffer: &mut [u8]) -> usize {
             | Key::F3
             | Key::F4
             | Key::F12
+            | Key::Super
             | Key::ArrowUp
             | Key::ArrowDown
             | Key::ArrowLeft

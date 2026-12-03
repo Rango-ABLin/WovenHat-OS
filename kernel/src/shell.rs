@@ -95,6 +95,7 @@ impl Shell {
             | Key::F3
             | Key::F4
             | Key::F12
+            | Key::Super
             | Key::ArrowUp
             | Key::ArrowDown
             | Key::ArrowLeft

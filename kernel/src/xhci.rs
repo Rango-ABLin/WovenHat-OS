@@ -3215,6 +3215,7 @@ fn usage_key(usage: u8, shift: bool, control: bool, alt: bool) -> Option<Key> {
         0x3c => return Some(Key::F3),
         0x3d => return Some(Key::F4),
         0x45 => return Some(Key::F12),
+        0xe3 => return Some(Key::Super),
         0x49 => return Some(Key::Insert),
         0x4a => return Some(Key::Home),
         0x4b => return Some(Key::PageUp),
