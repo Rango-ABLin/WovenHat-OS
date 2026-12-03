@@ -2388,7 +2388,35 @@ impl Desktop {
         // instead of text floating directly on the dimmed wallpaper. Its fill
         // is the design-system surface role rather than a local color literal.
         let card = self.lock_card_area();
-        fill_rounded_blended(canvas, card, CHROME_CARD_RADIUS, palette.surface, 170);
+        // Card shadow
+        fill_rounded(canvas, Area::new(card.x + 2, card.y + 2, card.width, card.height), CHROME_CARD_RADIUS, rgb(0, 0, 0));
+        fill_rounded_blended(canvas, card, CHROME_CARD_RADIUS, palette.surface, 200);
+        // Card border
+        // Card border (manual since stroke_rect not in scope)
+        canvas.fill_rect(card.x, card.y, card.width as usize, 1, blend(palette.accent, palette.surface, 120));
+        canvas.fill_rect(card.x, card.y + card.height - 1, card.width as usize, 1, blend(palette.accent, palette.surface, 120));
+        canvas.fill_rect(card.x, card.y, 1, card.height as usize, blend(palette.accent, palette.surface, 120));
+        canvas.fill_rect(card.x + card.width - 1, card.y, 1, card.height as usize, blend(palette.accent, palette.surface, 120));
+
+        // Welcome text above the card
+        let welcome = "Welcome to WovenHat OS";
+        let welcome_role = TypeRole::Headline;
+        canvas.draw_ui_text(
+            self.width / 2 - libwoven::ui_text_width(welcome, welcome_role.em_px()) / 2,
+            card.y - 40,
+            welcome,
+            palette.text,
+            welcome_role.em_px(),
+        );
+        let subtitle = "Sign in to continue";
+        let sub_role = TypeRole::Subtitle;
+        canvas.draw_ui_text(
+            self.width / 2 - libwoven::ui_text_width(subtitle, sub_role.em_px()) / 2,
+            card.y - 20,
+            subtitle,
+            palette.text_muted,
+            sub_role.em_px(),
+        );
 
         if self.mode == LockMode::SignIn {
             let date = date_text(self.time);
