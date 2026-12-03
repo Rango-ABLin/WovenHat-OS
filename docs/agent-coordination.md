@@ -12564,3 +12564,4 @@ Building 14f7a162 and reserving the QEMU verification lane.
 ## Codex - reference sign-in screen
 Updating the pre-auth shell layout and controls. Reserved QEMU verification lane.
 The first sign-in path passed empty/incorrect PIN, pointer reveal/remask and pointer sign-in. QMP timed out during quit. Isolating subsequent checks from concurrent Super-key kernel/libwoven changes.
+The same image passed full 1/2/4 CPU hardware-demo reruns. Guest frames verified account picker, contrast, wrong/empty PIN rejection, reveal/remask and pointer submission. Interactive sign-in succeeded. The earlier intermittent 4-CPU SMP diagnostic panic and QMP quit timeout are retained. Shell Clippy and host tests passed. Workspace host Clippy encountered concurrent kernel Super-key changes. QEMU lane released.
