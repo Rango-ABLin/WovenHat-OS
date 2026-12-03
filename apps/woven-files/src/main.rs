@@ -116,6 +116,17 @@ impl Navigation {
         self.selected_name_len = 0;
         self.preview_len = 0;
         self.count_entries();
+        if path == "/usb" || path.starts_with("/usb/") {
+            let prefix = b"WovenFiles: location ";
+            let mut message = [0; MAX_PATH + 32];
+            let end = prefix.len() + len;
+            message[..prefix.len()].copy_from_slice(prefix);
+            message[prefix.len()..end].copy_from_slice(&self.path[..len]);
+            message[end] = b'\n';
+            if let Ok(text) = core::str::from_utf8(&message[..=end]) {
+                let _ = libwoven::print(text);
+            }
+        }
     }
 
     fn up(&mut self) {
@@ -157,14 +168,38 @@ impl Navigation {
     fn read_preview(&mut self, path: &str) -> bool {
         self.preview_len = 0;
         let Ok(file) = libwoven::open(path) else {
+            if path.starts_with("/usb/") {
+                let _ = libwoven::print("WovenFiles: USB preview open failed\n");
+            }
             return false;
         };
-        let result = libwoven::read(file, &mut self.preview);
+        let result = libwoven::read_all(file, &mut self.preview);
         let _ = libwoven::close(file);
         let Ok(length) = result else {
+            if path.starts_with("/usb/") {
+                let _ = libwoven::print("WovenFiles: USB preview read failed\n");
+            }
             return false;
         };
         self.preview_len = length.min(MAX_PREVIEW);
+        if path.starts_with("/usb/") {
+            let checksum = self.preview[..self.preview_len]
+                .iter()
+                .fold(0x811c9dc5u32, |hash, &byte| {
+                    (hash ^ u32::from(byte)).wrapping_mul(0x01000193)
+                });
+            let mut digits = [0; 20];
+            let digest = libwoven::format_u64(u64::from(checksum), &mut digits);
+            let prefix = b"WovenFiles: USB preview fnv1a=";
+            let mut message = [0; 64];
+            let end = prefix.len() + digest.len();
+            message[..prefix.len()].copy_from_slice(prefix);
+            message[prefix.len()..end].copy_from_slice(digest);
+            message[end] = b'\n';
+            if let Ok(text) = core::str::from_utf8(&message[..=end]) {
+                let _ = libwoven::print(text);
+            }
+        }
         true
     }
 
@@ -546,9 +581,15 @@ fn draw_files(
         canvas.draw_text_system(content_x + 4, preview_y + 4, "Preview:", ACCENT);
         let preview = core::str::from_utf8(&view.navigation.preview[..view.navigation.preview_len])
             .ok()
-            .filter(|text| !text.chars().any(char::is_control))
+            .filter(|text| {
+                !text.chars().any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
+            })
+            .map(|text| text.lines().next().unwrap_or(""))
             .unwrap_or("Binary file");
-        canvas.draw_text_system(content_x + 70, preview_y + 4, preview, TEXT_DIM);
+        let advance = libwoven::font::ADVANCE as usize * libwoven::font::SCALE as usize;
+        let cells = content_w.saturating_sub(8) / advance;
+        let end = preview.char_indices().nth(cells).map_or(preview.len(), |(index, _)| index);
+        canvas.draw_text_system(content_x + 4, preview_y + 24, &preview[..end], TEXT_DIM);
     }
 
     // Pointer
@@ -860,8 +901,20 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                         let index = navigation.first + usize::from((y - 114) / 22);
                         let mut name = [0u8; 255];
                         if let Ok((len, is_dir)) = libwoven::read_dir(navigation.location(), index, &mut name) {
-                            navigation.select_entry(index, &name[..len], is_dir);
-                            selected = index;
+                            if is_dir {
+                                let base = navigation.location();
+                                let separator = usize::from(!base.ends_with('/'));
+                                if base.len() + separator + len <= MAX_PATH {
+                                    let (path, length) = path_join(base, &name[..len]);
+                                    if let Ok(path) = core::str::from_utf8(&path[..length]) {
+                                        navigation.open(path);
+                                        selected = usize::MAX;
+                                    }
+                                }
+                            } else {
+                                navigation.select_entry(index, &name[..len], false);
+                                selected = index;
+                            }
                         }
                     }
                 }

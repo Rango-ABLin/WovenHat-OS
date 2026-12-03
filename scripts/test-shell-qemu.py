@@ -558,9 +558,9 @@ def main():
                         raise RuntimeError(f'Invalid pre-F12 desktop framebuffer: {error}') from error
                     print(f'Normal desktop first-frame evidence: {frame_width}x{frame_height}', flush=True)
                     if args.check_usb_browser:
-                        def wait_usb_marker(marker):
+                        def wait_usb_marker(marker, previous=0):
                             deadline = time.monotonic() + 25
-                            while marker not in serial.read_text(errors='replace'):
+                            while serial.read_text(errors='replace').count(marker) <= previous:
                                 if process.poll() is not None or time.monotonic() > deadline:
                                     raise RuntimeError(f'Missing {marker}; evidence: {out}')
                                 time.sleep(0.1)
@@ -584,6 +584,26 @@ def main():
                                 ]})
                                 time.sleep(0.2)
 
+                        pointer = (frame_width // 2, frame_height // 2)
+
+                        def click_at(x, y):
+                            nonlocal pointer
+                            dx, dy = x - pointer[0], y - pointer[1]
+                            while dx or dy:
+                                step_x = max(-120, min(120, dx))
+                                step_y = max(-120, min(120, dy))
+                                move_pointer(step_x, step_y)
+                                dx -= step_x
+                                dy -= step_y
+                            pointer = (x, y)
+                            click()
+
+                        def preview_marker(payload):
+                            checksum = 0x811c9dc5
+                            for byte in payload:
+                                checksum = ((checksum ^ byte) * 0x01000193) & 0xffffffff
+                            return f'WovenFiles: USB preview fnv1a={checksum}\n'
+
                         keypress('f1')
                         time.sleep(1)
                         for key in ('f', 'i', 'l', 'e', 's', 'ret'):
@@ -591,19 +611,41 @@ def main():
                             time.sleep(0.35)
                         wait_usb_marker('woven-shell: window opened: Files')
                         time.sleep(1)
-                        move_pointer(-125, 84)
-                        click()
-                        wait_usb_marker('WovenFiles: USB drives opened')
-                        move_pointer(-115, -106)
-                        move_pointer(0, -96)
-                        click()
-                        wait_usb_marker('WovenFiles: USB directory opened')
-                        time.sleep(1)
-                        move_pointer(0, -10)
-                        click()
-                        wait_usb_marker('WovenFiles: USB file read')
-                        time.sleep(2)
-                        execute('screendump', {'filename': str(out / 'usb-files.ppm')})
+                        # The first window starts at (40, 40). The sidebar link
+                        # is at client y=118, and directory rows start at y=114.
+                        rendered_text = []
+                        for disk, row, payload in ((1, 164, fixture['CONTENT']), (2, 186, data)):
+                            root_marker = 'WovenFiles: location /usb\n'
+                            previous = serial.read_text(errors='replace').count(root_marker)
+                            click_at(80, 162)
+                            wait_usb_marker(root_marker, previous)
+                            execute('screendump', {'filename': str(out / f'usb-root-{disk}.ppm')})
+                            click_at(255, row)
+                            wait_usb_marker(f'WovenFiles: location /usb/{disk}\n')
+                            execute('screendump', {'filename': str(out / f'usb-directory-{disk}.ppm')})
+                            click_at(255, 164)
+                            wait_usb_marker(preview_marker(payload))
+                            screenshot = out / f'usb-files-disk-{disk}.ppm'
+                            deadline = time.monotonic() + 25
+                            while True:
+                                execute('screendump', {'filename': str(screenshot)})
+                                width, _, pixels = read_ppm(screenshot)
+                                # Left border of the preview pane in the first Files window.
+                                border = (280 * width + 228) * 3
+                                # Compare the text area only, excluding the label,
+                                # cursor and directory rows.
+                                text = b''.join(
+                                    pixels[(y * width + 232) * 3:(y * width + 470) * 3]
+                                    for y in range(276, 297)
+                                )
+                                if (pixels[border:border + 3] == bytes((60, 60, 80))
+                                        and text not in rendered_text):
+                                    rendered_text.append(text)
+                                    break
+                                if process.poll() is not None or time.monotonic() > deadline:
+                                    raise RuntimeError(f'Files preview was not presented; evidence: {out}')
+                                time.sleep(0.2)
+                            print(f'Files USB preview: disk {disk} matched the fixture bytes', flush=True)
                     if not args.usb_boot_preflight:
                         execute('send-key', {'keys': [{'type': 'qcode', 'data': 'f12'}], 'hold-time': 40})
                         deadline = time.monotonic() + 30

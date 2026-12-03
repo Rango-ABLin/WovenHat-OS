@@ -1,5 +1,14 @@
 # WovenHat OS Architecture & Codebase Guide
 
+## WovenFiles USB previews (2026-12-03)
+
+Files opens directory rows under the read-only `/usb/<disk>` mounts. Selecting a
+file bounds its preview to 4 KiB and uses `libwoven::read_all` to issue reads
+within the 1 KiB syscall limit. Files displays the first line of UTF-8 text
+within the preview pane. The QEMU Files gate clicks through two mounted disks,
+checks the checksum of each distinct payload, confirms both preview frames,
+and then checks removal of the second mount.
+
 ## Bounded WovenFS batch transaction boundary (2026-11-27)
 
 `storage::persist_paths_atomic` routes native batches through one serialized

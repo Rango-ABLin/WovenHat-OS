@@ -12486,3 +12486,15 @@ Tracing navigation keys through the input drivers and desktop dispatch.
 Reserved QEMU lane for USB keyboard acceptance at 1/2/4 CPUs.
 USB input acceptance passed at 1/2/4 CPUs with all four arrows. Keeping the QEMU lane for laptop image preflight.
 Host tests, host and Stage 13.13 Clippy, WovenShell Clippy, and 12-CPU USB boot preflight passed. Released QEMU lane. Native rerun pending.
+
+## Codex - current master image validation
+Reserved QEMU lane for Stage 13.13 and hardware-demo boot/Files checks at 76f94996.
+USB HID passed at 1/2/4 CPUs. USB boot through desktop passed at 1/2/4/12 CPUs. Exact 12-CPU-tested artifact passed four launcher arrow-to-app checks on 4 CPUs. Two FAT32 disks mounted and the second detached on 4 CPUs. The Files browser gate timed out on a marker absent from current Files source. Host tests and configured warning-denying Clippy passed. Released QEMU lane. Physical validation remains open.
+
+## Codex - Files USB read verification
+Restoring directory navigation and verifying the USB fixture via the Files preview. Reserving QEMU lane.
+Files two-drive preview checksum and framebuffer checks passed on 1/2/4 CPUs; second mount detached in each run. Current 56b03663 plus Files changes passed 12-CPU USB boot. Host tests and host Clippy passed. Standalone Files Clippy remains blocked by existing warnings. Released QEMU lane. Flash and physical preview testing pending.
+
+## Codex - latest interactive boot
+Reserved QEMU lane for release USB preflight then visible desktop boot at current master with Files changes.
+87e952d0 plus current Files changes passed 12-CPU USB boot. The same image is running in visible 4-CPU QEMU, signed in as Ada. Released the serialized acceptance lane; interactive VM remains running.

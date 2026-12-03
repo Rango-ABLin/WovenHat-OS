@@ -1,5 +1,16 @@
 # Stage status
 
+## WovenFiles USB preview verification — 2026-12-03
+
+QEMU verified two read-only FAT32 hotplugs, distinct file previews through
+WovenFiles, and detachment of the second mount at 1, 2, and 4 CPUs. The gate
+checks the fixture payload checksums and the displayed preview frames.
+The 1- and 4-CPU runs preceded the concurrent desktop font changes. The 2-CPU
+run included those changes. Logs are in
+`audit-artifacts/files-usb-checks-20261203-122053`. Host tests and host
+Clippy passed. Strict standalone WovenFiles Clippy still reports existing
+unused code and style warnings. Physical laptop validation remains open.
+
 ## G0 emulated USB tablet reconnect — 2026-12-02
 
 QEMU q35/TCG passed one live tablet unplug/replug cycle on 1, 2, and 4 CPUs
