@@ -6157,7 +6157,7 @@ fn main(args: Args) -> ! {
         Ok(info) => info,
         Err(_) => fail(3),
     };
-    if info.width >= 1280 && info.height >= 800 {
+    if info.width >= 2560 && info.height >= 1600 {
         match libwoven::compositor_set_scale(2) {
             Ok(scaled) => info = scaled,
             Err(_) => {

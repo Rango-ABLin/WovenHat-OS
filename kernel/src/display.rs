@@ -403,22 +403,35 @@ impl Surface {
         for character in text.chars() {
             if character == '\n' {
                 cursor_x = x;
-                cursor_y += crate::font::LINE_HEIGHT;
+                cursor_y += crate::font::LINE_HEIGHT * crate::font::SCALE as i32;
                 continue;
             }
             let glyph = crate::font::glyph(character);
             for (row, bits) in glyph.iter().enumerate() {
                 for column in 0..crate::font::WIDTH as i32 {
                     if bits & (1 << (crate::font::WIDTH as i32 - 1 - column)) != 0 {
-                        self.set_pixel(cursor_x + column, cursor_y + row as i32, color);
+                        for dy in 0..crate::font::SCALE as i32 {
+                            for dx in 0..crate::font::SCALE as i32 {
+                                self.set_pixel(
+                                    cursor_x + column * crate::font::SCALE as i32 + dx,
+                                    cursor_y + row as i32 * crate::font::SCALE as i32 + dy,
+                                    color,
+                                );
+                            }
+                        }
                     }
                 }
             }
             touched = touched.union(
-                Rect::new(cursor_x, cursor_y, crate::font::WIDTH, crate::font::HEIGHT)
-                    .intersect(self.bounds()),
+                Rect::new(
+                    cursor_x,
+                    cursor_y,
+                    crate::font::WIDTH * crate::font::SCALE as usize,
+                    crate::font::HEIGHT * crate::font::SCALE as usize,
+                )
+                .intersect(self.bounds()),
             );
-            cursor_x += crate::font::ADVANCE;
+            cursor_x += crate::font::ADVANCE * crate::font::SCALE as i32;
         }
         touched
     }

@@ -14456,7 +14456,7 @@ impl<'a> Canvas<'a> {
         for character in text.chars() {
             if character == '\n' {
                 cursor_x = x;
-                cursor_y = cursor_y.saturating_add(font::LINE_HEIGHT);
+                cursor_y = cursor_y.saturating_add(font::LINE_HEIGHT * font::SCALE as i32);
                 continue;
             }
             let glyph = font::glyph(character);
@@ -14471,12 +14471,14 @@ impl<'a> Canvas<'a> {
             };
             for row in 0..glyph.len() as i32 {
                 for column in 0..font::WIDTH as i32 {
-                    let (px, py) = (
-                        cursor_x.saturating_add(column),
-                        cursor_y.saturating_add(row),
-                    );
+                    let base_x = cursor_x.saturating_add(column * font::SCALE as i32);
+                    let base_y = cursor_y.saturating_add(row * font::SCALE as i32);
                     if bit_at(row, column) {
-                        self.set(px, py, color);
+                        for dy in 0..font::SCALE as i32 {
+                            for dx in 0..font::SCALE as i32 {
+                                self.set(base_x + dx, base_y + dy, color);
+                            }
+                        }
                         continue;
                     }
                     let mut neighbours = 0u32;
@@ -14489,11 +14491,15 @@ impl<'a> Canvas<'a> {
                     }
                     if neighbours > 0 {
                         let opacity = (neighbours * 32).min(140) as u8;
-                        self.blend_pixel(px, py, color, opacity);
+                        for dy in 0..font::SCALE as i32 {
+                            for dx in 0..font::SCALE as i32 {
+                                self.blend_pixel(base_x + dx, base_y + dy, color, opacity);
+                            }
+                        }
                     }
                 }
             }
-            cursor_x = cursor_x.saturating_add(font::ADVANCE);
+            cursor_x = cursor_x.saturating_add(font::ADVANCE * font::SCALE as i32);
         }
     }
 
@@ -14530,7 +14536,7 @@ impl<'a> Canvas<'a> {
         for character in text.chars() {
             if character == '\n' {
                 cursor_x = x;
-                cursor_y = cursor_y.saturating_add(font::LINE_HEIGHT);
+                cursor_y = cursor_y.saturating_add(font::LINE_HEIGHT * font::SCALE as i32);
                 continue;
             }
             let mut alpha = [0_u8; crate::graphics::GLYPH_CACHE_PIXELS];

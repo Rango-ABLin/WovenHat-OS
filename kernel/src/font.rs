@@ -19,6 +19,11 @@ pub const ADVANCE: i32 = 6;
 /// Vertical distance between baselines, leaving one blank row.
 pub const LINE_HEIGHT: i32 = 9;
 
+/// Render scale for the bitmap font. 2 = each glyph pixel is 2x2, making
+/// the 5x7 font readable on high-resolution displays without compositor
+/// scaling. Set to 1 for the original 5x7 size.
+pub const SCALE: u32 = 2;
+
 /// First character present in the table.
 pub const FIRST: char = ' ';
 /// Last character present in the table.
