@@ -196,8 +196,8 @@ const SEARCH_APP_NAMES: [&[u8]; 11] = [
 ];
 const DESKTOP_ICON_X: i32 = 24;
 const DESKTOP_ICON_Y: i32 = 52;
-const DESKTOP_ICON_STEP: i32 = 76;
-const DESKTOP_ICON_SIZE: i32 = 32;
+const DESKTOP_ICON_STEP: i32 = 80;
+const DESKTOP_ICON_SIZE: i32 = 40;
 
 mod icons;
 use icons::{app_icon, draw_app_icon, draw_app_icon_light};
@@ -1748,7 +1748,7 @@ impl Desktop {
             DESKTOP_ICON_X,
             DESKTOP_ICON_Y + index as i32 * DESKTOP_ICON_STEP,
             64,
-            62,
+            66,
         )
     }
 
