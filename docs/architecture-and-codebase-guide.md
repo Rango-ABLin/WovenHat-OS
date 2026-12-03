@@ -5616,3 +5616,11 @@ This is multi-disk discovery and block I/O. The filesystem still selects
 one root for /mnt, and WovenFiles still browses that root. Separate mounts
 for every disk, UAS, 4 KiB native sectors, and native hardware qualification
 remain open.
+
+## Per-drive USB mounts and WovenFiles
+
+The USB mount worker reconciles disk identities on enumeration events.
+Each compatible FAT32 disk exposes its first mountable volume read-only
+at /usb/<attachment-id>. Reads use that disk identity, and detach removes
+the namespace. WovenFiles provides a USB drives view with paging,
+directory navigation and a bounded text preview.

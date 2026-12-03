@@ -16209,3 +16209,12 @@ and the failed logs were preserved.
 
 Evidence: audit-artifacts/multi-usb-20261203-094058.
 Tested release image SHA-256: 45997c2460d88c9f62cdaaef2de8578a69669c775bac49c7904e987dbc95363c.
+
+## Per-drive USB browsing (2026-12-03)
+
+WHPX QEMU passed on 1/2/4 CPUs with two separately mounted FAT32 drives,
+WovenFiles preview of the second drive, and removal of its mount on
+disconnect. USB boot and sign-in passed at 12 CPUs. Workspace tests and
+warning-denying kernel, host and WovenFiles Clippy passed. See
+audit-artifacts/per-drive-usb-20261203-100336 and the corresponding
+target/shell-regression directories. Native hardware remains unverified.

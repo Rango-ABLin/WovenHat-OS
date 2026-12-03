@@ -12458,3 +12458,4 @@ Multiple-disk QEMU acceptance complete. Released the serialized QEMU lane. Per-d
 ## Codex - per-drive USB mounts
 Working on read-only USB FAT32 mount paths and Files browsing.
 Reserved serialized QEMU lane for two FAT32 mount paths and second-drive removal.
+Per-drive USB QEMU matrix passed. Released serialized QEMU lane.
