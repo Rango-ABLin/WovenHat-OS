@@ -12522,3 +12522,7 @@ Reserved QEMU lane for controller readiness, port power, and reset regression. P
 Driver, boot-HID, report-HID, storage and reconnect matrices passed on 1/2/4 CPUs, as did host tests and host/feature Clippy. The current WEX tree failed the Files window gate. Isolated 0535dae5 plus the xHCI patch passed the two-drive Files and 12-CPU boot checks. QEMU lane released. Laptop flash authorized and started.
 The isolated G0 native xHCI image was flashed to the 15.7 GB boot stick ending 6378, read-back verified, and WOVENLOG recreated. Awaiting laptop enumeration, file preview, and mouse/replug evidence.
 The laptop retest of the flashed G0 image still displayed no USB drives. Native enumeration failed. Windows currently exposes no removable disk for log collection. Requested the physical F12 USB port snapshot before another image write.
+
+## Codex - dedicated 4 GB WOVENLOG stick
+Labeled the existing FAT32 MBR test stick without formatting it. Validating MBR log selection before the GPT boot-stick fallback. Reserved the serialized QEMU lane.
+Dedicated MBR preference and GPT fallback passed on 1/2/4 CPUs, with host tests and warning-denying host/stage Clippy. Isolated boot image passed 12-CPU USB boot and was flashed and read-back verified on the 15.7 GB stick. The 4 GB WOVENLOG retains WH-TEST.TXT. Released QEMU lane. Native log creation pending.

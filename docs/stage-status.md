@@ -1,5 +1,14 @@
 # Stage status
 
+## Dedicated 4 GB USB live log — 2026-12-03
+
+The existing MBR FAT32 test stick is labeled `WOVENLOG` and retains
+`WH-TEST.TXT`. QEMU Stage 13.19 passed dedicated-stick preference and GPT
+fallback on 1, 2, and 4 CPUs. The dedicated tests left the GPT disk
+byte-identical. Host tests and Clippy passed, and the laptop image passed
+12-CPU USB boot before being written and read-back verified on the 15.7 GB
+boot stick. Physical enumeration and log creation remain unverified.
+
 ## G0 native xHCI retest preparation — 2026-12-03
 
 The subsequent laptop run still showed no USB drives in the OS. Native

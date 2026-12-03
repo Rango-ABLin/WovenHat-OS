@@ -14,6 +14,8 @@ controller. Modes:
   windows-label  as production, with NO NAME in the boot sector and the
               WOVENLOG label only in the root directory, as Windows' format
               writes it: the log must still be kept
+  dedicated   prefer a Windows-labelled MBR USB volume over an existing GPT
+              WOVENLOG partition and leave the GPT stick byte-identical
 
 The harness then reads LOGS/BOOT0001.TXT back from the image with its own
 FAT32 reader and checks its summary and contents, and requires every byte
@@ -122,6 +124,18 @@ def gpt_disk(path, label, root_label=None):
     path.write_bytes(disk)
 
 
+def dedicated_mbr_disk(path):
+    disk = bytearray(DISK_SECTORS * SECTOR)
+    entry = 446
+    disk[entry + 4] = 0x0C
+    struct.pack_into('<II', disk, entry + 8, LOG_START, LOG_SECTORS)
+    disk[510:512] = b'\x55\xaa'
+    for lba, block in fat32_volume(LOG_SECTORS, b'NO NAME    ', b'WOVENLOG   '):
+        start = (LOG_START + lba) * SECTOR
+        disk[start:start + SECTOR] = block
+    path.write_bytes(disk)
+
+
 class Fat32:
     """Just enough FAT32 to read a file back from the log partition."""
 
@@ -163,7 +177,7 @@ class Fat32:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--mode', choices=('test', 'production', 'unlabelled', 'windows-label'), default='test')
+    parser.add_argument('--mode', choices=('test', 'production', 'unlabelled', 'windows-label', 'dedicated'), default='test')
     parser.add_argument('--second-disk', action='store_true',
                         help='place WOVENLOG after a separate unlabelled USB disk')
     parser.add_argument('--cpus', type=int, choices=(1, 2, 4), default=1)
@@ -172,6 +186,8 @@ def main():
     parser.add_argument('--firmware-vars', type=Path)
     parser.add_argument('--timeout', type=float, default=300)
     args = parser.parse_args()
+    if args.mode == 'dedicated' and args.second_disk:
+        parser.error('--mode dedicated already supplies two disks')
     root = Path(__file__).resolve().parents[1]
     qemu = Path(args.qemu)
     firmware = args.firmware or qemu.parent / 'share' / 'edk2-x86_64-code.fd'
@@ -180,7 +196,7 @@ def main():
         parser.error('QEMU, firmware and firmware variable files must exist')
     out = root / 'audit-artifacts' / f'stage13.19-{args.mode}-{args.cpus}cpu-{time.time_ns()}'
     out.mkdir(parents=True)
-    production = args.mode != 'test'
+    production = args.mode not in ('test', 'dedicated')
     build_command = ['cargo', 'run', '--quiet'] + ([] if production else ['--features', 'stage13-19-test'])
     build = subprocess.run(build_command + ['--', '--print-image'], cwd=root, text=True, capture_output=True)
     (out / 'build.log').write_text(build.stdout + build.stderr, encoding='utf-8')
@@ -215,6 +231,13 @@ def main():
         command[-1] += ',port=2'
         command.extend(['-drive', f'if=none,id=decoy,format=raw,readonly=on,file={decoy}',
                         '-device', 'usb-storage,bus=xhci.0,drive=decoy,id=decoy0,port=1'])
+    if args.mode == 'dedicated':
+        dedicated = out / 'dedicated.img'
+        dedicated_mbr_disk(dedicated)
+        dedicated_original = dedicated.read_bytes()
+        command[-1] += ',port=1'
+        command.extend(['-drive', f'if=none,id=dedicated,format=raw,file={dedicated}',
+                        '-device', 'usb-storage,bus=xhci.0,drive=dedicated,id=dedicated0,port=2'])
     flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
     errors = []
     with (out / 'qemu.log').open('w') as output:
@@ -245,6 +268,12 @@ def main():
     image = stick.read_bytes()
     if image[:LOG_START * SECTOR] != original[:LOG_START * SECTOR]:
         errors.append('the GPT or the EFI partition changed')
+    if args.mode == 'dedicated':
+        if image != original:
+            errors.append('the GPT log stick changed when an MBR log stick was present')
+        image = dedicated.read_bytes()
+        if image[:LOG_START * SECTOR] != dedicated_original[:LOG_START * SECTOR]:
+            errors.append('sectors before the dedicated FAT32 volume changed')
     if args.mode == 'unlabelled':
         if image != original:
             errors.append('the stick changed although its partition is not labelled WOVENLOG')

@@ -2,8 +2,8 @@
 //!
 //! A WovenHat stick written by `scripts/write-live-usb.ps1` carries, after
 //! its boot partition, a FAT32 partition labelled `WOVENLOG`. When a machine
-//! boots from that stick, this module finds the partition on the USB disk
-//! and keeps the boot's log there, so the log comes back with the stick:
+//! boots, this module prefers a dedicated MBR FAT32 USB volume with that
+//! label, then falls back to the GPT log partition on the boot stick:
 //!
 //! - `LOGS/BOOTnnnn.TXT`, a new file per boot, preallocated to [`CAPACITY`]
 //!   bytes so later updates only rewrite data sectors in place: no FAT or
@@ -135,11 +135,14 @@ fn initialize() -> Result<u32, Error> {
     if LOG.lock().is_some() {
         return Err(Error::AlreadyStarted);
     }
+    let disks = xhci::usb_disks();
     let mut found = Err(Error::NoUsbDisk);
-    for mut disk in xhci::usb_disks().into_iter().flatten() {
-        found = open(&mut disk);
-        if !matches!(found, Err(Error::NoLogPartition)) {
-            break;
+    'search: for dedicated in [true, false] {
+        for mut disk in disks.into_iter().flatten() {
+            found = open(&mut disk, dedicated);
+            if !matches!(found, Err(Error::NoLogPartition)) {
+                break 'search;
+            }
         }
     }
     let mut log = found?;
@@ -216,8 +219,15 @@ fn deferred_worker() -> ! {
     }
 }
 
-fn open(disk: &mut xhci::UsbDisk) -> Result<Log, Error> {
-    let partitions = gpt::fat_partitions(disk).map_err(|_| Error::NoLogPartition)?;
+fn open(disk: &mut xhci::UsbDisk, dedicated: bool) -> Result<Log, Error> {
+    let partitions = if dedicated {
+        partition::find_fat32(disk)
+            .map_err(|_| Error::NoLogPartition)?
+            .into_iter()
+            .collect()
+    } else {
+        gpt::fat_partitions(disk).map_err(|_| Error::NoLogPartition)?
+    };
     let (partition, volume) = partitions
         .into_iter()
         .find_map(|partition| {

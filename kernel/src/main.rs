@@ -1952,6 +1952,12 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
 
         #[cfg(feature = "usb-boot-diagnostics")]
         {
+            // Let deferred enumeration take its first snapshot before
+            // displaying results. Keep this delay outside controller locks.
+            let settle_started = timer::ticks();
+            while timer::ticks().wrapping_sub(settle_started) < 200 {
+                task::yield_now();
+            }
             let mut log = [0; 8192];
             let end = serial::log_position();
             let from = driver_log_start.max(end.saturating_sub(log.len()));
@@ -1962,6 +1968,34 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
             console.println("WovenHat USB controller diagnostics");
             for line in log.lines().filter(|line| line.starts_with("[DRIVERS] xhci0")) {
                 console.println(line);
+            }
+            match xhci::read_only_diagnostic() {
+                Ok(snapshot) => {
+                    console.println(&alloc::format!(
+                        "CMD={:#x} STS={:#x} CFG={:#x} ports={} link={} enabled={}",
+                        snapshot.command, snapshot.status, snapshot.config,
+                        snapshot.max_ports, snapshot.connected_ports, snapshot.enabled_ports,
+                    ));
+                    for (index, state) in snapshot.port_status[..usize::from(snapshot.port_count)]
+                        .iter().enumerate()
+                    {
+                        console.println(&alloc::format!(
+                            "P{}: link={} en={} power={} speed={} raw={state:#010x}",
+                            index + 1, state & 1, (state >> 1) & 1,
+                            (state >> 9) & 1, (state >> 10) & 15,
+                        ));
+                    }
+                }
+                Err(error) => console.println(&alloc::format!("xHCI registers: {error:?}")),
+            }
+            let mut status = [0; 1024];
+            let count = storage::copy_usb_status(&mut status);
+            if let Ok(text) = core::str::from_utf8(&status[..count]) {
+                for line in text.lines().filter(|line| {
+                    line.starts_with("Disks detected:") || line.starts_with("USB keys=")
+                }) {
+                    console.println(line);
+                }
             }
             console.println("Photograph this screen. Desktop boot resumes in 10 seconds.");
             serial::write_line(format_args!("[USB DIAGNOSTIC] controller results displayed"));

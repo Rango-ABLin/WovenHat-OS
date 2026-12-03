@@ -1,5 +1,13 @@
 # WovenHat OS Architecture & Codebase Guide
 
+## Dedicated USB live logs (2026-12-03)
+
+During initial USB log discovery, WovenHat checks MBR FAT32 volumes labeled
+`WOVENLOG` before GPT log partitions. The logger accepts a label recorded
+in the FAT32 boot sector or in the root directory. Attach the dedicated log
+stick before boot so it is available when the logger first chooses a volume.
+Once chosen, the same device backs that boot's log.
+
 ## Native xHCI startup (2026-12-03)
 
 xHCI initialization observes Controller Not Ready around the hardware reset
