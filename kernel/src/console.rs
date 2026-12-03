@@ -102,7 +102,6 @@ impl Console {
         // Neon colour palette.
         const NEON_CYAN: (u8, u8, u8) = (0, 240, 255);
         const NEON_MAGENTA: (u8, u8, u8) = (255, 0, 200);
-        const NEON_BLUE: (u8, u8, u8) = (80, 120, 255);
         const BG: (u8, u8, u8) = (8, 8, 24);
 
         // Dark background.
@@ -130,8 +129,8 @@ impl Console {
                 6..=8 => (50, 50, 130),
                 _ => (18, 18, 60),
             };
-            let x = centre_x.saturating_add(dx).saturating_sub(3);
-            let y = centre_y.saturating_add(dy).saturating_sub(3);
+            let x = centre_x.saturating_add_signed(dx).saturating_sub(3);
+            let y = centre_y.saturating_add_signed(dy).saturating_sub(3);
             terminal::with_framebuffer(|buffer, info| {
                 fill_color(buffer, info, x, y, 6, 6, red, green, blue);
             });
