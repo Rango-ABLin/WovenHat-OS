@@ -625,6 +625,21 @@ pub mod graphics {
             true
         }
 
+        // The font mapper has already quantized these coordinates to pixels.
+        // Repeated samples add no edge, but can exhaust the fixed path budget.
+        fn glyph_line_to(&mut self, point: Point) -> bool {
+            self.length != 0 && self.points[self.length - 1] == point
+                || self.line_to(point)
+        }
+
+        fn glyph_quadratic_to(&mut self, control: Point, end: Point) -> bool {
+            let start = self.points[self.length - 1];
+            self.glyph_line_to(Self::quadratic_sample(start, control, end, 9, 6, 1))
+                && self.glyph_line_to(Self::quadratic_sample(start, control, end, 4, 8, 4))
+                && self.glyph_line_to(Self::quadratic_sample(start, control, end, 1, 6, 9))
+                && self.glyph_line_to(end)
+        }
+
         fn quadratic_sample(
             start: Point,
             control: Point,
@@ -3349,7 +3364,7 @@ pub mod graphics {
             while index <= end {
                 let point = points[index];
                 if point.on_curve {
-                    if !path.line_to(map(point)) {
+                    if !path.glyph_line_to(map(point)) {
                         return Err(TrueTypeError::TooLarge);
                     }
                     index += 1;
@@ -3358,13 +3373,13 @@ pub mod graphics {
                 let next_index = if index == end { start } else { index + 1 };
                 let next = points[next_index];
                 if next.on_curve {
-                    if !path.quadratic_to(map(point), map(next)) {
+                    if !path.glyph_quadratic_to(map(point), map(next)) {
                         return Err(TrueTypeError::TooLarge);
                     }
                     index += 2;
                 } else {
                     let implied = midpoint(point, next);
-                    if !path.quadratic_to(map(point), map(implied)) {
+                    if !path.glyph_quadratic_to(map(point), map(implied)) {
                         return Err(TrueTypeError::TooLarge);
                     }
                     index += 1;
@@ -14736,9 +14751,31 @@ impl<'a> Canvas<'a> {
         x.saturating_add(font::text_width(text) as i32)
     }
 
+    /// Draw system text with the proportional face and the same metrics as
+    /// [`ui_text_width`] and [`ui_line_height`], with a fixed-cell fallback.
+    pub fn draw_system_text_proportional(
+        &mut self,
+        x: i32,
+        y: i32,
+        text: &str,
+        color: u32,
+        size: u16,
+    ) {
+        if let Some(face) = crate::graphics::load_system_font_face() {
+            self.draw_text_proportional(x, y, text, color, face, size);
+        } else {
+            let ink = crate::graphics::Color::rgb((color >> 16) as u8, (color >> 8) as u8, color as u8);
+            crate::graphics::Renderer::new(self).text_scaled(x, y, text, ink, 1);
+        }
+    }
+
     /// Draw system labels using the fixed-cell metrics expected by the layout.
     pub fn draw_text_system(&mut self, x: i32, y: i32, text: &str, color: u32) {
-        self.draw_text(x, y, text, color);
+        if let Some(face) = crate::graphics::load_system_font_face() {
+            self.draw_text_ttf(x, y, text, color, face, 18);
+        } else {
+            self.draw_text(x, y, text, color);
+        }
     }
 }
 
