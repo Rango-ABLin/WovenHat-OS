@@ -99,63 +99,45 @@ impl Console {
         let centre_x = info.width / 2;
         let centre_y = info.height / 2;
 
-        // 24 points instead of 12 (precomputed: no libm in this no_std
-        // kernel, so the ring is a lookup table, not trig at boot time).
-        // The same ring reads as a smooth sweep rather than a coarse
-        // dodecagon of blocks.
+        // Neon colour palette.
+        const NEON_CYAN: (u8, u8, u8) = (0, 240, 255);
+        const NEON_MAGENTA: (u8, u8, u8) = (255, 0, 200);
+        const NEON_BLUE: (u8, u8, u8) = (80, 120, 255);
+        const BG: (u8, u8, u8) = (8, 8, 24);
+
+        // Dark background.
+        terminal::with_framebuffer(|buffer, info| {
+            fill_color(buffer, info, 0, 0, info.width, info.height, BG.0, BG.1, BG.2);
+        });
+
+        // 24-point spinner ring with neon trailing fade.
         const RING: [(isize, isize); 24] = [
-            (0, -34),
-            (9, -33),
-            (17, -29),
-            (24, -24),
-            (29, -17),
-            (33, -9),
-            (34, 0),
-            (33, 9),
-            (29, 17),
-            (24, 24),
-            (17, 29),
-            (9, 33),
-            (0, 34),
-            (-9, 33),
-            (-17, 29),
-            (-24, 24),
-            (-29, 17),
-            (-33, 9),
-            (-34, 0),
-            (-33, -9),
-            (-29, -17),
-            (-24, -24),
-            (-17, -29),
-            (-9, -33),
+            (0, -34), (9, -33), (17, -29), (24, -24), (29, -17), (33, -9),
+            (34, 0), (33, 9), (29, 17), (24, 24), (17, 29), (9, 33),
+            (0, 34), (-9, 33), (-17, 29), (-24, 24), (-29, 17), (-33, 9),
+            (-34, 0), (-33, -9), (-29, -17), (-24, -24), (-17, -29), (-9, -33),
         ];
         const SEGMENTS: usize = RING.len();
         for (index, (dx, dy)) in RING.iter().copied().enumerate() {
-            // Trailing fade: the lit head is bright gold, fading through
-            // teal into the background colour over the rest of the ring,
-            // so it reads as a comet sweeping around rather than flashing
-            // dots.
             let distance = (index + SEGMENTS - frame % SEGMENTS) % SEGMENTS;
             let (red, green, blue) = match distance {
-                0 => (255, 210, 110),
-                1 => (205, 232, 160),
-                2 => (140, 230, 215),
-                3 => (95, 206, 212),
-                4 => (70, 182, 198),
-                5 => (55, 150, 175),
-                6..=8 => (38, 110, 140),
-                _ => (18, 56, 84),
+                0 => NEON_CYAN,
+                1 => (0, 200, 230),
+                2 => (0, 160, 210),
+                3 => (40, 120, 200),
+                4 => (60, 100, 190),
+                5 => (70, 80, 170),
+                6..=8 => (50, 50, 130),
+                _ => (18, 18, 60),
             };
-            let x = centre_x.saturating_add_signed(dx).saturating_sub(3);
-            let y = centre_y.saturating_add_signed(dy).saturating_sub(3);
+            let x = centre_x.saturating_add(dx).saturating_sub(3);
+            let y = centre_y.saturating_add(dy).saturating_sub(3);
             terminal::with_framebuffer(|buffer, info| {
                 fill_color(buffer, info, x, y, 6, 6, red, green, blue);
             });
         }
 
-        // Minimal woven-W identity: drawn with early-boot integer primitives.
-        // The alternating ribbon colours make the weave legible without an
-        // image decoder, heap allocation, or additional framebuffer ownership.
+        // Neon W-mark: alternating cyan/magenta ribbons.
         let mark_x = centre_x.saturating_sub(66);
         let mark_y = centre_y.saturating_sub(120);
         terminal::with_framebuffer(|buffer, info| {
@@ -163,10 +145,10 @@ impl Console {
                 let down = step / 2;
                 let up = 24usize.saturating_sub(down);
                 let x = mark_x.saturating_add(step);
-                fill_color(buffer, info, x, mark_y + down, 5, 7, 56, 205, 208);
-                fill_color(buffer, info, x + 30, mark_y + up, 5, 7, 241, 188, 91);
-                fill_color(buffer, info, x + 59, mark_y + down, 5, 7, 56, 205, 208);
-                fill_color(buffer, info, x + 87, mark_y + up, 5, 7, 241, 188, 91);
+                fill_color(buffer, info, x, mark_y + down, 5, 7, NEON_CYAN.0, NEON_CYAN.1, NEON_CYAN.2);
+                fill_color(buffer, info, x + 30, mark_y + up, 5, 7, NEON_MAGENTA.0, NEON_MAGENTA.1, NEON_MAGENTA.2);
+                fill_color(buffer, info, x + 59, mark_y + down, 5, 7, NEON_CYAN.0, NEON_CYAN.1, NEON_CYAN.2);
+                fill_color(buffer, info, x + 87, mark_y + up, 5, 7, NEON_MAGENTA.0, NEON_MAGENTA.1, NEON_MAGENTA.2);
             }
         });
 
@@ -184,7 +166,6 @@ impl Console {
         self.print(theme);
         self.quiet = quiet;
     }
-
     pub fn set_quiet(&mut self, quiet: bool) {
         self.quiet = quiet;
     }

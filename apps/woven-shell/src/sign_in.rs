@@ -1,10 +1,44 @@
 use super::*;
 
-const ART_WIDTH: usize = 576;
-const ART_HEIGHT: usize = 324;
-const PALETTE_BYTES: usize = 256 * 3;
-const ART: &[u8; PALETTE_BYTES + ART_WIDTH * ART_HEIGHT] =
-    include_bytes!("../../../assets/wallpapers/sunset-576x324.indexed");
+const ART_WIDTH: usize = 1672;
+const ART_HEIGHT: usize = 941;
+const ART_STRIDE: usize = ART_WIDTH * 3;
+const ART_BYTES: usize = ART_STRIDE * ART_HEIGHT;
+const ART: &[u8] = include_bytes!("../../../assets/wallpapers/sunset-1672x941-rgb24.zlib");
+
+struct Artwork(UnsafeCell<[u8; ART_BYTES]>);
+
+// SAFETY: only shell main writes the buffer, once, before publishing its
+// immutable reference to the single-threaded renderer.
+unsafe impl Sync for Artwork {}
+
+static SUNSET: Artwork = Artwork(UnsafeCell::new([0; ART_BYTES]));
+static ARTWORK_CLAIMED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+pub(super) fn load_artwork() -> Option<&'static [u8]> {
+    if ARTWORK_CLAIMED.swap(true, Ordering::AcqRel) {
+        return None;
+    }
+    // SAFETY: this call owns the only mutable access. The buffer is never
+    // modified after the immutable reference is published.
+    let pixels = unsafe { &mut *SUNSET.0.get() };
+    let decoded = miniz_oxide::inflate::decompress_slice_iter_to_slice(
+        pixels,
+        core::iter::once(ART),
+        true,
+        false,
+    );
+    if decoded.ok() != Some(ART_BYTES) {
+        return None;
+    }
+    for row in pixels.as_chunks_mut::<ART_STRIDE>().0 {
+        for index in 3..row.len() {
+            row[index] = row[index].wrapping_add(row[index - 3]);
+        }
+    }
+    Some(pixels)
+}
+
 const INK: u32 = rgb(244, 249, 255);
 const MUTED: u32 = rgb(191, 216, 244);
 const FIELD: u32 = rgb(12, 32, 68);
@@ -45,9 +79,9 @@ fn center_text(canvas: &mut Canvas<'_>, area: Area, text: &str, ink: u32, size: 
     );
 }
 
-fn palette_color(row: usize, column: usize) -> u32 {
-    let index = ART[PALETTE_BYTES + row + column] as usize * 3;
-    rgb(ART[index], ART[index + 1], ART[index + 2])
+fn artwork_color(pixels: &[u8], row: usize, column: usize) -> u32 {
+    let index = (row + column) * 3;
+    rgb(pixels[index], pixels[index + 1], pixels[index + 2])
 }
 
 /// Native footer glyphs with 4×4 coverage sampling for smooth curved strokes.
@@ -106,10 +140,11 @@ fn bordered(canvas: &mut Canvas<'_>, area: Area, edge: u32, fill: u32) {
 }
 
 fn avatar(canvas: &mut Canvas<'_>, x: i32, y: i32, radius: i32, contrast: bool) {
-    let left = canvas.x().max(x - radius);
-    let top = canvas.y().max(y - radius);
-    let right = (canvas.x() + canvas.width() as i32).min(x + radius + 1);
-    let bottom = (canvas.y() + canvas.height() as i32).min(y + radius + 1);
+    let reach = if contrast { radius } else { radius + 10 };
+    let left = canvas.x().max(x - reach);
+    let top = canvas.y().max(y - reach);
+    let right = (canvas.x() + canvas.width() as i32).min(x + reach + 1);
+    let bottom = (canvas.y() + canvas.height() as i32).min(y + reach + 1);
     for py in top..bottom {
         for px in left..right {
             let dx = px - x;
@@ -117,6 +152,21 @@ fn avatar(canvas: &mut Canvas<'_>, x: i32, y: i32, radius: i32, contrast: bool) 
             let distance = dx * dx + dy * dy;
             let outer = ((radius * radius + radius / 2 - distance) * 255 / radius).clamp(0, 255);
             if outer == 0 {
+                let halo = ((reach * reach - distance) * 54
+                    / (reach * reach - (radius - 1) * (radius - 1)))
+                    .clamp(0, 54);
+                if !contrast && halo > 0 {
+                    canvas.blend_pixel(
+                        px,
+                        py,
+                        if dx > radius / 2 {
+                            rgb(255, 136, 40)
+                        } else {
+                            rgb(30, 135, 255)
+                        },
+                        halo as u8,
+                    );
+                }
                 continue;
             }
             let ring = if contrast {
@@ -212,13 +262,13 @@ impl Desktop {
     }
 
     fn login_action(&self, index: usize) -> Area {
-        let width = if self.width >= 700 { 110 } else { 44 };
+        let inset = if self.width >= 700 { 42 } else { 14 };
         let x = if index < 3 {
-            14 + index as i32 * (width + 6)
+            inset + index as i32 * 48
         } else {
-            self.width - 330
+            self.width - 268
         };
-        Area::new(x, self.height - 44, width, 36)
+        Area::new(x, self.height - 44, 40, 36)
     }
 
     fn login_volume(&self) -> Area {
@@ -242,6 +292,17 @@ impl Desktop {
             canvas.shade(|_, _| 0);
             return;
         }
+        let Some(pixels) = self.login_artwork else {
+            let bottom = self.height.max(1);
+            canvas.shade(|_, y| {
+                blend(
+                    rgb(29, 75, 144),
+                    rgb(6, 18, 57),
+                    ((y.max(0) * 255) / bottom).clamp(0, 255) as u8,
+                )
+            });
+            return;
+        };
         let width = self.width.max(1) as usize;
         let height = self.height.max(1) as usize;
         // Scale to fill and crop from the center, preserving the artwork's aspect ratio.
@@ -254,7 +315,7 @@ impl Desktop {
         let mut next_row = 0;
         let mut fraction_y = 0;
         // Fixed-point bilinear sampling keeps gradients and silhouettes from
-        // inheriting the hard edges of the small indexed texture.
+        // inheriting the hard edges of the source texture.
         let step_x = ((ART_WIDTH - 1) << 16) / scaled_width;
         let step_y = ((ART_HEIGHT - 1) << 16) / scaled_height;
         canvas.shade(|x, y| {
@@ -271,13 +332,13 @@ impl Desktop {
             let next = (column + 1).min(ART_WIDTH - 1);
             let fraction_x = (sample >> 8) as u8;
             let top = blend(
-                palette_color(row, next),
-                palette_color(row, column),
+                artwork_color(pixels, row, next),
+                artwork_color(pixels, row, column),
                 fraction_x,
             );
             let bottom = blend(
-                palette_color(next_row, next),
-                palette_color(next_row, column),
+                artwork_color(pixels, next_row, next),
+                artwork_color(pixels, next_row, column),
                 fraction_x,
             );
             let color = blend(bottom, top, fraction_y);
@@ -455,40 +516,15 @@ impl Desktop {
                 192,
             );
             if self.mode == LockMode::SignIn {
-                for (index, text) in [
-                    "Power",
-                    "Restart",
-                    if self.login_dimmed { "Bright" } else { "Dim" },
-                    "Contrast",
-                ]
-                .into_iter()
-                .enumerate()
-                {
+                for index in 0..4 {
                     let area = self.login_action(index);
-                    if index == 3 && self.width < 620 {
+                    if (index == 3 && self.width < 620) || visible.intersect(area).is_empty() {
                         continue;
                     }
-                    if visible.intersect(area).is_empty() {
-                        continue;
+                    if high_contrast() {
+                        bordered(canvas, area, INK, 0);
                     }
-                    bordered(
-                        canvas,
-                        area,
-                        if high_contrast() {
-                            INK
-                        } else {
-                            rgb(58, 108, 167)
-                        },
-                        FIELD,
-                    );
-                    if self.width >= 700 {
-                        let icon = Area::new(area.x + 6, area.y, 28, area.height);
-                        action_icon(canvas, icon, index, self.login_dimmed);
-                        let y = area.y + (area.height - libwoven::ui_line_height(BODY_SIZE)) / 2;
-                        draw_text(canvas, area.x + 40, y, text, INK, BODY_SIZE);
-                    } else {
-                        action_icon(canvas, area, index, self.login_dimmed);
-                    }
+                    action_icon(canvas, area, index, self.login_dimmed);
                 }
                 if self.width >= 620 {
                     let volume = self.login_volume();

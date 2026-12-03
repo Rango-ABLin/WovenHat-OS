@@ -1769,19 +1769,23 @@ bounded WSIZ/WRSZ handling is covered by the newer Settings resize section.
 ## WovenHat sign-in surface (2026-12-03)
 
 The shell draws the account picker, masked PIN input, submit button, and
-status footer as live controls over a bundled indexed sunset wallpaper.
-The indexed image needs no decoder or heap allocation during repaint.
-The PIN reveal is limited to pointer hold and ends on release, pointer
-exit, or a two-second timeout. Account selection and submission clear
-typed digits. Account-backed authentication still uses the kernel session
-API. PIN edits damage only the field, and the clock and system-status
-indicators update within the footer. The dim control changes wallpaper
-brightness locally. Contrast uses the existing high-contrast setting.
+status footer as live controls over the full-resolution 1672×941 artwork.
+The bundled texture stores 8-bit RGB channels with lossless compression.
+At startup the shell verifies the zlib checksum and exact output length,
+then reverses the per-row RGB prediction in one bounded process-owned
+buffer. Tiles sample the same immutable texture with bilinear filtering.
+The avatar uses antialiased coverage and a soft halo. The footer uses
+icon-only action targets. Contrast keeps an explicit outline around them.
 
-The lock-screen renderer filters the indexed wallpaper as it scales and
-uses coverage blending on the avatar ring and footer action glyphs. The
-sign-in surface opts into the proportional system face. Existing fixed-cell
-layout callers keep their original font metrics. Repeated points quantized to the same glyph pixel no longer consume the bounded contour budget.
+The PIN reveal ends on release, pointer exit, or a two-second timeout.
+Account selection and submission clear typed digits. Account-backed
+authentication uses the kernel session API. PIN edits damage only the
+field. Clock and status updates damage the footer. Dim changes wallpaper
+brightness, and Contrast uses the existing high-contrast setting.
+
+The sign-in surface uses the proportional system face. Other callers may
+continue using fixed-cell metrics. Repeated points quantized to the same
+glyph pixel do not consume the bounded contour budget.
 
 ## WovenStart launcher layout (2026-12-03)
 

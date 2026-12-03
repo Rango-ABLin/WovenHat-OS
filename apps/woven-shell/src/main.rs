@@ -857,6 +857,7 @@ struct Desktop {
     login_picker_open: bool,
     login_reveal_until: u64,
     login_dimmed: bool,
+    login_artwork: Option<&'static [u8]>,
     accounts: [Option<PublicAccount>; MAX_ACCOUNTS],
     /// The account chosen on the sign-in screen.
     chosen: usize,
@@ -957,6 +958,7 @@ impl Desktop {
         login_picker_open: false,
         login_reveal_until: 0,
         login_dimmed: false,
+        login_artwork: None,
         accounts: [None; MAX_ACCOUNTS],
         chosen: 0,
         session: None,
@@ -5898,6 +5900,12 @@ fn main(args: Args) -> ! {
     // general repaint() entry point this session chose not to instrument
     // internally (multiple early-return paths; measuring from outside a
     // single known-full-screen call avoided touching that control flow).
+    desktop.login_artwork = sign_in::load_artwork();
+    if desktop.login_artwork.is_some() {
+        log(&[b"woven-shell: full-color sign-in artwork loaded"]);
+    } else {
+        log(&[b"woven-shell: sign-in artwork decode failed"]);
+    }
     let recompose_start = libwoven::ticks();
     desktop.repaint(&mut painter, desktop.screen());
     let recompose_ticks = libwoven::ticks().saturating_sub(recompose_start);
