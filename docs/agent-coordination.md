@@ -12572,3 +12572,8 @@ Polished sign-in framebuffer verified at 1280x800. USB boot and sign-in prefligh
 
 ## Codex - full-color sign-in artwork
 Updating artwork sampling and sign-in composition. Reserving QEMU verification lane.
+Full-resolution 24-bit artwork verified losslessly against the original. 1280x800 QEMU captured 98408 distinct RGB values on 4 CPUs. USB boot and sign-in preflights passed on 1/2/4 CPUs; relocated Dim and restore passed by pointer on 2 CPUs. Host workspace tests and host/kernel/shell Clippy passed. Repaired signed coordinate operations and an unused constant in the committed boot console. Updated image opened in interactive QEMU. QEMU lane released.
+
+## Codex - latest neon boot image
+Building 4cf8a635 and reserving the QEMU verification lane.
+4cf8a635 passed the 4-CPU USB boot and sign-in preflight. The fresh image is running in interactive QEMU at sign-in. QEMU verification lane released.
