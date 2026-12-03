@@ -23,21 +23,21 @@ const MAX_TABS: usize = 8;
 const MAX_SURFACE_WIDTH: usize = 1024;
 const MAX_SURFACE_HEIGHT: usize = 768;
 
-const WIDTH: u32 = 960;
-const HEIGHT: u32 = 700;
+const WIDTH: u32 = 1024;
+const HEIGHT: u32 = 768;
 
 // ---- Colors ----
-const BG: u32 = rgb(16, 16, 24);
-const SIDEBAR_BG: u32 = rgb(22, 22, 34);
-const TOOLBAR_BG: u32 = rgb(26, 26, 40);
-const PANEL_BG: u32 = rgb(20, 20, 32);
-const STATUS_BG: u32 = rgb(18, 18, 28);
-const TAB_BG: u32 = rgb(30, 30, 44);
-const TAB_ACTIVE: u32 = rgb(38, 38, 56);
-const SELECTION: u32 = rgb(0, 90, 170);
-const HOVER_COLOR: u32 = rgb(40, 40, 60);
-const TEXT: u32 = rgb(240, 240, 250);
-const TEXT_DIM: u32 = rgb(130, 130, 155);
+const BG: u32 = rgb(14, 14, 22);
+const SIDEBAR_BG: u32 = rgb(20, 20, 32);
+const TOOLBAR_BG: u32 = rgb(24, 24, 38);
+const PANEL_BG: u32 = rgb(18, 18, 30);
+const STATUS_BG: u32 = rgb(16, 16, 26);
+const TAB_BG: u32 = rgb(28, 28, 42);
+const TAB_ACTIVE: u32 = rgb(36, 36, 54);
+const SELECTION: u32 = rgb(0, 80, 160);
+const HOVER_COLOR: u32 = rgb(38, 38, 58);
+const TEXT: u32 = rgb(245, 245, 255);
+const TEXT_DIM: u32 = rgb(120, 120, 145);
 const ACCENT: u32 = rgb(76, 190, 188);
 const FOLDER_COLOR: u32 = rgb(240, 200, 80);
 const FILE_COLOR: u32 = rgb(100, 170, 240);
@@ -50,9 +50,10 @@ const DOC_COLOR: u32 = rgb(230, 80, 80);
 const SUCCESS: u32 = rgb(80, 200, 120);
 const WARNING: u32 = rgb(230, 180, 50);
 const ERROR: u32 = rgb(230, 80, 80);
-const BORDER: u32 = rgb(50, 50, 70);
+const BORDER: u32 = rgb(45, 45, 65);
+const BORDER_LIGHT: u32 = rgb(65, 65, 90);
 const TRASH_COLOR: u32 = rgb(140, 140, 160);
-const CONTEXT_BG: u32 = rgb(40, 40, 58);
+const CONTEXT_BG: u32 = rgb(38, 38, 56);
 
 const THEME: Theme = Theme::DARK;
 
@@ -66,6 +67,10 @@ fn stroke_rect(canvas: &mut Canvas<'_>, x: i32, y: i32, width: usize, height: us
     canvas.fill_rect(x, y + height as i32 - 1, width, 1, color);
     canvas.fill_rect(x, y, 1, height, color);
     canvas.fill_rect(x + width as i32 - 1, y, 1, height, color);
+}
+
+fn fill_rounded(canvas: &mut Canvas<'_>, x: i32, y: i32, w: usize, h: usize, color: u32) {
+    canvas.fill_rect(x, y, w, h, color);
 }
 
 fn fail(code: u64) -> ! {
@@ -89,6 +94,9 @@ struct Tab {
     entry_count: usize,
     sort_mode: u8,
     view_mode: u8,
+    context_menu: bool,
+    context_x: i32,
+    context_y: i32,
     history: [[u8; MAX_PATH]; 16],
     history_len: [usize; 16],
     history_pos: usize,
@@ -101,7 +109,7 @@ impl Tab {
             path: [0; MAX_PATH], length: 0, first: 0, selected: usize::MAX,
             selected_is_dir: false, selected_name: [0; MAX_NAME], selected_name_len: 0,
             preview: [0; MAX_PREVIEW], preview_len: 0, filter: [0; 64], filter_len: 0,
-            entry_count: 0, sort_mode: 0, view_mode: 0,
+            entry_count: 0, sort_mode: 0, view_mode: 0, context_menu: false, context_x: 0, context_y: 0,
             history: [[0; MAX_PATH]; 16], history_len: [0; 16], history_pos: 0, history_count: 0,
         };
         tab.open(path);
@@ -372,7 +380,6 @@ fn move_selected(tab: &mut Tab, status: &mut &'static str) {
     let sl = tab.selected_name_len;
     dst_name[..sl].copy_from_slice(&tab.selected_name[..sl]);
     let loc = tab.location();
-    // Move requires destination; for now, move to parent
     let parent = if let Some(pos) = loc.rfind('/') { if pos == 0 { "/" } else { &loc[..pos] } } else { loc };
     let (dst_full, dst_fl) = path_join(parent, &dst_name[..sl]);
     if let Ok(dst) = core::str::from_utf8(&dst_full[..dst_fl]) {
@@ -495,7 +502,7 @@ fn draw_wex(canvas: &mut Canvas<'_>, pointer: Option<(u16, u16)>, pressed: bool,
     let search_x = w - 200;
     canvas.fill_rect(search_x, toolbar_y + 5, 180, 20, PANEL_BG);
     stroke_rect(canvas, search_x, toolbar_y + 5, 180, 20, BORDER);
-    canvas.draw_text_system(search_x + 6, toolbar_y + 9, "Search...", TEXT_DIM);
+    canvas.draw_text_system(search_x + 6, toolbar_y + 9, "Search files...", TEXT_DIM);
 
     // Sidebar
     let sidebar_w = 190i32;
@@ -833,11 +840,11 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                         b'1'..=b'8' => { let idx = (key - b'1') as usize; if idx < tab_count { active_tab = idx; } }
                         _ => {}
                     }
-                    // Update tab names from paths
+                    // Update tab names
                     for i in 0..tab_count {
                         let loc = tabs[i].location();
                         let len = loc.len().min(12);
-                        // Can't store &str easily; tab_names stays as placeholder
+                        // Can't store &str in array easily; tab_names stays as placeholder
                     }
                     let _ = render_wex!(&window, pointer, pointer_pressed, status, &tabs[active_tab], tab_count, active_tab, tab_names, dual_pane, filter, filter_len);
                 }
