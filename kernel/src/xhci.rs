@@ -2677,6 +2677,8 @@ pub fn start_input(driver: &'static str) -> Result<InputSummary, InitError> {
         controller.enumerate_inputs(1..=controller.max_ports);
         count_inputs(controller)
     };
+    #[cfg(not(feature = "qemu-test"))]
+    crate::storage::notify_usb_mounts();
     if let Some(vector) =
         (INPUT_VECTOR.load(Ordering::Acquire) != 0).then(|| INPUT_VECTOR.load(Ordering::Acquire))
     {
@@ -2949,6 +2951,8 @@ fn input_worker() -> ! {
             crate::task::exit_current_task();
         }
         let _ = crate::interrupts::take_pci_device_work(INPUT_VECTOR.load(Ordering::Acquire));
+        #[cfg(not(feature = "qemu-test"))]
+        let generation = usb_hotplug_generation();
         let mut reports = [(HidKind::Other, 0usize, [0u8; MAX_REPORT]); REPORTS_PER_PASS];
         let count = CONTROLLER.lock().as_mut().map_or(0, |controller| {
             let mut changed = [false; MAX_INPUTS];
@@ -2971,6 +2975,10 @@ fn input_worker() -> ! {
         let counter = HUB_POLL_COUNTER.fetch_add(1, Ordering::Relaxed);
         if counter.is_multiple_of(50) {
             let _ = CONTROLLER.lock().as_mut().map(|c| c.poll_hub_hotplug());
+        }
+        #[cfg(not(feature = "qemu-test"))]
+        if usb_hotplug_generation() != generation {
+            crate::storage::notify_usb_mounts();
         }
         for (kind, index, report) in reports[..count].iter().copied() {
             match kind {

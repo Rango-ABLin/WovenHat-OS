@@ -12454,3 +12454,7 @@ Late FAT32 attachment, Stage 13.18 and pointer reconnect passed at 1/2/4 CPUs in
 ## Codex - multiple USB storage devices
 Working on xHCI disk registry and stable root/logger handles. Reserving USB QEMU acceptance.
 Multiple-disk QEMU acceptance complete. Released the serialized QEMU lane. Per-disk mounts and native validation remain open.
+
+## Codex - per-drive USB mounts
+Working on read-only USB FAT32 mount paths and Files browsing.
+Reserved serialized QEMU lane for two FAT32 mount paths and second-drive removal.

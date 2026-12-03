@@ -259,7 +259,7 @@ pub fn classify_file_path(path: &str) -> FileScope {
         FileScope::System
     } else if path == "/tmp" || path.starts_with("/tmp/") {
         FileScope::Temporary
-    } else if path == "/mnt" || path.starts_with("/mnt/") {
+    } else if path == "/mnt" || path.starts_with("/mnt/") || path == "/usb" || path.starts_with("/usb/") {
         FileScope::Mounted
     } else if path == "/home" || path.starts_with("/home/") {
         FileScope::Home

@@ -1934,6 +1934,9 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         #[cfg(feature = "usb-boot-diagnostics")]
         let driver_log_start = serial::log_position();
         let driver_report = drivers::bring_up();
+        if let Err(error) = storage::start_usb_mounts() {
+            serial::write_line(format_args!("[USB MOUNT] worker unavailable: {error:?}"));
+        }
 
         #[cfg(feature = "usb-boot-diagnostics")]
         {

@@ -506,7 +506,7 @@ fn import_directory(
         let writable = writable_import && entry.attributes & READ_ONLY_ATTRIBUTE == 0;
         match vfs::create_disk_file_with_writable(path, entry.size as usize, writable) {
             Ok(()) => {
-                if metadata_paths.len() < crate::config::MAX_VFS_NODES {
+                if !usb_mount_path(vfs_prefix) && metadata_paths.len() < crate::config::MAX_VFS_NODES {
                     metadata_paths.push((alloc::string::String::from(path), entry.first_cluster));
                 }
                 mounted = mounted.saturating_add(1)
@@ -3631,11 +3631,116 @@ pub fn page_cache_stats() -> crate::page_cache::Stats {
     FILE_PAGES.lock().stats()
 }
 
+pub(crate) fn usb_mount_path(path: &str) -> bool {
+    path == "/usb" || path.starts_with("/usb/")
+}
+
+#[cfg(not(feature = "qemu-test"))]
+static USB_MOUNT_TASK: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(not(feature = "qemu-test"))]
+pub(crate) fn notify_usb_mounts() {
+    let id = USB_MOUNT_TASK.load(Ordering::Acquire);
+    if id != 0 {
+        let _ = crate::task::signal_event(crate::task::TaskId::from_u64(id));
+    }
+}
+
+#[cfg(not(feature = "qemu-test"))]
+pub(crate) fn start_usb_mounts() -> Result<(), crate::task::SpawnError> {
+    crate::task::spawn_io_service("usb-mounts", usb_mount_worker).map(|_| ())
+}
+
+#[cfg(not(feature = "qemu-test"))]
+fn usb_mount_worker() -> ! {
+    USB_MOUNT_TASK.store(crate::task::current_task_id().as_u64(), Ordering::Release);
+    let _ = vfs::mkdir("/usb");
+    let mut previous = [None; crate::xhci::MAX_USB_DISKS];
+    loop {
+        let current = crate::xhci::usb_disks();
+        for disk in previous.into_iter().flatten() {
+            if !current.contains(&Some(disk)) {
+                let path = alloc::format!("/usb/{}", disk.0);
+                let _ = vfs::unpublish_children(&path);
+                let _ = vfs::remove(&path);
+                crate::serial::write_line(format_args!("[USB MOUNT] {path} detached"));
+            }
+        }
+        for mut disk in current.into_iter().flatten() {
+            if previous.contains(&Some(disk)) {
+                continue;
+            }
+            let path = alloc::format!("/usb/{}", disk.0);
+            match mount_usb_fat32(&mut disk, &path) {
+                Ok(count) => crate::serial::write_line(format_args!(
+                    "[USB MOUNT] {path} read-only entries={count}"
+                )),
+                Err(_) => {
+                    let _ = vfs::unpublish_children(&path);
+                    let _ = vfs::remove(&path);
+                }
+            }
+        }
+        previous = current;
+        crate::task::wait_for_event();
+    }
+}
+
+#[cfg(not(feature = "qemu-test"))]
+fn mount_usb_fat32(
+    disk: &mut crate::xhci::UsbDisk,
+    path: &str,
+) -> Result<usize, fat32::Error> {
+    fn publish(
+        disk: &mut impl BlockDevice,
+        volume: fat32::Volume,
+        path: &str,
+    ) -> Result<usize, fat32::Error> {
+        vfs::mkdir(path).map_err(|_| fat32::Error::DirectoryFull)?;
+        import_directory(disk, volume, volume.root_cluster, path, 0, false)
+    }
+
+    with_usb_fat32(disk, |mut device, volume| publish(&mut device, volume, path))
+}
+
+#[cfg(not(feature = "qemu-test"))]
+fn with_usb_fat32<R>(
+    disk: &mut crate::xhci::UsbDisk,
+    operation: impl FnOnce(&mut dyn BlockDevice, fat32::Volume) -> Result<R, fat32::Error>,
+) -> Result<R, fat32::Error> {
+    if let Ok(volume) = fat32::mount(disk) {
+        return operation(disk, volume);
+    }
+    let mut candidates = gpt::fat_partitions(disk).unwrap_or_default();
+    if let Ok(Some(part)) = partition::find_fat32(disk) {
+        candidates.insert(0, part);
+    }
+    for part in candidates {
+        let Ok(mut view) = partition::PartitionDevice::new(&mut *disk, part) else {
+            continue;
+        };
+        if let Ok(volume) = fat32::mount(&mut view) {
+            return operation(&mut view, volume);
+        }
+    }
+    Err(fat32::Error::InvalidBootSector)
+}
+
 pub fn read_disk_file(
     path: &str,
     offset: usize,
     output: &mut [u8],
 ) -> Result<usize, crate::block::Error> {
+    #[cfg(not(feature = "qemu-test"))]
+    if let Some(path) = path.strip_prefix("/usb/") {
+        let (id, relative) = path.split_once('/').ok_or(crate::block::Error::InvalidBuffer)?;
+        let id = id.parse().map_err(|_| crate::block::Error::InvalidBuffer)?;
+        let mut disk = crate::xhci::UsbDisk(id);
+        return with_usb_fat32(&mut disk, |mut device, volume| {
+            read_volume_page(&mut device, volume, relative, offset, output)
+        })
+        .map_err(|_| crate::block::Error::DeviceFault);
+    }
     if !mnt_mounted() {
         return Err(crate::block::Error::DeviceFault);
     }

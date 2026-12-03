@@ -69,6 +69,78 @@ fn fail(code: u64) -> ! {
     libwoven::exit(code)
 }
 
+struct Navigation {
+    path: [u8; MAX_PATH],
+    length: usize,
+    first: usize,
+    preview: [u8; 64],
+    preview_len: usize,
+}
+
+impl Navigation {
+    fn new() -> Self {
+        let mut navigation = Self {
+            path: [0; MAX_PATH],
+            length: 0,
+            first: 0,
+            preview: [0; 64],
+            preview_len: 0,
+        };
+        navigation.open("/mnt");
+        navigation
+    }
+
+    fn location(&self) -> &str {
+        core::str::from_utf8(&self.path[..self.length]).unwrap_or("/mnt")
+    }
+
+    fn open(&mut self, path: &str) {
+        self.path[..path.len()].copy_from_slice(path.as_bytes());
+        self.length = path.len();
+        self.first = 0;
+        self.preview_len = 0;
+    }
+
+    fn up(&mut self) {
+        let parent_length = self
+            .location()
+            .strip_prefix("/usb/")
+            .and_then(|_| self.location().rfind('/'));
+        if let Some(length) = parent_length {
+            self.length = length;
+            self.first = 0;
+            self.preview_len = 0;
+        }
+    }
+
+    fn read_preview(&mut self, path: &str) -> bool {
+        self.preview_len = 0;
+        let Ok(file) = libwoven::open(path) else {
+            return false;
+        };
+        let result = libwoven::read(file, &mut self.preview);
+        let _ = libwoven::close(file);
+        let Ok(length) = result else {
+            return false;
+        };
+        self.preview_len = self.preview[..length]
+            .iter()
+            .position(|&byte| byte == b'\n' || byte == b'\r')
+            .unwrap_or(length);
+        true
+    }
+}
+
+const NAV_Y: i32 = 235;
+const NAV_WIDTH: usize = 76;
+const NAV_CONTROLS: [(i32, &str); 5] = [
+    (18, "Mounted"),
+    (100, "USB drives"),
+    (182, "Previous"),
+    (264, "Next"),
+    (346, "Up"),
+];
+
 struct FilesView<'a, 'b> {
     refresh: &'a Button<'b>,
     path: &'a TextField<MAX_PATH>,
@@ -77,6 +149,7 @@ struct FilesView<'a, 'b> {
     rename: &'a Button<'b>,
     status: &'a str,
     selected: usize,
+    navigation: &'a Navigation,
 }
 
 fn draw_files(
@@ -86,9 +159,6 @@ fn draw_files(
     refresh_count: u32,
     view: &FilesView<'_, '_>,
 ) {
-    // First modernization slice: a consistent app header, navigation rail,
-    // content area and status bar. Navigation is deliberately visual only;
-    // directory operations remain read-only and scoped to /mnt.
     canvas.fill_rect(0, 0, canvas.width(), canvas.height(), BACKGROUND);
     canvas.fill_rect(0, 0, canvas.width(), 46, THEME.surface);
     canvas.fill_rect(0, 45, canvas.width(), 1, THEME.accent);
@@ -103,20 +173,26 @@ fn draw_files(
     canvas.draw_text_system(18, 94, "Mounted files", THEME.text);
     canvas.draw_text_system(14, 128, "Read-only", THEME.disabled);
 
-    canvas.draw_text_system(PANEL_X, 57, "Location: /mnt", THEME.text);
     canvas.fill_rect(PANEL_X, PANEL_Y, PANEL_WIDTH, PANEL_HEIGHT, THEME.surface);
-    stroke_rect(canvas, PANEL_X, PANEL_Y, PANEL_WIDTH, PANEL_HEIGHT, THEME.disabled);
+    stroke_rect(
+        canvas,
+        PANEL_X,
+        PANEL_Y,
+        PANEL_WIDTH,
+        PANEL_HEIGHT,
+        THEME.disabled,
+    );
     canvas.fill_rect(PANEL_X + 1, PANEL_Y + 1, PANEL_WIDTH - 2, 22, BACKGROUND);
     Label::new(Frame::new(PANEL_X + 9, PANEL_Y + 6, 180, 16), "Name").draw(canvas, THEME);
     canvas.draw_text_system(PANEL_X + 220, PANEL_Y + 6, "Type", THEME.text);
 
     let mut name = [0u8; libwoven::MAX_NAME];
     let mut shown = 0usize;
-    for index in 0..MAX_ENTRIES {
+    for index in view.navigation.first..MAX_ENTRIES {
         if shown >= MAX_ROWS {
             break;
         }
-        match libwoven::read_dir("/mnt", index, &mut name) {
+        match libwoven::read_dir(view.navigation.location(), index, &mut name) {
             Ok((length, directory)) => {
                 let mut line = [0u8; libwoven::MAX_NAME + 1];
                 let text_length = length.min(libwoven::MAX_NAME);
@@ -128,7 +204,13 @@ fn draw_files(
                 let text = core::str::from_utf8(&line[..shown_length]).unwrap_or("?");
                 let row_y = PANEL_Y + 6 + (shown as i32 + 1) * LINE_HEIGHT;
                 if shown == view.selected {
-                    canvas.fill_rect(PANEL_X + 4, row_y - 1, 180, LINE_HEIGHT as usize, THEME.accent);
+                    canvas.fill_rect(
+                        PANEL_X + 4,
+                        row_y - 1,
+                        180,
+                        LINE_HEIGHT as usize,
+                        THEME.accent,
+                    );
                 }
                 canvas.draw_text_system(PANEL_X + 6, row_y, text, THEME.text);
                 shown += 1;
@@ -137,13 +219,32 @@ fn draw_files(
         }
     }
     if shown == 0 {
-        canvas.draw_text_system(PANEL_X + 9, PANEL_Y + 35, "No entries available", THEME.text);
+        canvas.draw_text_system(
+            PANEL_X + 9,
+            PANEL_Y + 35,
+            "No entries available",
+            THEME.text,
+        );
     }
     canvas.draw_text_system(PANEL_X + 6, PANEL_Y + 130, view.status, THEME.accent);
-    view.path.draw(canvas, THEME);
-    view.new.draw(canvas, THEME);
-    view.delete.draw(canvas, THEME);
-    view.rename.draw(canvas, THEME);
+    if view.navigation.location() == "/mnt" {
+        view.path.draw(canvas, THEME);
+        view.new.draw(canvas, THEME);
+        view.delete.draw(canvas, THEME);
+        view.rename.draw(canvas, THEME);
+    } else if view.navigation.preview_len != 0 {
+        let bytes = &view.navigation.preview[..view.navigation.preview_len];
+        let preview = core::str::from_utf8(bytes)
+            .ok()
+            .filter(|text| !text.chars().any(char::is_control))
+            .unwrap_or("Binary file or non-UTF-8 preview");
+        canvas.draw_text_system(18, 166, preview, THEME.text);
+    }
+    canvas.draw_text_system(18, 215, view.navigation.location(), THEME.text);
+    for (x, label) in NAV_CONTROLS {
+        canvas.fill_rect(x, NAV_Y, NAV_WIDTH, 18, THEME.surface);
+        canvas.draw_text_system(x + 4, NAV_Y + 4, label, THEME.text);
+    }
     let mut digits = [0; 10];
     let count = libwoven::format_u64(u64::from(refresh_count), &mut digits);
     canvas.draw_text_system(174, BUTTON_Y + 5, "Refreshes:", THEME.disabled);
@@ -182,7 +283,7 @@ fn render(
 }
 
 macro_rules! render_files {
-    ($window:expr, $pointer:expr, $pressed:expr, $count:expr, $refresh:expr, $path:expr, $new:expr, $delete:expr, $rename:expr, $status:expr, $selected:expr) => {{
+    ($window:expr, $pointer:expr, $pressed:expr, $count:expr, $refresh:expr, $path:expr, $new:expr, $delete:expr, $rename:expr, $status:expr, $selected:expr, $navigation:expr) => {{
         let view = FilesView {
             refresh: $refresh,
             path: $path,
@@ -191,6 +292,7 @@ macro_rules! render_files {
             rename: $rename,
             status: $status,
             selected: $selected,
+            navigation: $navigation,
         };
         render($window, $pointer, $pressed, $count, &view)
     }};
@@ -268,19 +370,43 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
         "New",
     );
     let mut delete_button = Button::new(
-        Frame::new(PATH_X + 76, ACTION_Y, ACTION_WIDTH as i32, BUTTON_HEIGHT as i32),
+        Frame::new(
+            PATH_X + 76,
+            ACTION_Y,
+            ACTION_WIDTH as i32,
+            BUTTON_HEIGHT as i32,
+        ),
         "Delete",
     );
     let mut rename_button = Button::new(
-        Frame::new(PATH_X + 152, ACTION_Y, ACTION_WIDTH as i32, BUTTON_HEIGHT as i32),
+        Frame::new(
+            PATH_X + 152,
+            ACTION_Y,
+            ACTION_WIDTH as i32,
+            BUTTON_HEIGHT as i32,
+        ),
         "Rename",
     );
     let mut status = "Select a row, then edit the path";
     let mut selected = usize::MAX;
+    let mut navigation = Navigation::new();
     let mut selected_path = [0u8; MAX_PATH];
     let mut selected_len = 0usize;
 
-    if !render_files!(&window, None, false, 0, &refresh_button, &path, &new_button, &delete_button, &rename_button, status, selected) {
+    if !render_files!(
+        &window,
+        None,
+        false,
+        0,
+        &refresh_button,
+        &path,
+        &new_button,
+        &delete_button,
+        &rename_button,
+        status,
+        selected,
+        &navigation
+    ) {
         fail(4);
     }
 
@@ -321,17 +447,45 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                 refresh_button.cancel_pointer();
                 pointer_pressed = false;
                 let _ = libwoven::print("WovenFiles: pointer cancelled\n");
-                if !render_files!(&window, pointer, pointer_pressed, refresh_count, &refresh_button, &path, &new_button, &delete_button, &rename_button, status, selected) {
+                if !render_files!(
+                    &window,
+                    pointer,
+                    pointer_pressed,
+                    refresh_count,
+                    &refresh_button,
+                    &path,
+                    &new_button,
+                    &delete_button,
+                    &rename_button,
+                    status,
+                    selected,
+                    &navigation
+                ) {
                     fail(8)
                 }
                 continue;
             }
             if message.get(..4) == Some(&b"WSIZ"[..]) && length == 8 {
-                let width = u32::from(u16::from_le_bytes([message[4], message[5]])).min(MAX_SURFACE_WIDTH as u32);
-                let height = u32::from(u16::from_le_bytes([message[6], message[7]])).min(MAX_SURFACE_HEIGHT as u32);
+                let width = u32::from(u16::from_le_bytes([message[4], message[5]]))
+                    .min(MAX_SURFACE_WIDTH as u32);
+                let height = u32::from(u16::from_le_bytes([message[6], message[7]]))
+                    .min(MAX_SURFACE_HEIGHT as u32);
                 if let Ok(resized) = GraphicsSurface::create(width, height) {
                     if resized.share_with(shell).is_ok() && send_resize(&resized, shell) {
-                        if render_files!(&resized, pointer, pointer_pressed, refresh_count, &refresh_button, &path, &new_button, &delete_button, &rename_button, status, selected) {
+                        if render_files!(
+                            &resized,
+                            pointer,
+                            pointer_pressed,
+                            refresh_count,
+                            &refresh_button,
+                            &path,
+                            &new_button,
+                            &delete_button,
+                            &rename_button,
+                            status,
+                            selected,
+                            &navigation
+                        ) {
                             let previous = core::mem::replace(&mut window, resized);
                             drop(previous);
                             let _ = libwoven::print("WovenFiles: window resized\n");
@@ -350,7 +504,20 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
             {
                 refresh_button.focused = true;
                 refresh_count = refresh_count.saturating_add(1);
-                if !render_files!(&window, pointer, pointer_pressed, refresh_count, &refresh_button, &path, &new_button, &delete_button, &rename_button, status, selected) {
+                if !render_files!(
+                    &window,
+                    pointer,
+                    pointer_pressed,
+                    refresh_count,
+                    &refresh_button,
+                    &path,
+                    &new_button,
+                    &delete_button,
+                    &rename_button,
+                    status,
+                    selected,
+                    &navigation
+                ) {
                     fail(8)
                 }
                 let _ = libwoven::print("WovenFiles: keyboard refreshed\n");
@@ -363,7 +530,20 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                 delete_button.pointer_move(i32::from(local_x), i32::from(local_y));
                 rename_button.pointer_move(i32::from(local_x), i32::from(local_y));
                 path.pointer(i32::from(local_x), i32::from(local_y), false);
-                if !render_files!(&window, pointer, pointer_pressed, refresh_count, &refresh_button, &path, &new_button, &delete_button, &rename_button, status, selected) {
+                if !render_files!(
+                    &window,
+                    pointer,
+                    pointer_pressed,
+                    refresh_count,
+                    &refresh_button,
+                    &path,
+                    &new_button,
+                    &delete_button,
+                    &rename_button,
+                    status,
+                    selected,
+                    &navigation
+                ) {
                     fail(8)
                 }
                 let _ = libwoven::print("WovenFiles: pointer updated\n");
@@ -377,52 +557,159 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                     let _ = libwoven::print("WovenFiles: pointer refreshed\n");
                 }
                 let _ = path.pointer(i32::from(local_x), i32::from(local_y), pointer_pressed);
-                // Row hit test: selecting a row fills the path field with its
-                // `/mnt/<name>` path so Delete/Rename act on that entry.
-                if i32::from(local_x) < PANEL_X + 190 {
-                    let row = (i32::from(local_y) - (PANEL_Y + 6 + LINE_HEIGHT)) / LINE_HEIGHT;
-                    if row >= 0 && (row as usize) < MAX_ROWS {
-                        let index = row as usize;
+                let x = i32::from(local_x);
+                let y = i32::from(local_y);
+                if pointer_pressed && (NAV_Y..NAV_Y + 18).contains(&y) {
+                    if let Some(index) = NAV_CONTROLS
+                        .iter()
+                        .position(|(start, _)| (*start..*start + NAV_WIDTH as i32).contains(&x))
+                    {
+                        match index {
+                            0 => navigation.open("/mnt"),
+                            1 => {
+                                navigation.open("/usb");
+                                let _ = libwoven::print("WovenFiles: USB drives opened\n");
+                            }
+                            2 => navigation.first = navigation.first.saturating_sub(MAX_ROWS),
+                            3 => {
+                                let next = navigation.first + MAX_ROWS;
+                                let mut name = [0u8; libwoven::MAX_NAME];
+                                if next < MAX_ENTRIES
+                                    && libwoven::read_dir(navigation.location(), next, &mut name)
+                                        .is_ok()
+                                {
+                                    navigation.first = next;
+                                }
+                            }
+                            4 => navigation.up(),
+                            _ => {}
+                        }
+                        selected = usize::MAX;
+                        selected_len = 0;
+                        navigation.preview_len = 0;
+                        status = "";
+                    }
+                } else if pointer_pressed && (PANEL_X..PANEL_X + 190).contains(&x) {
+                    let first_y = PANEL_Y + 6 + LINE_HEIGHT;
+                    if (first_y..first_y + MAX_ROWS as i32 * LINE_HEIGHT).contains(&y) {
+                        let index = navigation.first + ((y - first_y) / LINE_HEIGHT) as usize;
                         let mut name = [0u8; libwoven::MAX_NAME];
-                        if let Ok((length, _)) = libwoven::read_dir("/mnt", index, &mut name) {
+                        let location = navigation.location();
+                        if let Ok((length, directory)) =
+                            libwoven::read_dir(location, index, &mut name)
+                        {
                             let mut full = [0u8; MAX_PATH];
-                            full[..5].copy_from_slice(b"/mnt/");
-                            let length = length.min(libwoven::MAX_NAME).min(MAX_PATH - 5);
-                            full[5..5 + length].copy_from_slice(&name[..length]);
-                            if let Ok(text) = core::str::from_utf8(&full[..5 + length]) {
-                                let _ = path.set_text(text);
-                                selected = index;
-                                selected_path[..5 + length].copy_from_slice(&full[..5 + length]);
-                                selected_len = 5 + length;
-                                status = "Entry selected";
+                            let base = location.len();
+                            if base + 1 + length <= full.len() && length <= name.len() {
+                                full[..base].copy_from_slice(location.as_bytes());
+                                full[base] = b'/';
+                                let end = base + 1 + length;
+                                full[base + 1..end].copy_from_slice(&name[..length]);
+                                if let Ok(text) = core::str::from_utf8(&full[..end]) {
+                                    if directory && text.starts_with("/usb/") {
+                                        navigation.open(text);
+                                        selected = usize::MAX;
+                                        selected_len = 0;
+                                        status = "Read-only USB volume";
+                                        let _ =
+                                            libwoven::print("WovenFiles: USB directory opened\n");
+                                    } else if text.starts_with("/usb/") {
+                                        selected = index;
+                                        status = if navigation.read_preview(text) {
+                                            let _ = libwoven::print("WovenFiles: USB file read\n");
+                                            "Read-only preview"
+                                        } else {
+                                            "Cannot read file"
+                                        };
+                                    } else {
+                                        let _ = path.set_text(text);
+                                        selected = index;
+                                        selected_path[..end].copy_from_slice(&full[..end]);
+                                        selected_len = end;
+                                        status = "Entry selected";
+                                    }
+                                }
                             }
                         }
                     }
                 }
-                if new_button.pointer(i32::from(local_x), i32::from(local_y), pointer_pressed) {
+                if navigation.location() == "/mnt"
+                    && new_button.pointer(i32::from(local_x), i32::from(local_y), pointer_pressed)
+                {
                     apply(&mut status, path.as_str(), Operation::Mkdir);
                 }
-                if delete_button.pointer(i32::from(local_x), i32::from(local_y), pointer_pressed) {
+                if navigation.location() == "/mnt"
+                    && delete_button.pointer(
+                        i32::from(local_x),
+                        i32::from(local_y),
+                        pointer_pressed,
+                    )
+                {
                     apply(&mut status, path.as_str(), Operation::Unlink);
                 }
-                if rename_button.pointer(i32::from(local_x), i32::from(local_y), pointer_pressed) {
+                if navigation.location() == "/mnt"
+                    && rename_button.pointer(
+                        i32::from(local_x),
+                        i32::from(local_y),
+                        pointer_pressed,
+                    )
+                {
                     let old = core::str::from_utf8(&selected_path[..selected_len]).unwrap_or("");
                     apply_rename(&mut status, old, path.as_str());
                 }
-                if !render_files!(&window, pointer, pointer_pressed, refresh_count, &refresh_button, &path, &new_button, &delete_button, &rename_button, status, selected) {
+                if !render_files!(
+                    &window,
+                    pointer,
+                    pointer_pressed,
+                    refresh_count,
+                    &refresh_button,
+                    &path,
+                    &new_button,
+                    &delete_button,
+                    &rename_button,
+                    status,
+                    selected,
+                    &navigation
+                ) {
                     fail(8)
                 }
                 let _ = libwoven::print("WovenFiles: pointer updated\n");
             } else if message.get(..4) == Some(&b"WKEY"[..]) && length >= 5 && message[4] == 2 {
                 if path.focused && path.handle(InputEvent::Key(Key::Backspace)) {
-                    let _ = render_files!(&window, pointer, pointer_pressed, refresh_count, &refresh_button, &path, &new_button, &delete_button, &rename_button, status, selected);
+                    let _ = render_files!(
+                        &window,
+                        pointer,
+                        pointer_pressed,
+                        refresh_count,
+                        &refresh_button,
+                        &path,
+                        &new_button,
+                        &delete_button,
+                        &rename_button,
+                        status,
+                        selected,
+                        &navigation
+                    );
                 }
             } else if length == 1
                 && message[0].is_ascii_graphic()
                 && path.focused
                 && path.handle(InputEvent::Key(Key::Char(message[0] as char)))
             {
-                let _ = render_files!(&window, pointer, pointer_pressed, refresh_count, &refresh_button, &path, &new_button, &delete_button, &rename_button, status, selected);
+                let _ = render_files!(
+                    &window,
+                    pointer,
+                    pointer_pressed,
+                    refresh_count,
+                    &refresh_button,
+                    &path,
+                    &new_button,
+                    &delete_button,
+                    &rename_button,
+                    status,
+                    selected,
+                    &navigation
+                );
             }
         }
     }

@@ -169,6 +169,7 @@ def main():
     parser.add_argument('--usb-boot-diagnostics', action='store_true')
     parser.add_argument('--late-usb-storage', action='store_true',
                         help='attach a read-only USB disk after boot on an empty controller')
+    parser.add_argument('--check-usb-browser', action='store_true')
     parser.add_argument('--usb-boot-preflight', action='store_true',
                         help='verify USB boot and demo sign-in through the first desktop frame')
     parser.add_argument('--supervisor-test', action='store_true',
@@ -178,6 +179,8 @@ def main():
     parser.add_argument('--phase-d-splash-test', action='store_true',
                         help='capture and verify splash-to-desktop framebuffer ownership')
     args = parser.parse_args()
+    if args.check_usb_browser and not args.late_usb_storage:
+        parser.error('--check-usb-browser requires --late-usb-storage')
     if args.late_usb_storage and (not args.usb_boot_preflight or args.usb_boot):
         parser.error('--late-usb-storage requires --usb-boot-preflight and a separate boot disk')
     if args.usb_boot_preflight:
@@ -297,6 +300,13 @@ def main():
         fixture['foreign_fat32'](second)
         with second.open('r+b') as disk:
             disk.truncate(80000 * 512)
+            data = b'USB disk two payload!\n'
+            assert len(data) == len(fixture['CONTENT'])
+            original = second.read_bytes().find(fixture['CONTENT'])
+            if original < 0:
+                raise RuntimeError('Second USB fixture file data is missing')
+            disk.seek(original)
+            disk.write(data)
         boot_devices += ['-device', 'qemu-xhci,id=external-xhci',
                          '-drive', f'if=none,id=external,format=raw,readonly=on,file={external}',
                          '-drive', f'if=none,id=external-second,format=raw,readonly=on,file={second}']
@@ -484,7 +494,7 @@ def main():
                     mounted = '[FS] FAT32/WovenFS mounted at /mnt from xhci0; imported 1 entries'
                     while True:
                         evidence = serial.read_text(errors='replace')
-                        if '[USB] re-enumerated on port ' in evidence and mounted in evidence:
+                        if mounted in evidence and '[USB MOUNT] /usb/1 read-only entries=1' in evidence:
                             break
                         if process.poll() is not None or time.monotonic() > deadline:
                             raise RuntimeError(f'USB hotplug or FAT32 mount was not observed; evidence: {out}')
@@ -497,17 +507,10 @@ def main():
                             r'mass storage on port (\d+): 80000 blocks of 512 bytes \(disk 2\)',
                             serial.read_text(errors='replace'),
                         )
-                        if second_disk:
+                        if second_disk and '[USB MOUNT] /usb/2 read-only entries=1' in serial.read_text(errors='replace'):
                             break
                         if process.poll() is not None or time.monotonic() > deadline:
                             raise RuntimeError(f'Second USB disk was not enumerated; evidence: {out}')
-                        time.sleep(0.1)
-                    execute('device_del', {'id': 'external-stick-second'})
-                    disconnect = f'[USB] disconnected on port {second_disk[1]}\n'
-                    deadline = time.monotonic() + 30
-                    while disconnect not in serial.read_text(errors='replace'):
-                        if process.poll() is not None or time.monotonic() > deadline:
-                            raise RuntimeError(f'Second USB disk removal was not observed; evidence: {out}')
                         time.sleep(0.1)
                 if args.system_apps:
                     # The desktop session holds the keyboard (Stage 20.15):
@@ -554,6 +557,53 @@ def main():
                     except ValueError as error:
                         raise RuntimeError(f'Invalid pre-F12 desktop framebuffer: {error}') from error
                     print(f'Normal desktop first-frame evidence: {frame_width}x{frame_height}', flush=True)
+                    if args.check_usb_browser:
+                        def wait_usb_marker(marker):
+                            deadline = time.monotonic() + 25
+                            while marker not in serial.read_text(errors='replace'):
+                                if process.poll() is not None or time.monotonic() > deadline:
+                                    raise RuntimeError(f'Missing {marker}; evidence: {out}')
+                                time.sleep(0.1)
+
+                        def keypress(key):
+                            execute('send-key', {'keys': [{'type': 'qcode', 'data': key}],
+                                                 'hold-time': 40})
+                            time.sleep(0.15)
+
+                        def move_pointer(dx, dy):
+                            execute('input-send-event', {'events': [
+                                {'type': 'rel', 'data': {'axis': 'x', 'value': dx}},
+                                {'type': 'rel', 'data': {'axis': 'y', 'value': dy}},
+                            ]})
+                            time.sleep(0.35)
+
+                        def click():
+                            for down in (True, False):
+                                execute('input-send-event', {'events': [
+                                    {'type': 'btn', 'data': {'button': 'left', 'down': down}},
+                                ]})
+                                time.sleep(0.2)
+
+                        keypress('f1')
+                        time.sleep(1)
+                        for key in ('f', 'i', 'l', 'e', 's', 'ret'):
+                            keypress(key)
+                            time.sleep(0.35)
+                        wait_usb_marker('woven-shell: window opened: Files')
+                        time.sleep(1)
+                        move_pointer(-125, 84)
+                        click()
+                        wait_usb_marker('WovenFiles: USB drives opened')
+                        move_pointer(-115, -106)
+                        move_pointer(0, -96)
+                        click()
+                        wait_usb_marker('WovenFiles: USB directory opened')
+                        time.sleep(1)
+                        move_pointer(0, -10)
+                        click()
+                        wait_usb_marker('WovenFiles: USB file read')
+                        time.sleep(2)
+                        execute('screendump', {'filename': str(out / 'usb-files.ppm')})
                     if not args.usb_boot_preflight:
                         execute('send-key', {'keys': [{'type': 'qcode', 'data': 'f12'}], 'hold-time': 40})
                         deadline = time.monotonic() + 30
@@ -595,6 +645,17 @@ def main():
                             validate_desktop_frame(restored)
                         except ValueError as error:
                             raise RuntimeError(f'Invalid restored desktop framebuffer: {error}') from error
+                if args.late_usb_storage:
+                    execute('device_del', {'id': 'external-stick-second'})
+                    disconnect = f'[USB] disconnected on port {second_disk[1]}\n'
+                    deadline = time.monotonic() + 30
+                    while True:
+                        evidence = serial.read_text(errors='replace')
+                        if disconnect in evidence and '[USB MOUNT] /usb/2 detached' in evidence:
+                            break
+                        if process.poll() is not None or time.monotonic() > deadline:
+                            raise RuntimeError(f'Second USB disk removal was not observed; evidence: {out}')
+                        time.sleep(0.1)
                 # Check the complete serial trace, not just the positive marker
                 # that ended the polling loop. A panic after boot is a failure.
                 evidence = serial.read_text(errors='replace')
