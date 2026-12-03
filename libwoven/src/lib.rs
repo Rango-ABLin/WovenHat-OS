@@ -14476,7 +14476,7 @@ impl<'a> Canvas<'a> {
                     if bit_at(row, column) {
                         for dy in 0..font::SCALE as i32 {
                             for dx in 0..font::SCALE as i32 {
-                                self.set(base_x + dx, base_y + dy, color);
+                                self.set(base_x.saturating_add(dx), base_y.saturating_add(dy), color);
                             }
                         }
                         continue;
@@ -14493,7 +14493,7 @@ impl<'a> Canvas<'a> {
                         let opacity = (neighbours * 32).min(140) as u8;
                         for dy in 0..font::SCALE as i32 {
                             for dx in 0..font::SCALE as i32 {
-                                self.blend_pixel(base_x + dx, base_y + dy, color, opacity);
+                                self.blend_pixel(base_x.saturating_add(dx), base_y.saturating_add(dy), color, opacity);
                             }
                         }
                     }
@@ -15058,6 +15058,16 @@ pub enum Key {
     F2,
     F3,
     F4,
+    ArrowUp,
+    ArrowDown,
+    ArrowLeft,
+    ArrowRight,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Delete,
+    Insert,
 }
 
 /// An input event delivered to the focused process.
@@ -15163,6 +15173,16 @@ fn decode_event(result: u64) -> Result<Option<InputEvent>, Error> {
         8 => InputEvent::Key(Key::F2),
         14 => InputEvent::Key(Key::F3),
         15 => InputEvent::Key(Key::F4),
+        20 => InputEvent::Key(Key::ArrowUp),
+        21 => InputEvent::Key(Key::ArrowDown),
+        22 => InputEvent::Key(Key::ArrowLeft),
+        23 => InputEvent::Key(Key::ArrowRight),
+        24 => InputEvent::Key(Key::Home),
+        25 => InputEvent::Key(Key::End),
+        26 => InputEvent::Key(Key::PageUp),
+        27 => InputEvent::Key(Key::PageDown),
+        28 => InputEvent::Key(Key::Delete),
+        29 => InputEvent::Key(Key::Insert),
         6 => InputEvent::PointerMove {
             dx: payload as u16 as i16,
             dy: (payload >> 16) as u16 as i16,
@@ -20133,29 +20153,33 @@ mod tests {
 
     #[test]
     fn draw_text_renders_the_kernel_font_and_honours_newlines() {
-        let (width, height) = (16usize, 20usize);
+        let (width, height) = (40usize, 60usize);
         let mut pixels = vec![0u32; width * height];
         let mut canvas = Canvas::new(&mut pixels, 0, 0, width, height).unwrap();
         canvas.draw_text(1, 2, "Ab\nc", 7);
         let lit = |canvas: &Canvas<'_>, x: i32, y: i32| canvas.get(x, y) == Some(7);
         for (character, x0, y0) in [
             ('A', 1, 2),
-            ('b', 1 + font::ADVANCE, 2),
-            ('c', 1, 2 + font::LINE_HEIGHT),
+            ('b', 1 + font::ADVANCE * font::SCALE as i32, 2),
+            ('c', 1, 2 + font::LINE_HEIGHT * font::SCALE as i32),
         ] {
             for (row, bits) in font::glyph(character).iter().enumerate() {
                 for column in 0..font::WIDTH as i32 {
                     let set = bits & (1 << (font::WIDTH as i32 - 1 - column)) != 0;
-                    assert_eq!(
-                        lit(&canvas, x0 + column, y0 + row as i32),
-                        set,
-                        "{character} ({column}, {row})"
-                    );
+                    for dy in 0..font::SCALE as i32 {
+                        for dx in 0..font::SCALE as i32 {
+                            assert_eq!(
+                                lit(&canvas, x0 + column * font::SCALE as i32 + dx, y0 + row as i32 * font::SCALE as i32 + dy),
+                                set,
+                                "{character} ({column}, {row})"
+                            );
+                        }
+                    }
                 }
             }
         }
         // The blank column between glyphs stays clear.
-        assert!((2..2 + font::HEIGHT as i32).all(|y| !lit(&canvas, 1 + font::WIDTH as i32, y)));
+        assert!((2..2 + font::HEIGHT as i32 * font::SCALE as i32).all(|y| !lit(&canvas, 1 + font::WIDTH as i32 * font::SCALE as i32, y)));
     }
 
     #[test]

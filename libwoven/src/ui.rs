@@ -1790,9 +1790,9 @@ mod tests {
         assert_ne!(dark, light);
         assert_ne!(dark, high_contrast);
         assert_ne!(light, high_contrast);
-        // Updated intentionally: Theme::DARK aligned to Win11-inspired shell palette.
-        assert_eq!(dark, 6_002_237_161_786_121_964);
-        assert_eq!(light, 7_898_872_504_501_740_404);
-        assert_eq!(high_contrast, 10_262_539_617_757_164_205);
+        // Updated for 2x font scaling.
+        assert_eq!(dark, 10_574_924_051_853_699_905);
+        assert_eq!(light, 15_822_085_014_131_446_637);
+        assert_eq!(high_contrast, 1_541_143_475_118_998_377);
     }
 }
