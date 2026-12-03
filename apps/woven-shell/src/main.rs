@@ -2889,10 +2889,33 @@ impl Desktop {
     fn draw_qs_footer_button(&self, canvas: &mut Canvas<'_>, area: Area, label: &str) {
         fill_rounded(canvas, area, 6, blend(theme_stroke(), theme_panel(), 20));
         outline(canvas, area, blend(theme_stroke(), theme_panel(), 34));
-        let tw = font::text_width(label) as i32;
-        let tx = area.x + (area.width - tw).max(0) / 2;
-        let ty = area.y + (area.height - font::LINE_HEIGHT).max(0) / 2;
-        canvas.draw_text_system(tx, ty, label, theme_text());
+        // Draw icon instead of text for power/restart/lock
+        let cx = area.x + area.width / 2;
+        let cy = area.y + area.height / 2;
+        if label == "Power" {
+            // Power icon: circle with gap at top
+            fill_rounded(canvas, Area::new(cx - 4, cy - 6, 8, 8), 4, theme_text());
+            canvas.fill_rect(cx - 1, cy - 8, 2, 6, theme_text());
+        } else if label == "Restart" {
+            // Restart icon: circular arrow
+            fill_rounded(canvas, Area::new(cx - 5, cy - 5, 10, 10), 5, theme_text());
+            fill_rounded(canvas, Area::new(cx - 3, cy - 3, 6, 6), 3, blend(theme_stroke(), theme_panel(), 20));
+            canvas.fill_rect(cx + 2, cy - 6, 3, 3, theme_text());
+        } else if label == "Lock" {
+            // Lock icon: padlock
+            fill_rounded(canvas, Area::new(cx - 4, cy - 2, 8, 6), 2, theme_text());
+            fill_rounded(canvas, Area::new(cx - 3, cy - 6, 6, 4), 3, theme_text());
+            canvas.fill_rect(cx - 1, cy, 2, 2, blend(theme_stroke(), theme_panel(), 20));
+        } else if label == "Settings" {
+            // Gear icon
+            fill_rounded(canvas, Area::new(cx - 5, cy - 5, 10, 10), 5, theme_text());
+            fill_rounded(canvas, Area::new(cx - 2, cy - 2, 4, 4), 2, blend(theme_stroke(), theme_panel(), 20));
+        } else {
+            let tw = font::text_width(label) as i32;
+            let tx = area.x + (area.width - tw).max(0) / 2;
+            let ty = area.y + (area.height - font::LINE_HEIGHT).max(0) / 2;
+            canvas.draw_text_system(tx, ty, label, theme_text());
+        }
     }
 
     fn draw_qs_slider(
@@ -3257,10 +3280,10 @@ impl Desktop {
 
         let btn_y = footer.y + 8;
         let btn_h = 24;
-        let power_w = 54;
-        let restart_w = 58;
-        let lock_w = 40;
-        let settings_w = 60;
+        let power_w = 32;
+        let restart_w = 32;
+        let lock_w = 32;
+        let settings_w = 32;
         let gap = 6;
         let power_x = x + area.width - QS_PADDING - power_w;
         let restart_x = power_x - gap - restart_w;
