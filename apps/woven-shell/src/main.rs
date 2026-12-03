@@ -421,10 +421,26 @@ fn login_wallpaper(x: i32, y: i32, height: i32) -> u32 {
     } else {
         blend(bottom, mid, ((t as u16 - 128) * 2) as u8)
     };
+    // Sun glow: bright warm circle in upper-center
+    let center_x = 640; // approximate center for 1280px display
+    let sun_y = height / 4;
+    let dx = x - center_x;
+    let dy = y - sun_y;
+    let dist_sq = (dx * dx + dy * dy) as u32;
+    let sun_r_sq = 60 * 60;
+    let glow = if dist_sq < sun_r_sq {
+        let intensity = 255 - (dist_sq * 255 / sun_r_sq) as u8;
+        blend(rgb(255, 220, 120), color, intensity)
+    } else if dist_sq < sun_r_sq * 4 {
+        let intensity = (64 - (dist_sq * 64 / (sun_r_sq * 4)) as u8).min(64);
+        blend(rgb(255, 160, 80), color, intensity)
+    } else {
+        color
+    };
     // Add subtle weave texture
     let band = usize::from(((x + y) / 220) % 2 != 0);
     let tint = if band == 0 { rgb(255, 200, 150) } else { rgb(20, 10, 40) };
-    blend(tint, color, 4)
+    blend(tint, glow, 4)
 }
 
 fn wallpaper_base(y: i32, height: i32, contrast: bool) -> u32 {
@@ -781,9 +797,10 @@ use painter::Painter;
 
 /// The desktop taskbar's launcher affordance. Opens WovenStart.
 const START_LABEL: &str = "Start";
-const START_BUTTON_WIDTH: i32 = 88;
-const START_ICON_SIZE: i32 = 14;
-const TASKBAR_ENTRY_GAP: i32 = 2;
+const TASKBAR_MARGIN: i32 = 12;
+const TASKBAR_ENTRY_GAP: i32 = 4;
+const TASKBAR_STATUS_SLOT: i32 = 26;
+const START_ICON_SIZE: i32 = 22;
 
 /// Bounded WovenStart menu. It stays above the bottom taskbar instead of
 /// becoming a full-screen workspace/Activities overview.
@@ -1039,7 +1056,7 @@ impl Desktop {
     fn lock_card_area(&self) -> Area {
         let middle = self.height / 2;
         self.screen()
-            .intersect(Area::new(self.width / 2 - 160, middle - 132, 320, 210))
+            .intersect(Area::new(self.width / 2 - 180, middle - 150, 360, 260))
     }
 
     /// The lock-screen account rows and PIN prompt are the only pixels that
@@ -1080,20 +1097,23 @@ impl Desktop {
         (0, height)
     }
 
-    /// Row for taskbar text, centered vertically in the bar.
-    fn text_y(&self) -> i32 {
-        self.taskbar_top() + (TASKBAR_HEIGHT - font::WIDTH as i32) / 2
+    fn taskbar_control(&self, x: i32, width: i32) -> Area {
+        Area::new(
+            x,
+            self.taskbar_top() + (TASKBAR_HEIGHT - TASKBAR_CONTROL_HEIGHT) / 2,
+            width,
+            TASKBAR_CONTROL_HEIGHT,
+        )
     }
 
-    /// Right side of the taskbar (Win11-style).
     fn clock_area(&self) -> Area {
-        let x = (self.width - CLOCK_WIDTH - 4).max(0);
-        Area::new(x, self.taskbar_top(), CLOCK_WIDTH, TASKBAR_HEIGHT)
+        self.taskbar_control(self.width - CLOCK_WIDTH - TASKBAR_MARGIN, CLOCK_WIDTH)
     }
 
     fn tray_area(&self, index: usize) -> Area {
-        let x = self.clock_area().x - (index as i32 + 1) * (TRAY_ICON + TRAY_GAP);
-        Area::new(x, self.taskbar_top() + 4, TRAY_ICON, TRAY_ICON)
+        let x = self.qs_button().x - 6 - (index as i32 + 1) * (TRAY_ICON + TRAY_GAP);
+        let y = self.taskbar_top() + (TASKBAR_HEIGHT - TRAY_ICON) / 2;
+        Area::new(x, y, TRAY_ICON, TRAY_ICON)
     }
 
     /// Bottom-right, floating above the taskbar (Win11-style).
@@ -1220,54 +1240,50 @@ impl Desktop {
         ]);
     }
 
-    fn taskbar_entry_width(&self) -> i32 {
-        self.taskbar.icon_size.entry_width()
+    fn taskbar_start_width(&self) -> i32 {
+        let label = shell_catalog(self.language).lookup("start", START_LABEL);
+        40 + (font::text_width(label) as i32 * font::SCALE as i32)
     }
 
-    /// Win11-style application group: Start + pinned/running entries. It is
-    /// centred by default, or pinned to the left edge when the preference says
-    /// so. The count is the same combined list the painter and hit tests use,
-    /// so centering cannot disagree with what is actually on screen.
-    fn taskbar_group_width(&self) -> i32 {
-        let (_, count) = self.taskbar_entries();
-        let entries = count as i32;
-        let entries_width = if entries > 0 {
-            8 + entries * self.taskbar_entry_width() + (entries - 1).max(0) * TASKBAR_ENTRY_GAP
+    fn taskbar_app_band(&self) -> (i32, i32) {
+        let last_workspace = self.workspace_area(WORKSPACES - 1);
+        let left = last_workspace.x + last_workspace.width + TASKBAR_MARGIN + 4;
+        let tray_left = self
+            .tray
+            .iter()
+            .rposition(Option::is_some)
+            .map_or(self.qs_button().x, |index| self.tray_area(index).x);
+        let right = tray_left - TASKBAR_MARGIN;
+        (left, right)
+    }
+
+    fn taskbar_app_geometry(&self, count: usize) -> (Area, i32, usize) {
+        let (left, right) = self.taskbar_app_band();
+        let start_width = self.taskbar_start_width();
+        let available = (right - left - start_width - 8).max(0);
+        let preferred = self.taskbar.icon_size.entry_width();
+        let minimum = 30;
+        let fit = ((available + TASKBAR_ENTRY_GAP) / (minimum + TASKBAR_ENTRY_GAP)) as usize;
+        let visible = count.min(fit);
+        let width = preferred.min(
+            ((available + TASKBAR_ENTRY_GAP) / visible.max(1) as i32 - TASKBAR_ENTRY_GAP)
+                .max(minimum),
+        );
+        let group = if visible == 0 {
+            start_width
         } else {
-            0
+            start_width + 8 + visible as i32 * (width + TASKBAR_ENTRY_GAP) - TASKBAR_ENTRY_GAP
         };
-        START_BUTTON_WIDTH + entries_width
+        let x = match self.taskbar.alignment {
+            Alignment::Center => ((self.width - group) / 2).clamp(left, (right - group).max(left)),
+            Alignment::Left => left,
+        };
+        (self.taskbar_control(x, start_width), width, visible)
     }
 
-    fn start_area(&self) -> Area {
-        let width = self.taskbar_group_width();
-        // The group may not run under the right-side controls (workspace
-        // boxes, tray, status icons, clock). Centre it inside the free band
-        // between the left margin and those controls -- not the whole screen,
-        // which the pinned defaults already fill past their left edge. When
-        // the group cannot fit even there, clamp it to the left margin so
-        // only the excess, never the whole group, overlaps.
-        let controls_left = self.workspace_area(0).x - 8;
-        let left = match self.taskbar.alignment {
-            Alignment::Center => {
-                let free = (controls_left - 8).max(0);
-                (8 + free / 2 - width / 2).clamp(8, (controls_left - width).max(8))
-            }
-            Alignment::Left => 8,
-        };
-        Area::new(
-            left.max(4),
-            self.taskbar_top() + 4,
-            START_BUTTON_WIDTH,
-            START_HEIGHT as i32,
-        )
-    }
-
-    fn taskbar_entry_area(&self, index: usize) -> Area {
-        let start = self.start_area();
-        let width = self.taskbar_entry_width();
+    fn taskbar_entry_area(&self, start: Area, width: i32, index: usize) -> Area {
         let x = start.x + start.width + 8 + index as i32 * (width + TASKBAR_ENTRY_GAP);
-        Area::new(x, self.taskbar_top() + 4, width, START_HEIGHT as i32)
+        self.taskbar_control(x, width)
     }
 
     fn panel_damage_area(&self) -> Area {
@@ -1279,14 +1295,13 @@ impl Desktop {
         if !self.launcher_open {
             return Area::new(0, 0, 0, 0);
         }
-        let width = (self.width - 32).clamp(0, 660);
-        let height = (self.taskbar_top() - 16).clamp(0, 420);
-        Area::new(
-            (self.width - width) / 2,
-            self.taskbar_top() - height - 8,
-            width,
-            height,
-        )
+        let width = (self.width - 32).clamp(0, 676);
+        let height = (self.taskbar_top() - 20).clamp(0, 426);
+        let x = match self.taskbar.alignment {
+            Alignment::Center => (self.width - width) / 2,
+            Alignment::Left => self.taskbar_app_band().0.min(self.width - width - 16),
+        };
+        Area::new(x, self.taskbar_top() - height - 10, width, height)
     }
 
     fn overview_search_area(&self) -> Area {
@@ -1356,7 +1371,7 @@ impl Desktop {
 
     fn overview_page_size(&self, grid_top: i32) -> usize {
         let panel = self.overview_area();
-        let available = panel.y + panel.height - OVERVIEW_FOOTER_HEIGHT - grid_top;
+        let available = panel.y + panel.height - OVERVIEW_FOOTER_HEIGHT - 6 - grid_top;
         let rows =
             ((available + OVERVIEW_CELL_GAP) / (OVERVIEW_CELL_HEIGHT + OVERVIEW_CELL_GAP)).max(1);
         rows as usize * self.overview_cols()
@@ -1373,7 +1388,7 @@ impl Desktop {
     /// Open or close the launcher. Returns the area to repaint.
     fn toggle_launcher(&mut self) -> Area {
         let closing = self.launcher_open;
-        let mut before = self.panel_damage_area();
+        let mut before = self.panel_damage_area().union(self.taskbar());
         if !self.launcher_open && (self.center_open || self.qs_open) {
             // Only one panel at a time.
             before = before
@@ -1601,17 +1616,12 @@ impl Desktop {
         (entries, count)
     }
 
-    /// The switcher box for workspace `index`, left of the Quick Settings
-    /// button.
+    /// Workspace switcher on the leading edge of the taskbar.
     fn workspace_area(&self, index: usize) -> Area {
-        let span = WORKSPACES as i32 * (WORKSPACE_BOX + WORKSPACE_GAP) - WORKSPACE_GAP;
-        let x = self.qs_button().x - 6 - span + index as i32 * (WORKSPACE_BOX + WORKSPACE_GAP);
-        Area::new(
-            x,
-            self.taskbar_top() + (TASKBAR_HEIGHT - START_HEIGHT as i32) / 2,
-            WORKSPACE_BOX,
-            START_HEIGHT as i32,
-        )
+        let x = TASKBAR_MARGIN + 4 + index as i32 * (WORKSPACE_BOX + WORKSPACE_GAP);
+        let height = 28;
+        let y = self.taskbar_top() + (TASKBAR_HEIGHT - height) / 2;
+        Area::new(x, y, WORKSPACE_BOX, height)
     }
 
     /// Show workspace `target`: save the current stack, restore the target's.
@@ -1829,247 +1839,209 @@ impl Desktop {
         // desktop without the old heavy accent line.
         canvas.blend_rect(0, top, width, 1, theme_stroke(), 28);
 
-        let start = self.start_area();
+        let visible = Area::new(
+            canvas.x(),
+            canvas.y(),
+            canvas.width() as i32,
+            canvas.height() as i32,
+        );
+        let (entries, count) = self.taskbar_entries();
+        let (start, entry_width, visible_count) = self.taskbar_app_geometry(count);
         let catalog = shell_catalog(self.language);
-        let start_hover = !self.launcher_open && start.contains(self.pointer.0, self.pointer.1);
-        let fill = if self.launcher_open {
-            theme_accent()
-        } else if start_hover {
-            lighten(theme_start_fill(), 10)
-        } else {
-            theme_start_fill()
-        };
-        let fill_top = if self.launcher_open {
-            lighten(fill, 18)
-        } else {
-            lighten(fill, 28)
-        };
-        Renderer::new(canvas).rounded_rect_gradient(
-            rect_of(start),
-            CHROME_RADIUS,
-            color_of(fill_top),
-            color_of(fill),
-        );
-        // Subtle highlight stroke gives the Start pill a Win11-like surface edge.
-        outline(canvas, start, blend(theme_stroke(), fill, 48));
-        canvas.draw_text_system(
-            start.x + 24,
-            self.text_y(),
-            catalog.lookup("start", START_LABEL),
-            theme_text(),
-        );
+        let hovered = start.contains(self.pointer.0, self.pointer.1);
+        if !start.intersect(visible).is_empty() {
+            let fill = if self.launcher_open || hovered {
+                lighten(theme_start_fill(), if self.launcher_open { 14 } else { 8 })
+            } else {
+                theme_start_fill()
+            };
+            fill_rounded(canvas, start, 10, fill);
+            let y = start.y + (start.height - START_ICON_SIZE) / 2;
+            KitIcon::Launcher.draw(canvas, start.x + 9, y, START_ICON_SIZE);
+            canvas.draw_text_system(
+                start.x + 36,
+                start.y + (start.height - OVERVIEW_TEXT_HEIGHT) / 2,
+                catalog.lookup("start", START_LABEL),
+                theme_text(),
+            );
+        }
 
-        let icon_left = start.x + 7;
-        let icon_top = start.y + (start.height - START_ICON_SIZE) / 2;
-        KitIcon::Launcher.draw(canvas, icon_left, icon_top, START_ICON_SIZE);
-
-        let (taskbar_entries, entry_count) = self.taskbar_entries();
-        for (index, entry) in taskbar_entries[..entry_count].iter().enumerate() {
-            let area = self.taskbar_entry_area(index);
-            match entry {
+        for (index, &entry) in entries[..visible_count].iter().enumerate() {
+            let area = self.taskbar_entry_area(start, entry_width, index);
+            if area.intersect(visible).is_empty() {
+                continue;
+            }
+            let (icon, running, active, minimized) = match entry {
                 TaskbarEntry::Window(slot) => {
-                    let slot = *slot;
-                    let active = self.focused() == Some(slot);
-                    let minimized = self.is_minimized(slot);
-                    let hovered =
-                        !active && !minimized && area.contains(self.pointer.0, self.pointer.1);
-                    if active || hovered {
-                        fill_rounded(
-                            canvas,
-                            Area::new(area.x + 4, area.y + 3, area.width - 8, area.height - 6),
-                            CHROME_RADIUS_SMALL,
-                            blend(theme_entry(active), theme_taskbar(), 90),
-                        );
-                    }
-                    // Win11-style running/active indicator: a wide accent bar for the
-                    // focused window, a short muted bar for a running one, and a short
-                    // dim bar for a minimized one.
-                    let (indicator_w, indicator_color) = if active {
-                        (16, theme_accent())
-                    } else if minimized {
-                        (6, blend(theme_muted(), theme_taskbar(), 100))
-                    } else {
-                        (6, theme_muted())
-                    };
-                    let indicator_x = area.x + (area.width - indicator_w) / 2;
-                    let indicator_y = area.y + area.height - 3;
-                    fill_rounded(
-                        canvas,
-                        Area::new(indicator_x, indicator_y, indicator_w, 3),
-                        1,
-                        indicator_color,
-                    );
-                    let Some(window) = self.windows[slot].as_ref() else {
+                    let Some(window) = self.windows[slot] else {
                         continue;
                     };
-                    draw_app_icon(
-                        canvas,
-                        area.x + (area.width - 20) / 2,
-                        area.y + (area.height - 20) / 2,
+                    (
                         app_icon(&window.title[..window.title_length]),
-                        20,
-                        minimized,
-                    );
+                        true,
+                        self.focused() == Some(slot),
+                        self.is_minimized(slot),
+                    )
                 }
                 TaskbarEntry::PinnedApp(app) => {
-                    // A pinned app with no window on this workspace. Same
-                    // tile treatment as a running entry, but no running
-                    // indicator: being in the group at all is the pin.
-                    let Some(app) = self.apps[*app] else {
-                        continue;
-                    };
-                    let hovered = area.contains(self.pointer.0, self.pointer.1);
-                    if hovered {
-                        fill_rounded(
-                            canvas,
-                            Area::new(area.x + 4, area.y + 3, area.width - 8, area.height - 6),
-                            CHROME_RADIUS_SMALL,
-                            blend(theme_entry(false), theme_taskbar(), 90),
-                        );
-                    }
-                    draw_app_icon(
-                        canvas,
-                        area.x + (area.width - 20) / 2,
-                        area.y + (area.height - 20) / 2,
-                        app_icon(app.name()),
-                        20,
-                        false,
-                    );
+                    let Some(app) = self.apps[app] else { continue };
+                    (app_icon(app.name()), false, false, false)
+                }
+            };
+            if active || area.contains(self.pointer.0, self.pointer.1) {
+                fill_rounded(canvas, area, 9, theme_entry(active));
+            }
+            let size = match self.taskbar.icon_size {
+                taskbar_prefs::IconSize::Small => 18,
+                taskbar_prefs::IconSize::Medium => 24,
+                taskbar_prefs::IconSize::Large => 28,
+            }
+            .min(area.width - 4);
+            draw_app_icon(
+                canvas,
+                area.x + (area.width - size) / 2,
+                area.y + (area.height - size) / 2 - 2,
+                icon,
+                size,
+                false,
+            );
+            if running {
+                let width = if active { 16 } else { 7 };
+                let color = if active {
+                    theme_accent()
+                } else if minimized {
+                    blend(theme_muted(), theme_taskbar(), 120)
+                } else {
+                    theme_muted()
+                };
+                fill_rounded(
+                    canvas,
+                    Area::new(
+                        area.x + (area.width - width) / 2,
+                        area.y + area.height - 4,
+                        width,
+                        3,
+                    ),
+                    1,
+                    color,
+                );
+            }
+        }
+
+        let first = self.workspace_area(0);
+        let last = self.workspace_area(WORKSPACES - 1);
+        let workspace_strip = self.taskbar_control(first.x - 4, last.x + last.width - first.x + 8);
+        fill_rounded(canvas, workspace_strip, 10, theme_panel());
+        for index in 0..WORKSPACES {
+            let area = self.workspace_area(index);
+            if area.intersect(visible).is_empty() {
+                continue;
+            }
+            let active = index == self.workspace;
+            let hovered = area.contains(self.pointer.0, self.pointer.1);
+            if active || hovered {
+                fill_rounded(canvas, area, 7, theme_entry(active));
+            }
+            let digit = [b'1' + index as u8];
+            canvas.draw_text_system(
+                area.x + (area.width - OVERVIEW_TEXT_ADVANCE) / 2,
+                area.y + (area.height - OVERVIEW_TEXT_HEIGHT) / 2,
+                core::str::from_utf8(&digit).unwrap_or("?"),
+                if active { theme_text() } else { theme_muted() },
+            );
+        }
+
+        let button = self.qs_button();
+        let status = button.union(self.status_area(0));
+        fill_rounded(canvas, status, 10, theme_panel());
+        let hovered = button.contains(self.pointer.0, self.pointer.1);
+        if self.qs_open || hovered {
+            fill_rounded(canvas, button, 8, theme_entry(self.qs_open));
+        }
+        // Sliders glyph for Quick Settings. The status icons have separate hit targets.
+        for (row, offset) in [4, 9, 6].into_iter().enumerate() {
+            let x = button.x + (button.width - 14) / 2;
+            let y = button.y + 12 + row as i32 * 5;
+            canvas.fill_rect(x, y, 14, 1, theme_muted());
+            canvas.fill_rect(x + offset, y - 1, 3, 3, theme_text());
+        }
+
+        for index in 0..STATUS_ICONS {
+            let place = self.status_area(index);
+            if place.intersect(visible).is_empty() {
+                continue;
+            }
+            if place.contains(self.pointer.0, self.pointer.1) {
+                fill_rounded(canvas, place, 8, theme_entry(false));
+            }
+            let x = place.x + (place.width - TRAY_ICON) / 2;
+            let y = place.y + (place.height - TRAY_ICON) / 2;
+            let ink = theme_text();
+            let dim = theme_muted();
+            match index {
+                0 => status::draw_network(canvas, x, y, self.status.network, ink, dim),
+                1 => status::draw_volume(canvas, x, y, self.status.volume, ink, dim),
+                _ => {
+                    status::draw_battery(canvas, x, y, self.status.battery, theme_panel(), ink, dim)
                 }
             }
         }
 
-        let (bytes, length) = clock_text(self.time, self.seconds);
-        let text = core::str::from_utf8(&bytes[..length]).unwrap_or("");
+        for (index, icon) in self.tray.iter().enumerate() {
+            let place = self.tray_area(index);
+            if icon.is_some() && place.contains(self.pointer.0, self.pointer.1) {
+                fill_rounded(canvas, place, 5, theme_entry(false));
+            }
+        }
+
         let clock = self.clock_area();
-        let clock_active = self.center_open;
-        let clock_hover = !clock_active && clock.contains(self.pointer.0, self.pointer.1);
-        if clock_active || clock_hover {
+        if !clock.intersect(visible).is_empty() {
+            let hovered = clock.contains(self.pointer.0, self.pointer.1);
             fill_rounded(
                 canvas,
                 clock,
-                CHROME_RADIUS_SMALL,
-                if clock_hover {
-                    lighten(theme_entry(false), 8)
+                10,
+                if self.center_open || hovered {
+                    theme_entry(self.center_open)
                 } else {
-                    theme_entry(true)
+                    theme_panel()
                 },
             );
-        }
-        let clock_x = clock.x + (clock.width - font::text_width(text) as i32).max(0) / 2;
-        canvas.draw_text_system(clock_x, self.text_y(), text, theme_text());
-
-        // The workspace switcher sits left of the system menu button.
-        for index in 0..WORKSPACES {
-            let area = self.workspace_area(index);
-            let active = index == self.workspace;
-            let hovered = !active && area.contains(self.pointer.0, self.pointer.1);
-            let fill = if hovered {
-                lighten(theme_entry(false), 8)
+            let (bytes, length) = clock_text(self.time, self.seconds);
+            let text = core::str::from_utf8(&bytes[..length]).unwrap_or("");
+            let text_width = font::text_width(text) as i32 * font::SCALE as i32;
+            let text_area = if self.unread == 0 {
+                clock.width
             } else {
-                theme_entry(active)
+                clock.width - 28
             };
-            fill_rounded(canvas, area, CHROME_RADIUS_SMALL, fill);
-            let digit = [b'1' + index as u8];
+            let y = clock.y + (clock.height - OVERVIEW_TEXT_HEIGHT) / 2;
             canvas.draw_text_system(
-                area.x + 3,
-                self.text_y(),
-                core::str::from_utf8(&digit).unwrap_or("?"),
+                clock.x + (text_area - text_width) / 2,
+                y,
+                text,
                 theme_text(),
             );
-        }
-
-        // Keep the authenticated identity visible beside the workspace
-        // switcher. The public profile contains only the bounded account
-        // name; credential salts and verifiers never enter WovenShell.
-        if let Some(account) = self.session.and_then(|index| self.accounts[index]) {
-            let text = core::str::from_utf8(account.name()).unwrap_or("?");
-            let x = self.workspace_area(0).x - 6 - font::text_width(text) as i32;
-            canvas.draw_text_system(x, self.text_y(), text, theme_text());
-        }
-
-        // The system menu button opens the existing Quick Settings panel.
-        let button = self.qs_button();
-        let qs_hover = !self.qs_open && button.contains(self.pointer.0, self.pointer.1);
-        let fill = if qs_hover {
-            lighten(theme_entry(false), 8)
-        } else {
-            theme_entry(self.qs_open)
-        };
-        fill_rounded(canvas, button, CHROME_RADIUS_SMALL, fill);
-        for row in 0..3 {
-            canvas.fill_rect(button.x + 4, button.y + 4 + row * 3, 8, 1, theme_text());
-        }
-
-        for index in 0..MAX_TRAY {
-            if self.tray[index].is_some() {
-                let place = self.tray_area(index);
-                if place.contains(self.pointer.0, self.pointer.1) {
-                    fill_rounded(
-                        canvas,
-                        place,
-                        CHROME_RADIUS_SMALL,
-                        lighten(theme_entry(false), 8),
-                    );
-                }
+            if self.unread > 0 {
+                let badge = self.badge_area();
+                fill_rounded(canvas, badge, 7, theme_start_fill());
+                let digit = [b'0' + self.unread.min(9) as u8];
+                canvas.draw_text_system(
+                    badge.x + (badge.width - OVERVIEW_TEXT_ADVANCE) / 2,
+                    y,
+                    core::str::from_utf8(&digit).unwrap_or("?"),
+                    theme_text(),
+                );
             }
-        }
-
-        let status = self.status_icons_area();
-        if !self.qs_open && status.contains(self.pointer.0, self.pointer.1) {
-            fill_rounded(
-                canvas,
-                status,
-                CHROME_RADIUS_SMALL,
-                lighten(theme_entry(false), 8),
-            );
-        }
-
-        // System status glyphs: network, volume, battery. Drawn in the same
-        // bounded canvas as the rest of the taskbar, never from a client
-        // surface, so no application can spoof or own them.
-        for index in 0..STATUS_ICONS {
-            let place = self.status_area(index);
-            let ink = theme_accent();
-            let dim = theme_muted();
-            match index {
-                0 => status::draw_network(canvas, place.x, place.y, self.status.network, ink, dim),
-                1 => status::draw_volume(canvas, place.x, place.y, self.status.volume, ink, dim),
-                _ => status::draw_battery(
-                    canvas,
-                    place.x,
-                    place.y,
-                    self.status.battery,
-                    theme_taskbar(),
-                    ink,
-                    dim,
-                ),
-            }
-        }
-
-        if self.unread > 0 {
-            let badge = self.badge_area();
-            let hovered = badge.contains(self.pointer.0, self.pointer.1);
-            let fill = if hovered {
-                lighten(theme_accent(), 14)
-            } else {
-                theme_accent()
-            };
-            fill_rounded(canvas, badge, CHROME_RADIUS_SMALL, fill);
-            let digit = [b'0' + self.unread.min(9) as u8];
-            canvas.draw_text_system(
-                badge.x + 3,
-                badge.y + 2,
-                core::str::from_utf8(&digit).unwrap_or("?"),
-                theme_text(),
-            );
         }
     }
 
     fn paint_overview_content(&self, canvas: &mut Canvas<'_>) {
         let panel = self.overview_area();
-        fill_rounded(canvas, panel, CHROME_CARD_RADIUS, theme_panel());
-        outline(canvas, panel, theme_stroke());
+        let edge = blend(theme_stroke(), theme_panel(), 44);
+        fill_rounded(canvas, panel, 16, edge);
+        let interior = Area::new(panel.x + 1, panel.y + 1, panel.width - 2, panel.height - 2);
+        fill_rounded(canvas, interior, 15, theme_panel());
 
         let visible = Area::new(
             canvas.x(),
@@ -2080,8 +2052,16 @@ impl Desktop {
         let catalog = shell_catalog(self.language);
         let search = self.overview_search_area();
         if !visible.intersect(search).is_empty() {
-            fill_rounded(canvas, search, CHROME_RADIUS, theme_taskbar());
-            KitIcon::Search.draw(canvas, search.x + 12, search.y + 12, 16);
+            let edge = blend(theme_accent(), theme_panel(), 110);
+            fill_rounded(canvas, search, 10, edge);
+            let interior = Area::new(
+                search.x + 1,
+                search.y + 1,
+                search.width - 2,
+                search.height - 2,
+            );
+            fill_rounded(canvas, interior, 9, theme_taskbar());
+            KitIcon::Search.draw(canvas, search.x + 12, search.y + 11, 18);
             let query = core::str::from_utf8(&self.query[..self.query_length]).unwrap_or("");
             let (text, ink) = if query.is_empty() {
                 (
@@ -2107,7 +2087,7 @@ impl Desktop {
                 search.x,
                 pinned_top - 24,
                 catalog.lookup("pinned", "Pinned"),
-                theme_muted(),
+                theme_accent(),
             );
             for (index, &app) in pins[..pin_count].iter().enumerate() {
                 let cell = self.overview_cell_area(pinned_top, index);
@@ -2122,7 +2102,7 @@ impl Desktop {
         } else {
             "Search results"
         };
-        canvas.draw_text_system(search.x, grid_top - 24, heading, theme_muted());
+        canvas.draw_text_system(search.x, grid_top - 24, heading, theme_text());
         let (found, count) = self.filtered();
         if count == 0 {
             canvas.draw_text_system(
@@ -2147,6 +2127,39 @@ impl Desktop {
         }
 
         let (previous, next) = self.overview_page_controls();
+        let paging = count > page_size;
+        let divider = previous.y - 5;
+        canvas.blend_rect(
+            search.x,
+            divider,
+            search.width.max(0) as usize,
+            1,
+            theme_stroke(),
+            32,
+        );
+        if !paging {
+            if let Some(account) = self.session.and_then(|index| self.accounts[index]) {
+                let mut buffer = [0; 32];
+                let limit = (search.width / (2 * OVERVIEW_TEXT_ADVANCE)).max(0) as usize;
+                let length = label(account.name(), limit, &mut buffer);
+                let name = core::str::from_utf8(&buffer[..length]).unwrap_or("");
+                canvas.draw_text_system(search.x, previous.y + 6, name, theme_muted());
+            }
+            let hint = if count == 0 {
+                "Esc to close"
+            } else {
+                "Enter to open   Esc to close"
+            };
+            let width = font::text_width(hint) as i32 * font::SCALE as i32;
+            if width <= search.width / 2 + 32 {
+                canvas.draw_text_system(
+                    search.x + search.width - width,
+                    previous.y + 6,
+                    hint,
+                    theme_muted(),
+                );
+            }
+        }
         for (area, text, enabled) in [
             (previous, "Previous", start > 0),
             (next, "Next", start + page_size < count),
@@ -2161,14 +2174,21 @@ impl Desktop {
     fn paint_overview_app(&self, canvas: &mut Canvas<'_>, cell: Area, app: usize, selected: bool) {
         let Some(app) = self.apps[app] else { return };
         let hovered = cell.contains(self.pointer.0, self.pointer.1);
-        let fill = if selected || hovered {
-            lighten(theme_taskbar(), if selected { 25 } else { 14 })
+        let fill = if selected {
+            blend(theme_accent(), theme_taskbar(), 55)
+        } else if hovered {
+            theme_entry(false)
         } else {
             theme_taskbar()
         };
-        fill_rounded(canvas, cell, CHROME_RADIUS_SMALL, fill);
+        fill_rounded(canvas, cell, 9, fill);
         if selected {
-            outline(canvas, cell, theme_accent());
+            fill_rounded(
+                canvas,
+                Area::new(cell.x + 3, cell.y + 10, 3, cell.height - 20),
+                1,
+                theme_accent(),
+            );
         }
         let icon = app_icon(app.name());
         draw_app_icon(
@@ -2192,28 +2212,19 @@ impl Desktop {
             theme_text(),
         );
     }
-    /// One of the three bounded system-status icons, between the Quick Settings
-    /// button and the application tray: network, volume, battery (left to
-    /// right). Keeping them in their own slots leaves the existing `TRAY`
-    /// protocol and its surface ownership untouched.
+    /// Separate hit targets within the status group, ordered right to left.
     fn status_area(&self, index: usize) -> Area {
-        let x = self.clock_area().x - (MAX_TRAY + index + 1) as i32 * (TRAY_ICON + TRAY_GAP);
-        Area::new(x, self.taskbar_top() + 4, TRAY_ICON, TRAY_ICON)
+        let x = self.clock_area().x - 6 - (index as i32 + 1) * TASKBAR_STATUS_SLOT;
+        self.taskbar_control(x, TASKBAR_STATUS_SLOT)
     }
 
-    /// The union of the status icons' damage area.
     fn status_icons_area(&self) -> Area {
-        let mut area = Area::new(0, 0, 0, 0);
-        for index in 0..STATUS_ICONS {
-            area = area.union(self.status_area(index));
-        }
-        area
+        self.status_area(0)
+            .union(self.status_area(STATUS_ICONS - 1))
     }
 
-    /// The Quick Settings button, left of the status icons.
     fn qs_button(&self) -> Area {
-        let x = self.clock_area().x - (MAX_TRAY + STATUS_ICONS + 1) as i32 * (TRAY_ICON + TRAY_GAP);
-        Area::new(x, self.taskbar_top() + 4, TRAY_ICON, TRAY_ICON)
+        self.status_area(STATUS_ICONS)
     }
 
     /// Quick Settings: a title row and one row per toggle, above the
@@ -3806,10 +3817,9 @@ impl Desktop {
         self.screen()
     }
 
-    /// Where the unread badge sits: a 10x11 box just left of the clock text.
     fn badge_area(&self) -> Area {
         let clock = self.clock_area();
-        Area::new(clock.x - 14, self.taskbar_top() + 7, 10, 11)
+        Area::new(clock.x + clock.width - 26, clock.y + 7, 22, 22)
     }
 
     /// The Notification Center, sized to its rows, sits above the bottom
@@ -5087,7 +5097,7 @@ impl Desktop {
                 };
                 self.tray[index] = Some(TrayIcon { token });
                 log(&[b"woven-shell: tray icon added"]);
-                Dirty::of(self.tray_area(index))
+                Dirty::of(self.taskbar())
             }
             Some(b"NOTE") => {
                 let mut text = [0u8; TOAST_CHARS];
@@ -5199,12 +5209,13 @@ impl Desktop {
                     {
                         return self.switch_workspace(index);
                     }
-                    if self.start_area().contains(x, y) {
+                    let (taskbar_entries, count) = self.taskbar_entries();
+                    let (start, width, visible) = self.taskbar_app_geometry(count);
+                    if start.contains(x, y) {
                         return self.toggle_launcher();
                     }
-                    let (taskbar_entries, entry_count) = self.taskbar_entries();
-                    let entry_hit = (0..entry_count)
-                        .find(|&index| self.taskbar_entry_area(index).contains(x, y))
+                    let entry_hit = (0..visible)
+                        .find(|&index| self.taskbar_entry_area(start, width, index).contains(x, y))
                         .map(|index| taskbar_entries[index]);
                     if let Some(entry) = entry_hit {
                         return match entry {
@@ -5446,9 +5457,10 @@ impl Desktop {
                 if let Some(slot) = title_hit {
                     return self.toggle_maximize(slot);
                 }
-                let (taskbar_entries, entry_count) = self.taskbar_entries();
-                let Some(entry) = (0..entry_count)
-                    .find(|&index| self.taskbar_entry_area(index).contains(x, y))
+                let (taskbar_entries, count) = self.taskbar_entries();
+                let (start, width, visible) = self.taskbar_app_geometry(count);
+                let Some(entry) = (0..visible)
+                    .find(|&index| self.taskbar_entry_area(start, width, index).contains(x, y))
                     .map(|index| taskbar_entries[index])
                 else {
                     // An empty part of the strip flips the auto-hide
@@ -5731,7 +5743,7 @@ impl Desktop {
                 Err(_) => {
                     self.tray[index] = None;
                     log(&[b"woven-shell: tray icon removed"]);
-                    dirty.add(place);
+                    dirty.add(self.taskbar());
                 }
             }
         }
