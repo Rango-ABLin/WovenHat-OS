@@ -16166,3 +16166,26 @@ host, hardware-demo diagnostic, and Stage 20.14 kernel Clippy passed.
 The tested 12-CPU image SHA-256 is
 cfb7b53e99e98a4c062eea827c160d48ff48bbb36e54d8c5e378d48b426d4461.
 Native xHCI initialization and mouse reconnect remain open.
+
+## External USB storage qualification (2026-12-03)
+
+Controller startup now succeeds without attached peripherals. The xHCI
+worker accepts late port changes without requiring an existing HID device.
+A previously attached disk is skipped during another root-port scan.
+See the external USB storage audit in the architecture guide for the
+remaining transport, mount, and disk-count limits.
+
+The production QEMU WHPX gate attached a read-only foreign FAT32 disk to an
+empty xHCI controller after desktop boot. Guest enumeration, mount at /mnt,
+one imported file and demo sign-in passed on 1/2/4 CPUs. Stage 13.18
+USB storage and pointer reconnect also passed on 1/2/4 CPUs. Workspace
+tests and warning-denying host Clippy passed in the isolated checkout.
+Warning-denying kernel Clippy passed for default, 13.5, 13.6, 13.12 and 13.18.
+The isolated checkout used c83b50fc plus the USB and harness changes from
+262e51d1. A concurrent SMP edit initially prevented compilation in the
+main checkout. Commit 79794e31 restores the previous SMP loop and deadline.
+
+The release image also booted through emulated USB and signed in at 12 CPUs.
+Image SHA-256 is 1cee6c9f5fe08cb7b141207a216050eba4a755b0899cc7809d7662c8c2fc948d. Build and test logs are under
+audit-artifacts/external-storage-20261203-091952. Native external-drive
+recognition remains unverified, particularly with the USB boot drive present.
