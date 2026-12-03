@@ -84,104 +84,97 @@ pub fn draw_app_icon(
     let span = metrics.glyph_span;
     match icon {
         AppIcon::Files => {
+            // Folder shape with tab
             fill_rounded(canvas, Area::new(left, top - 2, span / 2 + 2, 5), 2, ink);
             fill_rounded(canvas, Area::new(left, top + 3, span, span / 2), 3, ink);
+            // Inner lines (file lines)
+            for i in 0..3 {
+                fill_rounded(canvas, Area::new(left + 3, top + 5 + i * 3, span - 6, 1), 0, fill);
+            }
         }
         AppIcon::Terminal => {
-            fill_rounded(canvas, Area::new(left, top, span, 3), 1, ink);
-            fill_rounded(canvas, Area::new(left, top + 5, 4, 4), 1, ink);
-            fill_rounded(
-                canvas,
-                Area::new(left + 7, top + 5, span.saturating_sub(7), 3),
-                1,
-                ink,
-            );
+            // Terminal window with prompt
+            fill_rounded(canvas, Area::new(left, top, span, span), 2, ink);
+            fill_rounded(canvas, Area::new(left + 2, top + 2, span - 4, 3), 1, fill);
+            // Prompt arrow
+            canvas.fill_rect(left + 3, top + 7, 2, 2, fill);
+            canvas.fill_rect(left + 5, top + 7, 2, 2, fill);
+            canvas.fill_rect(left + 3, top + 9, 2, 2, fill);
+            // Cursor
+            fill_rounded(canvas, Area::new(left + 8, top + 7, 4, 2), 0, fill);
         }
         AppIcon::Store => {
-            fill_rounded(canvas, Area::new(left, top, span, 3), 1, ink);
-            fill_rounded(
-                canvas,
-                Area::new(left + 2, top + 5, span.saturating_sub(4), 3),
-                1,
-                ink,
-            );
-            fill_rounded(
-                canvas,
-                Area::new(left + 2, top + 10, span.saturating_sub(4), 3),
-                1,
-                ink,
-            );
+            // Shopping bag shape
+            fill_rounded(canvas, Area::new(left + 2, top, span - 4, 3), 1, ink);
+            fill_rounded(canvas, Area::new(left, top + 3, span, span - 3), 2, ink);
+            // Handle
+            fill_rounded(canvas, Area::new(left + span / 2 - 2, top - 2, 4, 4), 1, fill);
         }
         AppIcon::Security => {
-            fill_rounded(
-                canvas,
-                Area::new(left + 2, top - 1, span.saturating_sub(4), 3),
-                1,
-                ink,
-            );
-            fill_rounded(canvas, Area::new(left, top + 2, span, 6), 2, ink);
-            fill_rounded(
-                canvas,
-                Area::new(left + 2, top + 8, span.saturating_sub(4), 3),
-                1,
-                ink,
-            );
+            // Shield shape
+            fill_rounded(canvas, Area::new(left + 2, top - 1, span - 4, 4), 2, ink);
+            fill_rounded(canvas, Area::new(left, top + 2, span, span - 2), 2, ink);
+            // Checkmark
+            canvas.fill_rect(left + 4, top + 6, 2, 2, fill);
+            canvas.fill_rect(left + 6, top + 8, 2, 2, fill);
+            canvas.fill_rect(left + 8, top + 6, 2, 2, fill);
+            canvas.fill_rect(left + 10, top + 4, 2, 2, fill);
         }
         AppIcon::Images => {
-            fill_rounded(
-                canvas,
-                Area::new(left, top + 3, span, span.saturating_sub(2)),
-                3,
-                ink,
-            );
-            fill_rounded(canvas, Area::new(left + 4, top, 5, 5), 2, ink);
+            // Picture frame with mountain
+            fill_rounded(canvas, Area::new(left, top, span, span), 2, ink);
+            fill_rounded(canvas, Area::new(left + 2, top + 2, span - 4, span - 4), 1, fill);
+            // Mountain
+            canvas.fill_rect(left + 3, top + span - 6, (span - 6) as usize, 2, ink);
+            canvas.fill_rect(left + 5, top + span - 8, (span - 10) as usize, 2, ink);
+            canvas.fill_rect(left + 7, top + span - 10, (span - 14) as usize, 2, ink);
+            // Sun
+            fill_rounded(canvas, Area::new(left + span - 6, top + 4, 4, 4), 2, ink);
         }
         AppIcon::Calculator => {
-            fill_rounded(canvas, Area::new(left, top, span, 3), 1, ink);
-            for (column, row) in [(0, 5), (7, 5), (0, 12), (7, 12)] {
-                fill_rounded(canvas, Area::new(left + column, top + row, 4, 4), 1, ink);
+            // Calculator body
+            fill_rounded(canvas, Area::new(left, top, span, span), 2, ink);
+            fill_rounded(canvas, Area::new(left + 2, top + 2, span - 4, 4), 1, fill);
+            // Buttons
+            for row in 0..2 {
+                for col in 0..3 {
+                    fill_rounded(canvas, Area::new(left + 2 + col * 5, top + 8 + row * 5, 3, 3), 1, fill);
+                }
             }
         }
         AppIcon::Editor => {
-            fill_rounded(canvas, Area::new(left + 2, top - 1, 5, span + 2), 2, ink);
-            fill_rounded(canvas, Area::new(left, top + span, span, 3), 1, ink);
+            // Document with lines
+            fill_rounded(canvas, Area::new(left + 2, top - 1, span - 2, span + 2), 2, ink);
+            for i in 0..4 {
+                fill_rounded(canvas, Area::new(left + 4, top + 2 + i * 4, span - 6, 1), 0, fill);
+            }
         }
         AppIcon::Settings => {
-            fill_rounded(canvas, Area::new(left, top + 2, span, 5), 2, ink);
-            fill_rounded(canvas, Area::new(left + 4, top - 1, 5, span + 2), 2, ink);
+            // Gear with teeth
+            fill_rounded(canvas, Area::new(left + 1, top + 1, span - 2, span - 2), (span / 2 - 1) as usize, ink);
+            fill_rounded(canvas, Area::new(left + 5, top + 5, span - 10, span - 10), (span / 3) as usize, fill);
+            // Teeth
+            for i in 0..4 {
+                canvas.fill_rect(left + span / 2 - 1, top + (i as i32) * (span / 3), 2, 3, ink);
+            }
         }
         AppIcon::Monitor => {
-            fill_rounded(
-                canvas,
-                Area::new(left, top, span, span.saturating_sub(3)),
-                2,
-                ink,
-            );
-            fill_rounded(
-                canvas,
-                Area::new(left + span / 2 - 2, top + span - 2, 5, 5),
-                1,
-                ink,
-            );
+            // Monitor with stand
+            fill_rounded(canvas, Area::new(left, top, span, span - 4), 2, ink);
+            fill_rounded(canvas, Area::new(left + 2, top + 2, span - 4, span - 8), 1, fill);
+            fill_rounded(canvas, Area::new(left + span / 2 - 3, top + span - 3, 6, 4), 1, ink);
         }
         AppIcon::Installer => {
-            fill_rounded(
-                canvas,
-                Area::new(left + 3, top - 1, 5, span.saturating_sub(2)),
-                2,
-                ink,
-            );
-            fill_rounded(canvas, Area::new(left, top + span - 4, span, 4), 1, ink);
-            fill_rounded(canvas, Area::new(left, top + span, span, 4), 1, ink);
+            // Box with arrow
+            fill_rounded(canvas, Area::new(left, top + 2, span, span - 2), 2, ink);
+            // Down arrow
+            canvas.fill_rect(left + span / 2 - 1, top + 4, 2, 6, fill);
+            canvas.fill_rect(left + span / 2 - 3, top + 8, 6, 2, fill);
         }
         AppIcon::Update | AppIcon::Ai | AppIcon::Generic => {
-            fill_rounded(canvas, Area::new(left, top + 2, span, 4), 1, ink);
-            fill_rounded(
-                canvas,
-                Area::new(left + 2, top + 8, span.saturating_sub(4), 4),
-                1,
-                ink,
-            );
+            // Circular refresh arrow
+            fill_rounded(canvas, Area::new(left, top + 2, span, span - 4), (span / 2) as usize, ink);
+            fill_rounded(canvas, Area::new(left + 4, top + 6, span - 8, span - 12), (span / 3) as usize, fill);
         }
     }
 }
