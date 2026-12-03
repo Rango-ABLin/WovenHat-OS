@@ -1778,6 +1778,11 @@ API. PIN edits damage only the field, and the clock and system-status
 indicators update within the footer. The dim control changes wallpaper
 brightness locally. Contrast uses the existing high-contrast setting.
 
+The lock-screen renderer filters the indexed wallpaper as it scales and
+uses coverage blending on the avatar ring and footer action glyphs. The
+sign-in surface opts into the proportional system face. Existing fixed-cell
+layout callers keep their original font metrics. Repeated points quantized to the same glyph pixel no longer consume the bounded contour budget.
+
 ## WovenStart launcher layout (2026-12-03)
 
 WovenStart shares its card rectangles between rendering and pointer hit

@@ -12565,3 +12565,7 @@ Building 14f7a162 and reserving the QEMU verification lane.
 Updating the pre-auth shell layout and controls. Reserved QEMU verification lane.
 The first sign-in path passed empty/incorrect PIN, pointer reveal/remask and pointer sign-in. QMP timed out during quit. Isolating subsequent checks from concurrent Super-key kernel/libwoven changes.
 The same image passed full 1/2/4 CPU hardware-demo reruns. Guest frames verified account picker, contrast, wrong/empty PIN rejection, reveal/remask and pointer submission. Interactive sign-in succeeded. The earlier intermittent 4-CPU SMP diagnostic panic and QMP quit timeout are retained. Shell Clippy and host tests passed. Workspace host Clippy encountered concurrent kernel Super-key changes. QEMU lane released.
+
+## Codex - login icon and graphics polish
+Refining login footer glyphs and image sampling. Reserved QEMU verification lane.
+Polished sign-in framebuffer verified at 1280x800. USB boot and sign-in preflight passed on 1/2/4 CPUs. Footer icon coverage and Dim/restore clicks passed on 1/2 CPUs. Host graphics tests and host/shell Clippy passed. The verified image was opened in interactive QEMU. QEMU lane released.

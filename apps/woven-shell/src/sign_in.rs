@@ -10,17 +10,89 @@ const MUTED: u32 = rgb(191, 216, 244);
 const FIELD: u32 = rgb(12, 32, 68);
 const CYAN: u32 = rgb(94, 208, 255);
 
+const BODY_SIZE: u16 = 17;
+
 fn text_width(text: &str) -> i32 {
-    font::text_width(text) as i32 * font::SCALE as i32
+    libwoven::ui_text_width(text, BODY_SIZE)
 }
 
-fn center_text(canvas: &mut Canvas<'_>, area: Area, text: &str, ink: u32) {
-    canvas.draw_text_system(
-        area.x + (area.width - text_width(text)) / 2,
-        area.y + (area.height - OVERVIEW_TEXT_HEIGHT) / 2,
+fn draw_text(canvas: &mut Canvas<'_>, x: i32, y: i32, text: &str, ink: u32, size: u16) {
+    let visible = Area::new(
+        canvas.x(),
+        canvas.y(),
+        canvas.width() as i32,
+        canvas.height() as i32,
+    );
+    let bounds = Area::new(
+        x - 3,
+        y,
+        libwoven::ui_text_width(text, size) + 6,
+        libwoven::ui_line_height(size),
+    );
+    if !visible.intersect(bounds).is_empty() {
+        canvas.draw_system_text_proportional(x, y, text, ink, size);
+    }
+}
+
+fn center_text(canvas: &mut Canvas<'_>, area: Area, text: &str, ink: u32, size: u16) {
+    draw_text(
+        canvas,
+        area.x + (area.width - libwoven::ui_text_width(text, size)) / 2,
+        area.y + (area.height - libwoven::ui_line_height(size)) / 2,
         text,
         ink,
+        size,
     );
+}
+
+fn palette_color(row: usize, column: usize) -> u32 {
+    let index = ART[PALETTE_BYTES + row + column] as usize * 3;
+    rgb(ART[index], ART[index + 1], ART[index + 2])
+}
+
+/// Native footer glyphs with 4×4 coverage sampling for smooth curved strokes.
+fn action_icon(canvas: &mut Canvas<'_>, area: Area, action: usize, dimmed: bool) {
+    let size = 24;
+    let left = area.x + (area.width - size) / 2;
+    let top = area.y + (area.height - size) / 2;
+    let above = dimmed && action == 2;
+    for y in 0..size {
+        for x in 0..size {
+            let mut coverage = 0u16;
+            for sy in 0..4 {
+                for sx in 0..4 {
+                    let x = x * 4 + sx - 48;
+                    let y = y * 4 + sy - 48;
+                    let d = x * x + y * y;
+                    let ring = (29 * 29..=37 * 37).contains(&d);
+                    let on = match action {
+                        0 => {
+                            (ring && (y >= -18 || x.abs() >= 15))
+                                || (x.abs() <= 4 && (-40..=0).contains(&y))
+                        }
+                        1 => {
+                            (ring && (x < 15 || y > -10))
+                                || ((17..=38).contains(&x)
+                                    && (-37..=-12).contains(&y)
+                                    && y >= x - 50)
+                        }
+                        2 if above => {
+                            (19 * 19..=25 * 25).contains(&d)
+                                || (x.abs() <= 3 && (30..=40).contains(&y.abs()))
+                                || (y.abs() <= 3 && (30..=40).contains(&x.abs()))
+                                || ((23..=30).contains(&x.abs()) && (23..=30).contains(&y.abs()))
+                        }
+                        2 => d <= 35 * 35 && (x - 18) * (x - 18) + (y + 12) * (y + 12) > 29 * 29,
+                        _ => ring || (d <= 29 * 29 && x <= 0),
+                    };
+                    coverage += u16::from(on);
+                }
+            }
+            if coverage != 0 {
+                canvas.blend_pixel(left + x, top + y, INK, (coverage * 255 / 16) as u8);
+            }
+        }
+    }
 }
 
 fn bordered(canvas: &mut Canvas<'_>, area: Area, edge: u32, fill: u32) {
@@ -43,12 +115,11 @@ fn avatar(canvas: &mut Canvas<'_>, x: i32, y: i32, radius: i32, contrast: bool) 
             let dx = px - x;
             let dy = py - y;
             let distance = dx * dx + dy * dy;
-            if distance > radius * radius {
+            let outer = ((radius * radius + radius / 2 - distance) * 255 / radius).clamp(0, 255);
+            if outer == 0 {
                 continue;
             }
-            let color = if distance < (radius - 4) * (radius - 4) {
-                FIELD
-            } else if contrast {
+            let ring = if contrast {
                 INK
             } else if dx < 0 {
                 blend(
@@ -59,7 +130,9 @@ fn avatar(canvas: &mut Canvas<'_>, x: i32, y: i32, radius: i32, contrast: bool) 
             } else {
                 blend(rgb(255, 160, 50), CYAN, (dx * 255 / radius) as u8)
             };
-            canvas.set(px, py, color);
+            let inner = radius - 5;
+            let edge = ((distance - inner * inner + inner / 2) * 255 / inner).clamp(0, 255);
+            canvas.blend_pixel(px, py, blend(ring, FIELD, edge as u8), outer as u8);
         }
     }
     let head = radius * 2 / 5;
@@ -139,12 +212,13 @@ impl Desktop {
     }
 
     fn login_action(&self, index: usize) -> Area {
+        let width = if self.width >= 700 { 110 } else { 44 };
         let x = if index < 3 {
-            14 + index as i32 * 90
+            14 + index as i32 * (width + 6)
         } else {
-            self.width - 316
+            self.width - 330
         };
-        Area::new(x, self.height - 44, if index == 3 { 96 } else { 84 }, 36)
+        Area::new(x, self.height - 44, width, 36)
     }
 
     fn login_volume(&self) -> Area {
@@ -175,19 +249,38 @@ impl Desktop {
         let scaled_height = height.max(width * ART_HEIGHT / ART_WIDTH);
         let inset_x = (scaled_width - width) / 2;
         let inset_y = (scaled_height - height) / 2;
-        let mut row = 0;
         let mut previous = -1;
+        let mut row = 0;
+        let mut next_row = 0;
+        let mut fraction_y = 0;
+        // Fixed-point bilinear sampling keeps gradients and silhouettes from
+        // inheriting the hard edges of the small indexed texture.
+        let step_x = ((ART_WIDTH - 1) << 16) / scaled_width;
+        let step_y = ((ART_HEIGHT - 1) << 16) / scaled_height;
         canvas.shade(|x, y| {
             if previous != y {
-                row = ((y.max(0) as usize + inset_y) * ART_HEIGHT / scaled_height)
-                    .min(ART_HEIGHT - 1)
-                    * ART_WIDTH;
+                let sample = (y.max(0) as usize + inset_y) * step_y;
+                let sy = (sample >> 16).min(ART_HEIGHT - 1);
+                row = sy * ART_WIDTH;
+                next_row = (sy + 1).min(ART_HEIGHT - 1) * ART_WIDTH;
+                fraction_y = (sample >> 8) as u8;
                 previous = y;
             }
-            let column =
-                ((x.max(0) as usize + inset_x) * ART_WIDTH / scaled_width).min(ART_WIDTH - 1);
-            let index = ART[PALETTE_BYTES + row + column] as usize * 3;
-            let color = rgb(ART[index], ART[index + 1], ART[index + 2]);
+            let sample = (x.max(0) as usize + inset_x) * step_x;
+            let column = (sample >> 16).min(ART_WIDTH - 1);
+            let next = (column + 1).min(ART_WIDTH - 1);
+            let fraction_x = (sample >> 8) as u8;
+            let top = blend(
+                palette_color(row, next),
+                palette_color(row, column),
+                fraction_x,
+            );
+            let bottom = blend(
+                palette_color(next_row, next),
+                palette_color(next_row, column),
+                fraction_x,
+            );
+            let color = blend(bottom, top, fraction_y);
             if self.login_dimmed {
                 blend(0, color, 108)
             } else {
@@ -234,9 +327,9 @@ impl Desktop {
                 LockMode::Lock => catalog.lookup("locked", "Locked"),
                 LockMode::ChangePin => catalog.lookup("change_pin", "Change PIN"),
             };
-            center_text(canvas, account, title, INK);
+            center_text(canvas, account, title, INK, 23);
             if self.mode == LockMode::SignIn && self.accounts.iter().flatten().count() > 1 {
-                let x = self.width / 2 + text_width(title) / 2 + 13;
+                let x = self.width / 2 + libwoven::ui_text_width(title, 23) / 2 + 13;
                 let y = account.y + 13;
                 for i in 0..5 {
                     canvas.fill_rect(x + i, y + i, 2, 2, INK);
@@ -262,7 +355,7 @@ impl Desktop {
             bordered(canvas, Area::new(lock_x, lock_y + 9, 18, 13), MUTED, fill);
             let eye_area = self.login_eye();
             eye(canvas, eye_area, self.login_reveal_until != 0);
-            let text_y = field.y + (field.height - OVERVIEW_TEXT_HEIGHT) / 2;
+            let text_y = field.y + (field.height - libwoven::ui_line_height(BODY_SIZE)) / 2;
             if self.entry_length > 0 {
                 let start = field.x + 43;
                 let capacity = ((eye_area.x - start) / OVERVIEW_TEXT_ADVANCE).max(0) as usize;
@@ -270,13 +363,13 @@ impl Desktop {
                 if self.login_reveal_until != 0 {
                     let digits =
                         core::str::from_utf8(&self.entry[from..self.entry_length]).unwrap_or("");
-                    canvas.draw_text_system(start, text_y, digits, INK);
+                    draw_text(canvas, start, text_y, digits, INK, BODY_SIZE);
                 } else {
                     for index in 0..self.entry_length - from {
                         fill_circle(
                             canvas,
                             start + index as i32 * OVERVIEW_TEXT_ADVANCE + 4,
-                            text_y + 7,
+                            field.y + field.height / 2,
                             7,
                             INK,
                         );
@@ -299,7 +392,7 @@ impl Desktop {
                     }
                     _ => catalog.lookup("enter_pin", "Enter PIN"),
                 };
-                canvas.draw_text_system(field.x + 43, text_y, prompt, MUTED);
+                draw_text(canvas, field.x + 43, text_y, prompt, MUTED, BODY_SIZE);
             }
 
             let submit = self.login_submit();
@@ -319,8 +412,8 @@ impl Desktop {
                 LockMode::ChangePin => "Continue",
             };
             let text_area = Area::new(submit.x - 12, submit.y, submit.width, submit.height);
-            center_text(canvas, text_area, text, INK);
-            let arrow_x = submit.x + submit.width / 2 + text_width(text) / 2 + 5;
+            center_text(canvas, text_area, text, INK, 19);
+            let arrow_x = submit.x + submit.width / 2 + libwoven::ui_text_width(text, 19) / 2 + 5;
             let arrow_y = submit.y + submit.height / 2;
             canvas.fill_rect(arrow_x, arrow_y, 16, 2, INK);
             for i in 0..6 {
@@ -346,7 +439,7 @@ impl Desktop {
                             fill
                         },
                     );
-                    center_text(canvas, row, text, INK);
+                    center_text(canvas, row, text, INK, BODY_SIZE);
                 }
             }
         }
@@ -375,8 +468,27 @@ impl Desktop {
                     if index == 3 && self.width < 620 {
                         continue;
                     }
-                    fill_rounded_blended(canvas, area, 8, FIELD, 195);
-                    center_text(canvas, area, text, INK);
+                    if visible.intersect(area).is_empty() {
+                        continue;
+                    }
+                    bordered(
+                        canvas,
+                        area,
+                        if high_contrast() {
+                            INK
+                        } else {
+                            rgb(58, 108, 167)
+                        },
+                        FIELD,
+                    );
+                    if self.width >= 700 {
+                        let icon = Area::new(area.x + 6, area.y, 28, area.height);
+                        action_icon(canvas, icon, index, self.login_dimmed);
+                        let y = area.y + (area.height - libwoven::ui_line_height(BODY_SIZE)) / 2;
+                        draw_text(canvas, area.x + 40, y, text, INK, BODY_SIZE);
+                    } else {
+                        action_icon(canvas, area, index, self.login_dimmed);
+                    }
                 }
                 if self.width >= 620 {
                     let volume = self.login_volume();
@@ -403,8 +515,22 @@ impl Desktop {
             let date = date_text(self.time);
             let date = core::str::from_utf8(&date).unwrap_or("");
             let right = self.width - 18;
-            canvas.draw_text_system(right - text_width(time), footer.y + 8, time, INK);
-            canvas.draw_text_system(right - text_width(date), footer.y + 28, date, MUTED);
+            draw_text(
+                canvas,
+                right - libwoven::ui_text_width(time, 21),
+                footer.y + 4,
+                time,
+                INK,
+                21,
+            );
+            draw_text(
+                canvas,
+                right - text_width(date),
+                footer.y + 29,
+                date,
+                MUTED,
+                BODY_SIZE,
+            );
         }
     }
 

@@ -206,6 +206,25 @@ fn proportional_path_never_drops_complex_real_glyphs() {
 }
 
 #[test]
+fn sign_in_capital_s_fits_the_native_outline_budget() {
+    use libwoven::graphics::{Color, Point, Renderer};
+
+    let bytes = include_bytes!("../../assets/fonts/NotoSans-Regular.ttf");
+    let face = TrueTypeFace::from_bytes(bytes).expect("production font must validate");
+    let mut pixels = [0u32; 32 * 32];
+    let mut canvas = Canvas::new(&mut pixels, 0, 0, 32, 32).expect("glyph canvas");
+    face.render_glyph(
+        'S',
+        Point::new(2, face.ascent_px(19)),
+        19,
+        Color::WHITE,
+        &mut Renderer::new(&mut canvas),
+    )
+    .expect("native outline should render without the bitmap fallback");
+    assert!(pixels.iter().any(|&pixel| pixel != 0));
+}
+
+#[test]
 fn glyph_cache_counters_distinguish_cold_fill_from_warm_hit() {
     use libwoven::graphics::glyph_cache_counters;
     let path = concat!(
