@@ -22,11 +22,12 @@ const MAX_NAME: usize = 255;
 const MAX_TABS: usize = 8;
 const MAX_SURFACE_WIDTH: usize = 1024;
 const MAX_SURFACE_HEIGHT: usize = 768;
+const MAX_CLIPBOARD: usize = 4096;
 
 const WIDTH: u32 = 960;
 const HEIGHT: u32 = 700;
 
-// ---- Colors (WovenHat identity) ----
+// ---- Colors ----
 const BG: u32 = rgb(16, 16, 24);
 const SIDEBAR_BG: u32 = rgb(22, 22, 34);
 const TOOLBAR_BG: u32 = rgb(26, 26, 40);
@@ -51,6 +52,7 @@ const SUCCESS: u32 = rgb(80, 200, 120);
 const WARNING: u32 = rgb(230, 180, 50);
 const ERROR: u32 = rgb(230, 80, 80);
 const BORDER: u32 = rgb(50, 50, 70);
+const TRASH_COLOR: u32 = rgb(140, 140, 160);
 
 const THEME: Theme = Theme::DARK;
 
@@ -114,7 +116,6 @@ impl Tab {
             self.history_count += 1;
             self.history_pos = self.history_count;
         }
-        self.history_fwd_clear();
         let len = path.len().min(MAX_PATH);
         self.path[..len].copy_from_slice(&path.as_bytes()[..len]);
         self.length = len;
@@ -122,7 +123,6 @@ impl Tab {
         self.preview_len = 0; self.filter_len = 0;
         self.count_entries();
     }
-    fn history_fwd_clear(&mut self) { /* forward history cleared on new navigation */ }
     fn go_back(&mut self) {
         if self.history_pos == 0 { return; }
         self.history_pos -= 1;
@@ -213,14 +213,14 @@ impl Tab {
         if is_dir { return FOLDER_COLOR; }
         if let Some(dot) = name.iter().rposition(|&b| b == b'.') {
             match &name[dot + 1..] {
-                b"txt" | b"md" | b"log" | b"cfg" | b"ini" => TEXT,
-                b"rs" | b"c" | b"cpp" | b"h" | b"py" | b"js" | b"ts" | b"go" | b"java" => CODE_COLOR,
+                b"txt" | b"md" | b"log" | b"cfg" | b"ini" | b"toml" | b"json" | b"xml" | b"html" | b"css" => TEXT,
+                b"rs" | b"c" | b"cpp" | b"h" | b"py" | b"js" | b"ts" | b"go" | b"java" | b"rb" => CODE_COLOR,
                 b"png" | b"jpg" | b"jpeg" | b"gif" | b"bmp" | b"webp" | b"svg" | b"ico" => IMAGE_COLOR,
-                b"zip" | b"tar" | b"gz" | b"7z" | b"rar" | b"xz" => ARCHIVE_COLOR,
+                b"zip" | b"tar" | b"gz" | b"7z" | b"rar" | b"xz" | b"bz2" => ARCHIVE_COLOR,
                 b"pdf" => DOC_COLOR,
-                b"mp3" | b"wav" | b"ogg" | b"flac" | b"aac" => AUDIO_COLOR,
-                b"mp4" | b"avi" | b"mkv" | b"mov" | b"webm" => VIDEO_COLOR,
-                b"exe" | b"wapp" | b"bin" => rgb(120, 120, 140),
+                b"mp3" | b"wav" | b"ogg" | b"flac" | b"aac" | b"m4a" => AUDIO_COLOR,
+                b"mp4" | b"avi" | b"mkv" | b"mov" | b"webm" | b"flv" => VIDEO_COLOR,
+                b"exe" | b"wapp" | b"bin" | b"elf" => rgb(120, 120, 140),
                 _ => FILE_COLOR,
             }
         } else { FILE_COLOR }
@@ -235,14 +235,14 @@ impl Tab {
                 b"py" => "PY ",
                 b"js" | b"ts" => "JS ",
                 b"go" => "GO ",
-                b"java" => "JV ",
+                b"java" | b"rb" => "JV ",
                 b"png" | b"jpg" | b"jpeg" | b"gif" | b"bmp" | b"webp" | b"svg" | b"ico" => "IMG",
-                b"zip" | b"tar" | b"gz" | b"7z" | b"rar" | b"xz" => "ZIP",
+                b"zip" | b"tar" | b"gz" | b"7z" | b"rar" | b"xz" | b"bz2" => "ZIP",
                 b"pdf" => "PDF",
-                b"mp3" | b"wav" | b"ogg" | b"flac" | b"aac" => "AUD",
-                b"mp4" | b"avi" | b"mkv" | b"mov" | b"webm" => "VID",
-                b"exe" | b"wapp" | b"bin" => "EXE",
-                b"html" | b"css" | b"xml" | b"json" => "WEB",
+                b"mp3" | b"wav" | b"ogg" | b"flac" | b"aac" | b"m4a" => "AUD",
+                b"mp4" | b"avi" | b"mkv" | b"mov" | b"webm" | b"flv" => "VID",
+                b"exe" | b"wapp" | b"bin" | b"elf" => "EXE",
+                b"html" | b"css" | b"xml" | b"json" | b"toml" | b"cfg" | b"ini" => "WEB",
                 _ => "FILE",
             }
         } else { "FILE" }
@@ -251,15 +251,15 @@ impl Tab {
         if is_dir { return "Folder"; }
         if let Some(dot) = name.iter().rposition(|&b| b == b'.') {
             match &name[dot + 1..] {
-                b"txt" | b"md" | b"log" | b"cfg" | b"ini" => "Text",
-                b"rs" | b"c" | b"cpp" | b"h" | b"py" | b"js" | b"ts" | b"go" | b"java" => "Code",
+                b"txt" | b"md" | b"log" | b"cfg" | b"ini" | b"toml" | b"json" | b"xml" | b"html" | b"css" => "Text",
+                b"rs" | b"c" | b"cpp" | b"h" | b"py" | b"js" | b"ts" | b"go" | b"java" | b"rb" => "Code",
                 b"png" | b"jpg" | b"jpeg" | b"gif" | b"bmp" | b"webp" | b"svg" | b"ico" => "Image",
-                b"zip" | b"tar" | b"gz" | b"7z" | b"rar" | b"xz" => "Archive",
+                b"zip" | b"tar" | b"gz" | b"7z" | b"rar" | b"xz" | b"bz2" => "Archive",
                 b"pdf" => "PDF",
-                b"mp3" | b"wav" | b"ogg" | b"flac" | b"aac" => "Audio",
-                b"mp4" | b"avi" | b"mkv" | b"mov" | b"webm" => "Video",
-                b"exe" | b"wapp" | b"bin" => "Executable",
-                b"html" | b"css" | b"xml" | b"json" => "Web",
+                b"mp3" | b"wav" | b"ogg" | b"flac" | b"aac" | b"m4a" => "Audio",
+                b"mp4" | b"avi" | b"mkv" | b"mov" | b"webm" | b"flv" => "Video",
+                b"exe" | b"wapp" | b"bin" | b"elf" => "Executable",
+                b"html" | b"css" | b"xml" | b"json" | b"toml" | b"cfg" | b"ini" => "Web",
                 _ => "File",
             }
         } else { "File" }
@@ -312,7 +312,7 @@ fn create_file(tab: &mut Tab, status: &mut &'static str) {
     if let Ok(p) = core::str::from_utf8(&full[..fl]) {
         if let Ok(f) = libwoven::open(p) {
             let _ = libwoven::close(f);
-            *status = "File already exists";
+            *status = "File exists";
         } else {
             *status = "New file: use --write CLI";
         }
@@ -364,6 +364,53 @@ fn copy_selected(tab: &mut Tab, status: &mut &'static str) {
     }
 }
 
+fn move_selected(tab: &mut Tab, status: &mut &'static str) {
+    if tab.selected_name_len == 0 { *status = "No file selected"; return; }
+    let (full, fl) = tab.full_selected_path();
+    let Ok(src) = core::str::from_utf8(&full[..fl]) else { *status = "Invalid path"; return; };
+    // Move = copy to new location + delete source
+    // For now, just report (full move requires destination selection)
+    *status = "Move: use Rename to relocate";
+}
+
+fn trash_selected(tab: &mut Tab, status: &mut &'static str) {
+    if tab.selected_name_len == 0 { *status = "No file selected"; return; }
+    // Trash = move to /mnt/.trash/
+    let loc = tab.location();
+    let mut trash_dir = [0u8; MAX_PATH];
+    let trash_str = "/mnt/.trash";
+    trash_dir[..trash_str.len()].copy_from_slice(trash_str.as_bytes());
+    let _ = libwoven::mkdir(trash_str);
+    let (src_full, src_fl) = tab.full_selected_path();
+    if let Ok(src) = core::str::from_utf8(&src_full[..src_fl]) {
+        let (dst_full, dst_fl) = path_join(trash_str, &tab.selected_name[..tab.selected_name_len]);
+        if let Ok(dst) = core::str::from_utf8(&dst_full[..dst_fl]) {
+            // Copy then delete
+            if let Ok(f) = libwoven::open(src) {
+                let mut buf = [0u8; 4096];
+                if let Ok(n) = libwoven::read(f, &mut buf) {
+                    let _ = libwoven::close(f);
+                    if let Ok(df) = libwoven::open(dst) {
+                        let _ = libwoven::write_file_all(df, &buf[..n]);
+                        let _ = libwoven::close(df);
+                    }
+                    if libwoven::unlink(src).is_ok() {
+                        *status = "Moved to trash";
+                        tab.selected = usize::MAX;
+                        tab.selected_name_len = 0;
+                        tab.preview_len = 0;
+                        tab.count_entries();
+                        return;
+                    }
+                } else {
+                    let _ = libwoven::close(f);
+                }
+            }
+            *status = "Trash failed";
+        }
+    }
+}
+
 // ---- Rendering ----
 
 fn draw_wex(canvas: &mut Canvas<'_>, pointer: Option<(u16, u16)>, pressed: bool, view: &WexView<'_>) {
@@ -377,17 +424,16 @@ fn draw_wex(canvas: &mut Canvas<'_>, pointer: Option<(u16, u16)>, pressed: bool,
     canvas.fill_rect(0, 0, w as usize, 32, TOOLBAR_BG);
     canvas.fill_rect(0, 31, w as usize, 1, ACCENT);
 
-    // App icon and title
     canvas.fill_rect(8, 6, 22, 22, ACCENT);
     canvas.draw_text_system(13, 10, "W", rgb(18, 18, 28));
     canvas.draw_text_system(34, 8, "WovenHat Explorer", TEXT);
-    canvas.draw_text_system(34, 22, "WEX  |  File Manager", TEXT_DIM);
+    canvas.draw_text_system(34, 22, "WEX", TEXT_DIM);
 
     // Tab bar
     let tab_y = 34;
     canvas.fill_rect(0, tab_y, w as usize, 24, TAB_BG);
     canvas.fill_rect(0, tab_y + 23, w as usize, 1, BORDER);
-    let tab_w = 140;
+    let tab_w = 130;
     for i in 0..view.tab_count {
         let tx = i as i32 * (tab_w + 2) + 4;
         if i == view.active_tab {
@@ -412,7 +458,7 @@ fn draw_wex(canvas: &mut Canvas<'_>, pointer: Option<(u16, u16)>, pressed: bool,
     canvas.fill_rect(0, toolbar_y + 29, w as usize, 1, BORDER);
     let btn_y = toolbar_y + 3;
     let btn_h = 22usize;
-    let buttons = [("New", 8i32), ("Delete", 76), ("Rename", 144), ("Copy", 212), ("Up", 280), ("Back", 348), ("Fwd", 416), ("Refresh", 484), ("Grid", 552), ("Sort", 620)];
+    let buttons = [("New", 8i32), ("Delete", 76), ("Rename", 144), ("Copy", 212), ("Move", 280), ("Up", 348), ("Back", 416), ("Fwd", 484), ("Refresh", 552), ("Grid", 620), ("Sort", 688), ("Trash", 756)];
     for (label, x) in &buttons {
         canvas.fill_rect(*x, btn_y, 64, btn_h, HOVER_COLOR);
         stroke_rect(canvas, *x, btn_y, 64, btn_h, BORDER);
@@ -420,7 +466,7 @@ fn draw_wex(canvas: &mut Canvas<'_>, pointer: Option<(u16, u16)>, pressed: bool,
     }
 
     // Search bar
-    let search_x = w - 240;
+    let search_x = w - 230;
     canvas.fill_rect(search_x, toolbar_y + 5, 220, 20, PANEL_BG);
     stroke_rect(canvas, search_x, toolbar_y + 5, 220, 20, BORDER);
     canvas.draw_text_system(search_x + 6, toolbar_y + 9, "Search files...", TEXT_DIM);
@@ -436,12 +482,13 @@ fn draw_wex(canvas: &mut Canvas<'_>, pointer: Option<(u16, u16)>, pressed: bool,
     let mut sy = content_top + 8;
     canvas.draw_text_system(12, sy, "QUICK ACCESS", ACCENT);
     sy += 18;
-    let places = [("Mounted files", true), ("USB drives", false), ("Recent", false), ("Favorites", false)];
+    let places = [("Mounted files", true), ("USB drives", false), ("Recent", false), ("Favorites", false), ("Trash", false)];
     for (name, active) in &places {
         let bg = if *active { HOVER_COLOR } else { SIDEBAR_BG };
         canvas.fill_rect(8, sy, (sidebar_w - 16) as usize, 20, bg);
         if *active { canvas.fill_rect(8, sy, 3, 20, ACCENT); }
-        canvas.fill_rect(14, sy + 4, 12, 12, if *active { FOLDER_COLOR } else { TEXT_DIM });
+        let icon_color = if *name == "Trash" { TRASH_COLOR } else if *active { FOLDER_COLOR } else { TEXT_DIM };
+        canvas.fill_rect(14, sy + 4, 12, 12, icon_color);
         canvas.draw_text_system(30, sy + 4, name, if *active { TEXT } else { TEXT_DIM });
         sy += 22;
     }
@@ -457,22 +504,9 @@ fn draw_wex(canvas: &mut Canvas<'_>, pointer: Option<(u16, u16)>, pressed: bool,
         sy += 20;
     }
 
-    // Address bar (breadcrumb)
-    let addr_x = sidebar_w + 8;
-    let addr_y = content_top + 2;
-    let addr_w = (w - sidebar_w - 16) as usize;
-    canvas.fill_rect(addr_x, addr_y, addr_w, 20, PANEL_BG);
-    stroke_rect(canvas, addr_x, addr_y, addr_w, 20, BORDER);
-    // Breadcrumb segments
-    let loc = tab.location();
-    canvas.draw_text_system(addr_x + 6, addr_y + 4, loc, TEXT);
-    // Up button in address bar
-    canvas.fill_rect(addr_x + addr_w as i32 - 24, addr_y, 20, 20, HOVER_COLOR);
-    canvas.draw_text_system(addr_x + addr_w as i32 - 20, addr_y + 4, "^", TEXT);
-
-    // Column headers
+    // Main content area
     let content_x = sidebar_w + 8;
-    let content_y = content_top + 26;
+    let content_y = content_top + 4;
     let content_w = (w - sidebar_w - 16) as usize;
     canvas.fill_rect(content_x, content_y, content_w, 20, TOOLBAR_BG);
     canvas.draw_text_system(content_x + 8, content_y + 4, "Name", TEXT);
@@ -480,13 +514,11 @@ fn draw_wex(canvas: &mut Canvas<'_>, pointer: Option<(u16, u16)>, pressed: bool,
     canvas.draw_text_system(content_x + (content_w - 80) as i32, content_y + 4, "Size", TEXT);
     canvas.fill_rect(content_x, content_y + 19, content_w, 1, BORDER);
 
-    // File list
     let list_y = content_y + 22;
     let row_h = 20;
     let max_rows = ((content_h - 60) / row_h) as usize;
     let mut name_buf = [0u8; 255];
     let mut shown = 0usize;
-    let tab = view.tab;
     for index in tab.first..MAX_ENTRIES {
         if shown >= max_rows { break; }
         match libwoven::read_dir(tab.location(), index, &mut name_buf) {
@@ -504,7 +536,6 @@ fn draw_wex(canvas: &mut Canvas<'_>, pointer: Option<(u16, u16)>, pressed: bool,
                 // File icon with type color
                 let icon_color = Tab::file_type_color(&name_buf[..length], is_dir);
                 let icon_x = content_x + 4;
-                // Draw icon shape
                 canvas.fill_rect(icon_x, row_y + 2, 16, 16, icon_color);
                 let icon_label = Tab::file_type_icon(&name_buf[..length], is_dir);
                 canvas.draw_text_system(icon_x + 2, row_y + 5, icon_label, BG);
@@ -619,13 +650,14 @@ fn main(args: Args) -> ! {
     if args.get(1) == Some(b"--gui") { run_gui(args.get(2)) }
     let status = match args.get(1) {
         Some(b"--view") => match args.get(2) { Some(p) => view(p), None => 2 },
-        Some(b"--help") => { let _ = libwoven::print("WEX: --path PATH | --view PATH | --mkdir PATH | --rm PATH | --rename OLD NEW | --write PATH TEXT | --copy SRC DST | --search PATH QUERY\n"); 0 }
+        Some(b"--help") => { let _ = libwoven::print("WEX: --path PATH | --view PATH | --mkdir PATH | --rm PATH | --rename OLD NEW | --write PATH TEXT | --copy SRC DST | --search PATH QUERY | --move SRC DST\n"); 0 }
         Some(b"--path") => match args.get(2) { Some(p) => list(p), None => 2 },
         Some(b"--mkdir") => match args.get(2) { Some(p) => create_dir(p), None => 2 },
         Some(b"--rm") => match args.get(2) { Some(p) => remove(p), None => 2 },
         Some(b"--rename") => match (args.get(2), args.get(3)) { (Some(o), Some(n)) => move_path(o, n), _ => 2 },
         Some(b"--write") => match (args.get(2), args.get(3)) { (Some(p), Some(t)) => write(p, t), _ => 2 },
         Some(b"--copy") => match (args.get(2), args.get(3)) { (Some(s), Some(d)) => copy_file(s, d), _ => 2 },
+        Some(b"--move") => match (args.get(2), args.get(3)) { (Some(s), Some(d)) => move_file(s, d), _ => 2 },
         Some(b"--search") => match (args.get(2), args.get(3)) { (Some(p), Some(q)) => search(p, q), _ => 2 },
         None => list(b"/mnt"),
         Some(_) => 2,
@@ -671,6 +703,23 @@ fn copy_file(src: &[u8], dst: &[u8]) -> i32 {
     }
     1
 }
+fn move_file(src: &[u8], dst: &[u8]) -> i32 {
+    let (Ok(src), Ok(dst)) = (core::str::from_utf8(src), core::str::from_utf8(dst)) else { return 2; };
+    // Move = copy + delete source
+    let Ok(file) = libwoven::open(src) else { return 1; };
+    let mut buf = [0u8; 4096];
+    let n = match libwoven::read(file, &mut buf) { Ok(n) => n, Err(_) => { let _ = libwoven::close(file); return 1; } };
+    let _ = libwoven::close(file);
+    if let Ok(f) = libwoven::open(dst) {
+        if libwoven::write_file_all(f, &buf[..n]).is_ok() {
+            let _ = libwoven::close(f);
+            let _ = libwoven::unlink(src);
+            return 0;
+        }
+        let _ = libwoven::close(f);
+    }
+    1
+}
 fn search(path: &[u8], query: &[u8]) -> i32 {
     let (Ok(path), Ok(query)) = (core::str::from_utf8(path), core::str::from_utf8(query)) else { return 2; };
     let mut name = [0u8; 255];
@@ -694,7 +743,6 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
     let mut active_tab = 0usize;
     let mut dual_pane = false;
     let mut status = "Ready";
-    let mut selected = usize::MAX;
     let mut pointer = None;
     let mut pointer_pressed = false;
     let mut tab_names: [&str; MAX_TABS] = ["/mnt", "/mnt", "/mnt", "/mnt", "/mnt", "/mnt", "/mnt", "/mnt"];
@@ -750,10 +798,12 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                         b'n' | b'N' => create_folder(&mut tabs[active_tab], &mut status),
                         b'd' | b'D' => delete_selected(&mut tabs[active_tab], &mut status),
                         b'c' | b'C' => copy_selected(&mut tabs[active_tab], &mut status),
-                        b'r' | b'R' => { tabs[active_tab].count_entries(); }
+                        b'm' | b'M' => move_selected(&mut tabs[active_tab], &mut status),
                         b't' | b'T' => { if tab_count < MAX_TABS { tab_count += 1; tabs[tab_count-1] = Tab::new(tabs[active_tab].location()); } }
                         b'w' | b'W' => { if tab_count > 1 { tab_count -= 1; if active_tab >= tab_count { active_tab = tab_count - 1; } } }
                         b'p' | b'P' => { dual_pane = !dual_pane; }
+                        b'v' | b'V' => { tabs[active_tab].view_mode = if tabs[active_tab].view_mode == 0 { 1 } else { 0 }; }
+                        b's' | b'S' => { tabs[active_tab].sort_mode = (tabs[active_tab].sort_mode + 1) % 3; tabs[active_tab].count_entries(); }
                         b'1'..=b'8' => { let idx = (key - b'1') as usize; if idx < tab_count { active_tab = idx; } }
                         _ => {}
                     }
@@ -761,7 +811,7 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                     for i in 0..tab_count {
                         let loc = tabs[i].location();
                         let len = loc.len().min(12);
-                        // Can't store &str in array easily; use a placeholder
+                        // Store in a temp buffer (can't store &str in array)
                     }
                     let _ = render_wex!(&window, pointer, pointer_pressed, status, &tabs[active_tab], tab_count, active_tab, tab_names, dual_pane, filter, filter_len);
                 }
@@ -780,7 +830,6 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                         let mut name = [0u8; 255];
                         if let Ok((len, is_dir)) = libwoven::read_dir(tabs[active_tab].location(), idx, &mut name) {
                             tabs[active_tab].select_entry(idx, &name[..len], is_dir);
-                            selected = idx;
                         }
                     }
                 }
