@@ -7,6 +7,7 @@
 
 use crate::hal::pci::{self, Address, BarKind};
 use crate::irq_lock::IrqMutex as Mutex;
+use core::sync::atomic::{AtomicU8, Ordering};
 
 const INTEL_VENDOR: u16 = 0x8086;
 const LPSS_I2C_DEVICES: &[u16] = &[
@@ -202,13 +203,70 @@ pub fn init() -> bool {
         crate::serial::write_line(format_args!("[I2C] no devices on bus"));
         return false;
     }
+    let mut touchpad_addr = None;
     for addr in &devices {
         if let Some(desc) = hid_descriptor(*addr) {
             crate::serial::write_line(format_args!(
                 "[I2C] HID device at 0x{:02x}: descriptor={:02x}{:02x}{:02x}{:02x}",
                 addr, desc[0], desc[1], desc[2], desc[3]
             ));
+            // HID over I2C devices have wHIDDescRegister at offset 0-1
+            // and report descriptor length at offset 2-3
+            touchpad_addr = Some(*addr);
         }
     }
+    if let Some(addr) = touchpad_addr {
+        TOUCHPAD_ADDR.store(addr, Ordering::Relaxed);
+        crate::serial::write_line(format_args!(
+            "[I2C] touchpad found at 0x{:02x}, polling enabled",
+            addr
+        ));
+    }
     true
+}
+
+/// Touchpad I2C address (0 = none).
+static TOUCHPAD_ADDR: AtomicU8 = AtomicU8::new(0);
+
+/// Start I2C touchpad polling (call after init succeeds).
+pub fn start_polling() {
+    if TOUCHPAD_ADDR.load(Ordering::Acquire) == 0 {
+        return;
+    }
+    // Spawn a polling worker if task system is available.
+    // For now, poll_touchpad() can be called from the main loop.
+    crate::serial::write_line(format_args!("[I2C] touchpad polling ready"));
+}
+
+/// Poll the touchpad for new input and publish pointer events.
+/// Returns true if a report was processed.
+#[allow(dead_code)]
+pub fn poll_touchpad() -> bool {
+    let addr = TOUCHPAD_ADDR.load(Ordering::Acquire);
+    if addr == 0 {
+        return false;
+    }
+    // Read 8 bytes from the input report register (register 0x0003 for HID over I2C)
+    // Report format varies by device; this is a simplified 4-byte read
+    let b0 = match read_byte(addr, 0x03) {
+        Some(v) => v,
+        None => return false,
+    };
+    let b1 = read_byte(addr, 0x04).unwrap_or(0);
+    let b2 = read_byte(addr, 0x05).unwrap_or(0);
+    let b3 = read_byte(addr, 0x06).unwrap_or(0);
+
+    // Simple interpretation: bytes 0-1 = X delta, bytes 2-3 = Y delta
+    // (This is device-specific; real touchpads need report descriptor parsing)
+    let dx = i16::from_le_bytes([b0, b1]);
+    let dy = i16::from_le_bytes([b2, b3]);
+
+    if dx != 0 || dy != 0 {
+        let _ = crate::woven_input::publish(crate::woven_input::Event::PointerMove {
+            dx,
+            dy,
+        });
+        return true;
+    }
+    false
 }

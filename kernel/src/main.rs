@@ -1716,6 +1716,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
         // Probe I2C bus for modern touchpads (HID over I2C).
         if i2c::init() {
             serial::write_line(format_args!("[BOOT] I2C touchpad probe complete"));
+            i2c::start_polling();
         } else {
             serial::write_line(format_args!("[BOOT] no I2C controller (normal on older systems)"));
         }
