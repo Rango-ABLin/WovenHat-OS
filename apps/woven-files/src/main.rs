@@ -560,12 +560,26 @@ fn draw_wex(canvas: &mut Canvas<'_>, pointer: Option<(u16, u16)>, pressed: bool,
                     canvas.fill_rect(content_x, row_y, content_w as usize, row_h as usize, PANEL_BG);
                 }
 
-                // File icon with type color
+                // File icon with type color and shape
                 let icon_color = Tab::file_type_color(&name_buf[..length], is_dir);
                 let icon_x = content_x + 4;
-                canvas.fill_rect(icon_x, row_y + 2, 16, 16, icon_color);
-                let icon_label = Tab::file_type_icon(&name_buf[..length], is_dir);
-                canvas.draw_text_system(icon_x + 2, row_y + 5, icon_label, BG);
+                let icon_y = row_y + 2;
+                if is_dir {
+                    // Folder shape: tab + body
+                    canvas.fill_rect(icon_x, icon_y, 8, 4, icon_color);
+                    canvas.fill_rect(icon_x, icon_y + 3, 16, 13, icon_color);
+                    canvas.fill_rect(icon_x + 1, icon_y + 4, 14, 11, BG);
+                    canvas.fill_rect(icon_x + 1, icon_y + 4, 14, 2, icon_color);
+                } else {
+                    // File shape: document with corner fold
+                    canvas.fill_rect(icon_x, icon_y, 12, 16, icon_color);
+                    canvas.fill_rect(icon_x + 10, icon_y, 6, 6, PANEL_BG);
+                    canvas.fill_rect(icon_x + 10, icon_y, 4, 2, icon_color);
+                    canvas.fill_rect(icon_x + 12, icon_y + 2, 2, 4, icon_color);
+                    // File type label
+                    let icon_label = Tab::file_type_icon(&name_buf[..length], is_dir);
+                    canvas.draw_text_system(icon_x + 1, icon_y + 5, icon_label, BG);
+                }
 
                 // Name
                 let text = core::str::from_utf8(&name_buf[..length]).unwrap_or("?");
