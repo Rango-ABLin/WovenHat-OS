@@ -107,6 +107,7 @@ mod livelog;
 mod memory;
 pub mod memory_pressure;
 mod mouse;
+mod i2c;
 mod network;
 mod notifications;
 #[cfg(any(
@@ -1711,6 +1712,12 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
             serial::write_line(format_args!(
                 "[BOOT] no PS/2 mouse (normal on systems with only USB/I2C input)"
             ));
+        }
+        // Probe I2C bus for modern touchpads (HID over I2C).
+        if i2c::init() {
+            serial::write_line(format_args!("[BOOT] I2C touchpad probe complete"));
+        } else {
+            serial::write_line(format_args!("[BOOT] no I2C controller (normal on older systems)"));
         }
         if !smp::routed_irq() {
             pic::unmask(timer::IRQ);
