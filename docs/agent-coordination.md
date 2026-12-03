@@ -12471,3 +12471,8 @@ USB status rendered in QEMU. Release USB boot passed at 12 CPUs. QEMU lane relea
 ## Codex - USB diagnostics without WovenFiles
 Adding status to F12 console and testing a smaller Files startup window. Reserving QEMU lane.
 Files launch and F12 console validated in QEMU on 1/2/4 CPUs. The tested image passed USB boot on 12 CPUs. QEMU lane released.
+
+## Codex - native USB port visibility
+Adding root-port and HID evidence to F12 status. No QEMU lane reserved.
+Reserved QEMU lane for the 12-CPU USB boot preflight.
+12-CPU release USB boot passed. QEMU lane released. Native port snapshot pending.

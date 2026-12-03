@@ -1509,7 +1509,10 @@ impl Desktop {
             }
             Key::F1 => return self.toggle_launcher(),
             // Tiling waits until the launcher closes.
-            Key::Char(_) | Key::WindowNext | Key::WindowPrevious | Key::F2 | Key::F3 | Key::F4 => {}
+            Key::Char(_) | Key::WindowNext | Key::WindowPrevious | Key::F2 | Key::F3 | Key::F4
+            | Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight
+            | Key::Home | Key::End | Key::PageUp | Key::PageDown
+            | Key::Delete | Key::Insert => {}
         }
         before.union(self.overview_area())
     }

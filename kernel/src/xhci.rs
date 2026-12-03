@@ -2594,6 +2594,44 @@ pub fn usb_disk_info() -> Option<UsbDiskInfo> {
     usb_disk_inventory().into_iter().flatten().next().map(|(_, info)| info)
 }
 
+/// Capture root-port state in the mount worker, outside the input IRQ path.
+#[cfg(not(feature = "qemu-test"))]
+pub(crate) fn port_diagnostics() -> alloc::string::String {
+    use core::fmt::Write;
+
+    let mut status = alloc::string::String::new();
+    let (keyboards, mice, ports, registers) = {
+        let guard = CONTROLLER.lock();
+        let Some(controller) = guard.as_ref() else {
+            return status;
+        };
+        let (keyboards, mice) = count_inputs(controller);
+        let ports = controller.max_ports.min(16);
+        let mut registers = [Err(InitError::InvalidRegisters); 16];
+        for (index, register) in registers.iter_mut().take(usize::from(ports)).enumerate() {
+            *register = mmio_read32(controller.op_base + 0x400 + index as u64 * 0x10);
+        }
+        (keyboards, mice, ports, registers)
+    };
+    let vector = INPUT_VECTOR.load(Ordering::Acquire);
+    let _ = writeln!(status, "USB keys={keyboards} mice={mice} irq={vector:#x}");
+    for (index, register) in registers.into_iter().take(usize::from(ports)).enumerate() {
+        let port = index + 1;
+        match register {
+            Ok(value) => {
+                let connected = value & 1;
+                let enabled = (value >> 1) & 1;
+                let speed = (value >> 10) & 15;
+                let _ = writeln!(status, "P{port}: link={connected} en={enabled} speed={speed}");
+            }
+            Err(_) => {
+                let _ = writeln!(status, "P{port}: MMIO error");
+            }
+        }
+    }
+    status
+}
+
 /// Snapshot the attached devices while their metadata is consistent.
 #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
 pub fn usb_disk_inventory() -> [Option<(UsbDisk, UsbDiskInfo)>; MAX_USB_DISKS] {

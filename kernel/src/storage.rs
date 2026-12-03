@@ -3750,6 +3750,7 @@ fn usb_mount_worker() -> ! {
                 }
             }
         }
+        status.push_str(&crate::xhci::port_diagnostics());
         let _ = vfs::overwrite_trusted("/usb-status.txt", status.as_bytes());
         {
             let mut screen = USB_STATUS_SCREEN.lock();
