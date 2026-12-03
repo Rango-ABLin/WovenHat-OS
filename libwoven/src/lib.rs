@@ -14772,7 +14772,7 @@ impl<'a> Canvas<'a> {
     /// Draw system labels using the fixed-cell metrics expected by the layout.
     pub fn draw_text_system(&mut self, x: i32, y: i32, text: &str, color: u32) {
         if let Some(face) = crate::graphics::load_system_font_face() {
-            self.draw_text_ttf(x, y, text, color, face, 18);
+            self.draw_text_ttf(x, y, text, color, face, 14);
         } else {
             self.draw_text(x, y, text, color);
         }
