@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import socket
 import subprocess
@@ -166,6 +167,8 @@ def main():
     parser.add_argument('--usb-boot', action='store_true',
                         help='boot the image as USB mass storage on a q35 xHCI controller')
     parser.add_argument('--usb-boot-diagnostics', action='store_true')
+    parser.add_argument('--late-usb-storage', action='store_true',
+                        help='attach a read-only USB disk after boot on an empty controller')
     parser.add_argument('--usb-boot-preflight', action='store_true',
                         help='verify USB boot and demo sign-in through the first desktop frame')
     parser.add_argument('--supervisor-test', action='store_true',
@@ -175,11 +178,13 @@ def main():
     parser.add_argument('--phase-d-splash-test', action='store_true',
                         help='capture and verify splash-to-desktop framebuffer ownership')
     args = parser.parse_args()
+    if args.late_usb_storage and (not args.usb_boot_preflight or args.usb_boot):
+        parser.error('--late-usb-storage requires --usb-boot-preflight and a separate boot disk')
     if args.usb_boot_preflight:
         if args.supervisor_test or args.woven_init_failure_test or args.phase_d_splash_test:
             parser.error('--usb-boot-preflight requires the normal hardware-demo runtime')
         args.hardware_demo = True
-        args.usb_boot = True
+        args.usb_boot = not args.late_usb_storage
     if (args.hardware_demo or args.supervisor_test or args.woven_init_failure_test
             or args.phase_d_splash_test):
         args.system_apps = True
@@ -284,8 +289,14 @@ def main():
                      '-device', 'usb-storage,bus=boot-xhci.0,drive=boot,bootindex=1']
                     if args.usb_boot else ['-device', 'virtio-blk-pci,drive=boot,bootindex=1'])
     accelerator = 'whpx' if args.accelerator == 'whpx' else 'tcg,tb-size=128'
+    if args.late_usb_storage:
+        external = out / 'external.img'
+        fixture = runpy.run_path(str(root / 'scripts' / 'test-stage13-17-foreign-disk.py'))
+        fixture['foreign_fat32'](external)
+        boot_devices += ['-device', 'qemu-xhci,id=external-xhci',
+                         '-drive', f'if=none,id=external,format=raw,readonly=on,file={external}']
     command = [str(qemu), '-accel', accelerator, '-machine',
-               'q35' if args.usb_boot else 'pc', '-m', args.memory, '-smp', str(args.cpus),
+               'q35' if args.usb_boot or args.late_usb_storage else 'pc', '-m', args.memory, '-smp', str(args.cpus),
                '-display', 'none', '-serial', f'file:{serial}', '-no-reboot',
                '-qmp', f'tcp:127.0.0.1:{port},server=on,wait=off',
                '-drive', f'if=pflash,unit=0,format=raw,readonly=on,file={firmware}',
@@ -455,6 +466,24 @@ def main():
                             return response['return']
 
                 execute('qmp_capabilities')
+                if args.late_usb_storage:
+                    baseline = '[USB] deferred enumeration found no storage: keyboards=0 mice=0'
+                    deadline = time.monotonic() + 30
+                    while baseline not in serial.read_text(errors='replace'):
+                        if process.poll() is not None or time.monotonic() > deadline:
+                            raise RuntimeError(f'Empty xHCI controller did not start; evidence: {out}')
+                        time.sleep(0.1)
+                    execute('device_add', {'driver': 'usb-storage', 'bus': 'external-xhci.0',
+                                           'drive': 'external', 'id': 'external-stick'})
+                    deadline = time.monotonic() + 30
+                    mounted = '[FS] FAT32/WovenFS mounted at /mnt from xhci0; imported 1 entries'
+                    while True:
+                        evidence = serial.read_text(errors='replace')
+                        if '[USB] re-enumerated on port ' in evidence and mounted in evidence:
+                            break
+                        if process.poll() is not None or time.monotonic() > deadline:
+                            raise RuntimeError(f'USB hotplug or FAT32 mount was not observed; evidence: {out}')
+                        time.sleep(0.1)
                 if args.system_apps:
                     # The desktop session holds the keyboard (Stage 20.15):
                     # F12 switches to the diagnostic console first.

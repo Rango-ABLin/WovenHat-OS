@@ -5571,3 +5571,29 @@ slot's DCBAA entry and returns its DMA frames. A failed command leaves the
 frames allocated. The live QEMU gate covers one root-port tablet unplug and
 replug with a PS/2 mouse attached. Hub-port changes, native HID hardware,
 and reclamation after an unacknowledged removal require separate evidence.
+
+## External USB storage audit (2026-12-03)
+
+The native report established that WovenDesktop starts but USB peripherals
+are unavailable. An earlier diagnostic shell listed no registered xHCI
+controller. The physical initialization error was unavailable, so the
+source findings below remain candidate explanations for the hardware failure.
+
+xHCI controller initialization previously required an attached device and
+reset that port before registering the controller. An empty or unsettled
+port could therefore prevent the bus from coming online. Controller startup
+now stands on its own. Enumeration owns port reset and slot allocation.
+The single-device diagnostics still explicitly prepare a device slot.
+The event worker starts for an empty or storage-only bus, allowing later
+attach notifications to reach enumeration. Rescans skip the live storage
+port. Firmware ownership now goes through one bounded handoff and stops
+before controller reset if firmware retains ownership.
+
+Device discovery, transport, and mounting have separate limits.
+The current transport supports Bulk-Only SCSI with 512-byte sectors and
+one active disk per controller. UAS-only bridges and 4 KiB native sectors
+fall outside that path. The automatic mount is the existing /mnt root
+selection for FAT32 or WovenFS when no other root owns it. The boot stick
+can occupy the USB storage slot. Multiple external drives alongside the
+boot stick, independent mounts alongside an internal root, and safe
+filesystem rebinding after physical removal remain open.

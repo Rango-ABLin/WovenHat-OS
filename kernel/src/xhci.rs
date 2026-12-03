@@ -485,7 +485,6 @@ impl XhciController {
             return Err(InitError::InvalidRegisters);
         }
         let context_size = if hcc1 & (1 << 2) != 0 { 64 } else { 32 };
-        bios_handoff(mmio, hcc1)?;
         let runtime_base = mmio + u64::from(mmio_read32(mmio + 0x18)? & !0x1f);
         let doorbell_base = mmio + u64::from(mmio_read32(mmio + 0x14)? & !0x3);
         let op_base = mmio + u64::from(cap_length);
@@ -557,13 +556,7 @@ impl XhciController {
         hw_diag!(b"[XHCI] controller start requested\n");
         wait_until(op_base + 0x04, 1, 0)?;
 
-        let connected_port = find_connected_port(op_base, max_ports)?;
-        crate::serial::write_line(format_args!(
-            "[XHCI] connected port {} found",
-            connected_port
-        ));
-        hw_diag!(b"[XHCI] connected port found\n");
-        let mut controller = Self {
+        Ok(Self {
             address,
             original_command: device.command,
             max_slots,
@@ -578,7 +571,7 @@ impl XhciController {
             _erst: erst,
             event_index: 0,
             event_cycle: true,
-            connected_port,
+            connected_port: 0,
             slot_id: 0,
             output_context: None,
             ep0_ring: None,
@@ -606,17 +599,18 @@ impl XhciController {
             stashed: [(HidKind::Other, 0, [0; MAX_REPORT]); STASHED_REPORTS],
             #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
             stashed_len: 0,
-        };
-        controller.reset_port(connected_port)?;
-        crate::serial::write_line(format_args!(
-            "[XHCI] port {} reset complete",
-            connected_port
-        ));
-        hw_diag!(b"[XHCI] port reset complete\n");
-        controller.slot_id = controller.enable_slot()?;
-        crate::serial::write_line(format_args!("[XHCI] initial slot enabled"));
-        hw_diag!(b"[XHCI] initial slot enabled\n");
-        Ok(controller)
+        })
+    }
+
+    /// Prepare a device only for the single-device probe paths.
+    fn prepare_probe_slot(&mut self) -> Result<(), InitError> {
+        if self.slot_id == 0 {
+            let port = find_connected_port(self.op_base, self.max_ports)?;
+            self.reset_port(port)?;
+            self.slot_id = self.enable_slot()?;
+            self.connected_port = port;
+        }
+        Ok(())
     }
 
     /// Disable xHCI interrupt generation and halt the controller before any
@@ -758,6 +752,7 @@ impl XhciController {
     }
 
     fn enumerate_hid(&mut self) -> Result<HidSummary, InitError> {
+        self.prepare_probe_slot()?;
         self.address_device()?;
         let (descriptor, total_length, configuration) = self.read_configuration()?;
         self.finish_hid(&descriptor, total_length, configuration)
@@ -845,6 +840,7 @@ impl XhciController {
     }
 
     fn enumerate_bluetooth(&mut self) -> Result<BluetoothUsbInterface, InitError> {
+        self.prepare_probe_slot()?;
         self.address_device()?;
         let mut descriptor = DmaPage::allocate_zeroed().ok_or(InitError::DmaUnavailable)?;
         self.control_in(
@@ -1369,11 +1365,8 @@ impl XhciController {
             if count == MAX_INPUTS {
                 break;
             }
-            if self
-                .inputs
-                .iter()
-                .flatten()
-                .any(|device| device.port == port)
+            if self.inputs.iter().flatten().any(|device| device.port == port)
+                || self.storage.as_ref().is_some_and(|device| device.port == port)
             {
                 continue;
             }
@@ -2698,7 +2691,8 @@ pub struct InputSummary {
 /// Stage 13.13: deliver the controller's keyboards and mice into WovenInput.
 /// Enumerates every connected port, binds an MSI/MSI-X vector through the
 /// driver manager for `driver`, and starts a worker that sleeps until that
-/// vector fires. Without any keyboard or mouse, nothing is started.
+/// vector fires. Keep the worker active on empty and storage-only buses so
+/// later port changes can be serviced.
 #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
 pub fn start_input(driver: &'static str) -> Result<InputSummary, InitError> {
     let (keyboards, mice) = {
@@ -2707,13 +2701,6 @@ pub fn start_input(driver: &'static str) -> Result<InputSummary, InitError> {
         controller.enumerate_inputs(1..=controller.max_ports);
         count_inputs(controller)
     };
-    if keyboards + mice == 0 {
-        return Ok(InputSummary {
-            keyboards,
-            mice,
-            vector: 0,
-        });
-    }
     if let Some(vector) =
         (INPUT_VECTOR.load(Ordering::Acquire) != 0).then(|| INPUT_VECTOR.load(Ordering::Acquire))
     {
@@ -3179,10 +3166,11 @@ fn usage_key(usage: u8, shift: bool, control: bool, alt: bool) -> Option<Key> {
 }
 
 pub fn init() -> Result<(u8, u8, u8, u8), InitError> {
-    if let Some(summary) = CONTROLLER.lock().as_ref().map(XhciController::summary) {
-        return Ok(summary);
-    }
-    init_at(find_controller().ok_or(InitError::MissingController)?)
+    init_at(find_controller().ok_or(InitError::MissingController)?)?;
+    let mut slot = CONTROLLER.lock();
+    let controller = slot.as_mut().ok_or(InitError::MissingController)?;
+    controller.prepare_probe_slot()?;
+    Ok(controller.summary())
 }
 
 /// Initialize the controller at `device`, the function its driver is bound
@@ -3440,7 +3428,10 @@ fn wait_for_connection(op_base: u64, max_ports: u8) -> u8 {
 /// it, firmware can keep driving the controller behind the driver's back.
 fn take_from_firmware(mmio: u64, hcc1: u32) -> Result<(), InitError> {
     let mut offset = u64::from(hcc1 >> 16) * 4;
-    while offset != 0 {
+    for _ in 0..64 {
+        if offset == 0 {
+            return Ok(());
+        }
         let capability = mmio + offset;
         let header = mmio_read32(capability)?;
         if header & 0xff == XECP_LEGACY_SUPPORT {
@@ -3455,11 +3446,10 @@ fn take_from_firmware(mmio: u64, hcc1: u32) -> Result<(), InitError> {
                 }
                 let now = mmio_read32(capability)?;
                 if now & LEGACY_BIOS_OWNED != 0 {
-                    // The firmware did not let go: take it anyway.
                     crate::serial::write_line(format_args!(
-                        "[USB] xHCI: firmware kept ownership; forcing the handoff"
+                        "[XHCI] firmware ownership did not clear at +{offset:#x}"
                     ));
-                    mmio_write32(capability, (now & !LEGACY_BIOS_OWNED) | LEGACY_OS_OWNED)?;
+                    return Err(InitError::ControllerTimeout);
                 }
             }
             // USB Legacy Support Control/Status: SMI enables off, the
@@ -3478,7 +3468,7 @@ fn take_from_firmware(mmio: u64, hcc1: u32) -> Result<(), InitError> {
             offset + u64::from(next) * 4
         };
     }
-    Ok(())
+    Err(InitError::InvalidRegisters)
 }
 
 fn parse_hid_interface(bytes: &[u8], configuration: u8) -> Option<HidInterface> {
@@ -4198,57 +4188,6 @@ fn trb_type(control: u32) -> u32 {
 }
 fn completion_code(status: u32) -> u8 {
     (status >> 24) as u8
-}
-
-fn bios_handoff(mmio: u64, hcc1: u32) -> Result<(), InitError> {
-    let xecp = ((hcc1 >> 16) & 0xffff) as u64;
-    if xecp == 0 {
-        return Ok(());
-    }
-    let mut offset = xecp * 4;
-    for _ in 0..64 {
-        let cap = mmio_read32(mmio + offset)?;
-        let id = (cap & 0xff) as u8;
-        let next = ((cap >> 8) & 0xff) as u64;
-        if id == 1 {
-            // USBLEGSUP: request OS ownership (bit 24), wait for BIOS to release (bit 16).
-            let legsup = mmio_read32(mmio + offset)?;
-            if legsup & (1 << 16) != 0 {
-                mmio_write32(mmio + offset, legsup | (1 << 24))?;
-                let mut released = false;
-                for _ in 0..POLL_LIMIT {
-                    let current = mmio_read32(mmio + offset)?;
-                    if current & (1 << 16) == 0 {
-                        released = true;
-                        break;
-                    }
-                    core::hint::spin_loop();
-                }
-                if !released {
-                    crate::serial::write_line(format_args!(
-                        "[XHCI] BIOS ownership handoff timed out at +{:#x}",
-                        offset
-                    ));
-                    return Err(InitError::ControllerTimeout);
-                }
-            }
-            // USBLEGCTLSTS: clear SMI enables/status as best-effort; BIOS should have
-            // released ownership. Preserve reserved bits by writing only known RWC/enable
-            // clear pattern 0.
-            let _ = mmio_write32(mmio + offset + 4, 0);
-            crate::serial::write_line(format_args!(
-                "[XHCI] BIOS/OS handoff complete (USBLEGSUP at +{:#x})",
-                offset
-            ));
-            hw_diag!(b"[XHCI] BIOS/OS handoff complete\n");
-            return Ok(());
-        }
-        if next == 0 {
-            break;
-        }
-        offset += next * 4;
-    }
-    Ok(())
 }
 
 fn find_connected_port(op_base: u64, max_ports: u8) -> Result<u8, InitError> {

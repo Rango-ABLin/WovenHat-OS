@@ -12446,3 +12446,6 @@ Normal and forced-scale-rejection USB gates completed. Released the QEMU lane. N
 ## Codex - keyboard-free native USB diagnostics
 Working on an opt-in xHCI boot screen. Reserving serialized QEMU for its boot check.
 Captured the USB diagnostic screen and verified sign-in at 1/2/4/12 CPUs. QEMU lane released. Native screen capture pending.
+
+## Codex - external USB storage audit
+Auditing xHCI discovery, enumeration and mount behavior. Reserving serialized QEMU USB acceptance.
