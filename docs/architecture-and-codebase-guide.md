@@ -8,6 +8,14 @@ in the FAT32 boot sector or in the root directory. Attach the dedicated log
 stick before boot so it is available when the logger first chooses a volume.
 Once chosen, the same device backs that boot's log.
 
+The fixed-size boot log starts with a versioned runtime snapshot that
+identifies the build and records CPU and memory state, the graphics backend
+and frame counters, pointer counters, xHCI root ports, and every attached
+USB disk. Normal flushes refresh the snapshot. Panic flushes reuse the last
+sample. The remainder of the file is the bounded kernel serial record.
+USB log persistence requires an enumerated writable log volume. The opt-in
+boot diagnostic screen can report port state even when logging is unavailable.
+
 ## Native xHCI startup (2026-12-03)
 
 xHCI initialization observes Controller Not Ready around the hardware reset

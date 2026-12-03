@@ -2623,8 +2623,8 @@ pub fn usb_disk_info() -> Option<UsbDiskInfo> {
     usb_disk_inventory().into_iter().flatten().next().map(|(_, info)| info)
 }
 
-/// Capture root-port state in the mount worker, outside the input IRQ path.
-#[cfg(not(feature = "qemu-test"))]
+/// Capture root-port state in a worker, outside the input IRQ path.
+#[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
 pub(crate) fn port_diagnostics() -> alloc::string::String {
     use core::fmt::Write;
 
@@ -2651,7 +2651,11 @@ pub(crate) fn port_diagnostics() -> alloc::string::String {
                 let connected = value & 1;
                 let enabled = (value >> 1) & 1;
                 let speed = (value >> 10) & 15;
-                let _ = writeln!(status, "P{port}: link={connected} en={enabled} speed={speed}");
+                let power = (value >> 9) & 1;
+                let _ = writeln!(
+                    status,
+                    "P{port}: link={connected} en={enabled} speed={speed} power={power} raw={value:#010x}"
+                );
             }
             Err(_) => {
                 let _ = writeln!(status, "P{port}: MMIO error");

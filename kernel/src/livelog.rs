@@ -67,6 +67,8 @@ struct Log {
     partial: String,
     issues: Vec<String>,
     flushes: u64,
+    /// Last routine snapshot. Panic flushes reuse it without probing devices.
+    diagnostics: String,
 }
 
 /// Held only to take the log out or put it back, never across I/O: a
@@ -153,6 +155,7 @@ fn initialize() -> Result<u32, Error> {
         CAPACITY / 1024
     ));
     inventory();
+    log.diagnostics = diagnostics();
     let mut disk = log.disk;
     let _ = flush(&mut log, &mut disk);
     *LOG.lock() = Some(log);
@@ -165,6 +168,7 @@ pub fn flush_now() -> bool {
     let Some(mut log) = LOG.lock().take() else {
         return false;
     };
+    log.diagnostics = diagnostics();
     let mut disk = log.disk;
     let ok = flush(&mut log, &mut disk);
     *LOG.lock() = Some(log);
@@ -292,6 +296,7 @@ fn open(disk: &mut xhci::UsbDisk, dedicated: bool) -> Result<Log, Error> {
         partial: String::new(),
         issues: Vec::new(),
         flushes: 0,
+        diagnostics: String::new(),
     })
 }
 
@@ -393,6 +398,14 @@ fn summary(log: &Log, head: usize) -> Vec<u8> {
         );
     }
     let _ = writeln!(text, "Kernel version: {}", env!("CARGO_PKG_VERSION"));
+    let build_id = option_env!("WOVENHAT_LIVE_BUILD_ID").unwrap_or("unlabeled");
+    let build_id = build_id
+        .chars()
+        .take(80)
+        .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'));
+    text.push_str("Build: ");
+    text.extend(build_id);
+    text.push('\n');
     let _ = writeln!(
         text,
         "Flushes: {}; log bytes: {}{}",
@@ -404,6 +417,7 @@ fn summary(log: &Log, head: usize) -> Vec<u8> {
             ""
         }
     );
+    text.push_str(&log.diagnostics);
     let _ = writeln!(text, "Issues found in the log: {}", log.issues.len());
     for issue in &log.issues {
         let _ = writeln!(text, "  {}", issue);
@@ -414,6 +428,53 @@ fn summary(log: &Log, head: usize) -> Vec<u8> {
     bytes.resize(SUMMARY - footer.len(), b' ');
     bytes.extend_from_slice(footer);
     bytes
+}
+
+/// Numeric runtime evidence sampled without holding the live-log lock.
+fn diagnostics() -> String {
+    use core::fmt::Write;
+    let mut text = String::new();
+    let _ = writeln!(
+        text,
+        "[LIVE STATE v1] tick={} cpus={} diagnostic_boot={}",
+        crate::timer::ticks(),
+        crate::smp::online_count(),
+        cfg!(feature = "usb-boot-diagnostics"),
+    );
+    let memory = crate::memory::stats();
+    let _ = writeln!(
+        text,
+        "memory frames_total={} allocated={} free={}",
+        memory.total_frames, memory.allocated_frames, memory.remaining_frames,
+    );
+    let frame = crate::compositor::frame_telemetry();
+    let _ = writeln!(
+        text,
+        "graphics path={} caps={:#x} gpu_gen={} frames={} skipped={} missed={} damage_pixels={} submit={} complete={} physical={}",
+        frame.presentation_path, frame.capabilities, frame.gpu_generation, frame.frame_count,
+        frame.skipped_frames, frame.missed_vblanks, frame.last_damage_pixels,
+        frame.last_submit_tick, frame.last_complete_tick, frame.physical_present_ticks,
+    );
+    let pointer = crate::woven_input::pointer_source_telemetry();
+    let (reports, passes) = xhci::input_counters();
+    let _ = writeln!(
+        text,
+        "input usb_reports={reports} worker_passes={passes} hotplug_gen={} absolute={} relative_suppressed={} latch={} retired={}",
+        xhci::usb_hotplug_generation(), pointer.absolute_reports, pointer.relative_swallowed,
+        pointer.latch_active, pointer.latch_retirements,
+    );
+    let ports = xhci::port_diagnostics();
+    if ports.is_empty() {
+        text.push_str("USB controller state unavailable\n");
+    } else {
+        text.push_str(&ports);
+    }
+    let disks = xhci::usb_disk_inventory();
+    let _ = writeln!(text, "USB disks={}", disks.iter().flatten().count());
+    for (disk, info) in disks.into_iter().flatten() {
+        let _ = writeln!(text, "  disk={} port={} blocks={}", disk.0, info.port, info.blocks);
+    }
+    text
 }
 
 /// What the machine is: written to the log once when it starts.
@@ -447,7 +508,7 @@ fn inventory() {
         ));
         index += 1;
     }
-    if let Some(info) = xhci::usb_disk_info() {
+    for (_, info) in xhci::usb_disk_inventory().into_iter().flatten() {
         serial::write_line(format_args!(
             "[INVENTORY] usb disk port {} '{}' '{}' {} blocks",
             info.port,

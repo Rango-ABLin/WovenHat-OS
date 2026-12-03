@@ -311,6 +311,11 @@ def main():
                 if item not in text:
                     errors.append(f'the log lacks {item!r}')
             summary = text[:4096]
+            for item in (b'Build: ', b'[LIVE STATE v1]', b'memory frames_total=', b'graphics path=',
+                         b'input usb_reports=', b'USB keys=', b'P1: link=',
+                         b'USB disks='):
+                if item not in summary:
+                    errors.append(f'the live snapshot lacks {item!r}')
             if not production and b'  [S13.19] simulated driver FAILURE for the summary' not in summary:
                 errors.append('the summary does not list the reported failure')
     if errors:

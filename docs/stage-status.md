@@ -1,5 +1,14 @@
 # Stage status
 
+## Live-machine diagnostic log snapshot — 2026-12-03
+
+The boot-log header contains a build ID and bounded USB port, disk, memory,
+input, and graphics state alongside the existing kernel log and hardware
+inventory. QEMU verified the new fields in logs on the dedicated stick on
+1, 2, and 4 CPUs and in the GPT fallback on 4 CPUs. The automatic-screen
+image passed 12-CPU USB boot and was flashed with matching read-back.
+Native USB log creation remains open.
+
 ## Dedicated 4 GB USB live log — 2026-12-03
 
 The existing MBR FAT32 test stick is labeled `WOVENLOG` and retains

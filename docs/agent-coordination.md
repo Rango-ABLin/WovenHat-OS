@@ -12526,3 +12526,11 @@ The laptop retest of the flashed G0 image still displayed no USB drives. Native 
 ## Codex - dedicated 4 GB WOVENLOG stick
 Labeled the existing FAT32 MBR test stick without formatting it. Validating MBR log selection before the GPT boot-stick fallback. Reserved the serialized QEMU lane.
 Dedicated MBR preference and GPT fallback passed on 1/2/4 CPUs, with host tests and warning-denying host/stage Clippy. Isolated boot image passed 12-CPU USB boot and was flashed and read-back verified on the 15.7 GB stick. The 4 GB WOVENLOG retains WH-TEST.TXT. Released QEMU lane. Native log creation pending.
+
+## Codex - automatic native USB diagnostic snapshot
+The laptop boot produced no LOGS directory on either stick. Expanding the opt-in boot screen with controller and port state. Reserved the QEMU lane.
+Expanded automatic USB diagnostics verified visually in QEMU and through 12-CPU USB boot and sign-in. Hardware-demo diagnostic Clippy passed. Image was flashed and read-back verified on the 15.7 GB boot stick; 4 GB WOVENLOG is still mounted with WH-TEST.TXT. QEMU lane released. Awaiting laptop screen photo.
+
+## Codex - live-machine diagnostic log contents
+Adding bounded runtime evidence to the boot-log summary and checking log routing and contents. Reserved QEMU lane.
+Expanded diagnostic summary verified on dedicated MBR (1/2/4) and GPT fallback (4) QEMU runs. Diagnostic boot passed on 12 CPUs. Flashed and byte-verified the 15.7 GB boot stick; 4 GB WOVENLOG still has WH-TEST.TXT. Released QEMU lane. Native capture pending.
