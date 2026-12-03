@@ -479,6 +479,20 @@ fn shade_flat_wallpaper(canvas: &mut Canvas<'_>, height: i32, contrast: bool, di
     });
 }
 
+fn shade_flat_login_wallpaper(canvas: &mut Canvas<'_>, height: i32) {
+    let mut previous_y = None;
+    let mut colors = [0; 2];
+    canvas.shade(|x, y| {
+        if previous_y != Some(y) {
+            let base = login_wallpaper(x, y, height);
+            colors = [base, base];
+            colors = colors.map(|color| blend(rgb(0, 0, 0), color, LOCK_DIM));
+            previous_y = Some(y);
+        }
+        colors[0]
+    });
+}
+
 /// Clock text for `time`: `HH:MM`, or `HH:MM:SS` with `seconds`, and dashes
 /// when the clock could not be read. Returns the bytes and their length.
 fn clock_text(time: Option<DateTime>, seconds: bool) -> ([u8; 8], usize) {
@@ -2360,7 +2374,8 @@ impl Desktop {
                 blend(rgb(0, 0, 0), login_wallpaper(x, y, height), LOCK_DIM)
             });
         } else {
-            shade_flat_wallpaper(canvas, height, false, true);
+            // Use sunset wallpaper even in 2D mode
+            shade_flat_login_wallpaper(canvas, height);
         }
         let middle = self.height / 2;
         let catalog = shell_catalog(self.language);
