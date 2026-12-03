@@ -83,6 +83,7 @@ const HUB_PORT_CHANGE_RESET: u16 = 1 << 4;
 const USB_REQUEST_SET_CONFIGURATION: u8 = 9;
 const USB_REQUEST_SET_IDLE: u8 = 10;
 const USB_REQUEST_SET_PROTOCOL: u8 = 11;
+const USB_HID_SUBCLASS_BOOT: u8 = 1;
 const USB_DESCRIPTOR_DEVICE: u8 = 1;
 const USB_DESCRIPTOR_CONFIGURATION: u8 = 2;
 const USB_CLASS_HID: u8 = 3;
@@ -764,7 +765,7 @@ impl XhciController {
         self.prepare_probe_slot()?;
         self.address_device()?;
         let (descriptor, total_length, configuration) = self.read_configuration()?;
-        self.finish_hid(&descriptor, total_length, configuration)
+        self.finish_hid(&descriptor, total_length, configuration, true)
     }
 
     /// Check the addressed device's device descriptor, then read its whole
@@ -818,6 +819,7 @@ impl XhciController {
         descriptor: &DmaPage,
         total_length: usize,
         configuration: u8,
+        probe_idle: bool,
     ) -> Result<HidSummary, InitError> {
         let hid = parse_hid_interface(&descriptor.bytes()[..total_length], configuration)
             .ok_or(InitError::HidNotFound)?;
@@ -831,9 +833,11 @@ impl XhciController {
         if hid.protocol == USB_PROTOCOL_KEYBOARD || hid.protocol == USB_PROTOCOL_MOUSE {
             // HID Set Protocol: wValue=0 selects the fixed boot report format.
             self.control_no_data(0x21, USB_REQUEST_SET_PROTOCOL, 0, u16::from(hid.interface))?;
-            // A small non-zero idle period makes an unchanged boot report observable
-            // on QEMU's interrupt endpoint without synthesizing host key input.
-            self.control_no_data(0x21, USB_REQUEST_SET_IDLE, 1 << 8, u16::from(hid.interface))?;
+            if probe_idle {
+                // The probe polls for an unchanged report. Runtime input
+                // does not require the optional HID Set Idle request.
+                self.control_no_data(0x21, USB_REQUEST_SET_IDLE, 1 << 8, u16::from(hid.interface))?;
+            }
         }
         self.configure_hid_endpoint(hid)?;
         self.hid = Some(hid);
@@ -1460,7 +1464,12 @@ impl XhciController {
             self.slot_id = 0;
             return;
         }
-        let summary = self.finish_hid(&descriptor, total_length, configuration);
+        let summary = self.finish_hid(&descriptor, total_length, configuration, false)
+            .inspect_err(|error| {
+                if !matches!(error, InitError::HidNotFound) {
+                    crate::serial::write_line(format_args!("[USB] HID on port {port}: {error:?}"));
+                }
+            });
         let device = summary.ok().and_then(|summary| {
             let hid = self.hid?;
             // Boot keyboards and mice have fixed reports; anything else
@@ -1470,10 +1479,6 @@ impl XhciController {
             } else {
                 None
             };
-            // Report only on change: the enumeration's short idle period
-            // exists for the Stage 13.6 probe, not for input devices.
-            self.control_no_data(0x21, USB_REQUEST_SET_IDLE, 0, u16::from(hid.interface))
-                .ok()?;
             let limit = if layout.is_some() { MAX_REPORT } else { 8 };
             Some(InputDevice {
                 slot_id: self.slot_id,
@@ -3515,7 +3520,12 @@ fn parse_hid_interface(bytes: &[u8], configuration: u8) -> Option<HidInterface> 
         match bytes[offset + 1] {
             4 if length >= 9 => {
                 if bytes[offset + 5] == USB_CLASS_HID {
-                    current = Some((bytes[offset + 2], bytes[offset + 7]));
+                    let protocol = if bytes[offset + 6] == USB_HID_SUBCLASS_BOOT {
+                        bytes[offset + 7]
+                    } else {
+                        0
+                    };
+                    current = Some((bytes[offset + 2], protocol));
                 } else {
                     current = None;
                 }

@@ -14710,17 +14710,9 @@ impl<'a> Canvas<'a> {
         x.saturating_add(font::text_width(text) as i32)
     }
 
-    /// Draw through the staged system TrueType face when available, falling
-    /// back to the bounded bitmap font if the optional VFS asset is absent.
-    /// The fixed-cell advance remains identical to [`Self::draw_text`], so
-    /// existing layout calculations stay stable while production GUI text
-    /// gains antialiased glyphs.
+    /// Draw system labels using the fixed-cell metrics expected by the layout.
     pub fn draw_text_system(&mut self, x: i32, y: i32, text: &str, color: u32) {
-        if let Some(face) = crate::graphics::load_system_font_face() {
-            self.draw_text_ttf(x, y, text, color, face, 18);
-        } else {
-            self.draw_text(x, y, text, color);
-        }
+        self.draw_text(x, y, text, color);
     }
 }
 

@@ -1,5 +1,13 @@
 # WovenHat OS Architecture & Codebase Guide
 
+## System labels and USB HID initialization (2026-12-03)
+
+The fixed-cell system label API uses the bitmap renderer so glyph advances
+match desktop and application layout metrics. Runtime xHCI input selects boot
+protocol only for boot-subclass keyboard and mouse interfaces. The legacy
+polled HID probe still requests periodic reports, while runtime input does
+not require the optional Set Idle request.
+
 ## WovenFiles USB previews (2026-12-03)
 
 Files opens directory rows under the read-only `/usb/<disk>` mounts. Selecting a

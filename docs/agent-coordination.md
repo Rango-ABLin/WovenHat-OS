@@ -12503,3 +12503,16 @@ Reserved QEMU lane for release USB preflight then visible desktop boot at curren
 Reserved the serialized QEMU lane for the USB boot preflight at 91a02727.
 Clean checkout c08b8210 passed 12-CPU USB boot through sign-in. Released the QEMU lane. The physical writer is awaiting Windows elevation.
 Flashed the clean c08b8210 image to the 15.7 GB stick ending 6378. Raw image read-back SHA-256 matched and WOVENLOG was recreated. Native boot pending.
+
+## Codex - current font and USB QEMU check
+Reserved the serialized QEMU lane for dca0c62f Files hotplug and USB boot. Using the isolated checkout.
+Pinned dca0c62f passed 4-CPU two-drive Files preview and removal, 12-CPU USB boot, host tests and host Clippy. The same boot image passed sign-in, F12 roundtrip and four launcher directions in the visible 4-CPU VM. Files screenshots show distorted glyphs with the latest font. Released QEMU lane; interactive VM remains running.
+
+## Codex - distorted system text and laptop mouse
+Investigating system glyph rendering and native USB evidence.
+Reserved QEMU lane for boot/report HID regression and the font/Files desktop image.
+Boot and report HID passed at 1/2/4 CPUs. Restored font visually checked in the Files two-drive gate. Hardware-demo preflight passed on 12 CPUs; corrected interactive guest passed sign-in, F12 and launcher checks. Host and feature Clippy and workspace tests passed. Released QEMU lane. Native USB mouse validation pending.
+
+## Codex - manual login verification
+Checking blank and wrong demo PINs on a separate QEMU session. The previous interactive probe injected the correct demo PIN and launcher keys.
+On the corrected image, QEMU rejected blank and wrong PINs, stayed at sign-in, and launched no apps. Manual test guest remains running.

@@ -1,5 +1,15 @@
 # Stage status
 
+## System label and USB mouse compatibility check — 2026-12-03
+
+The fixed-cell font rendered legible Files labels and previews in the 4-CPU
+two-drive USB test. The Stage 13.13 boot mouse and Stage 13.16 report-protocol
+pointer tests passed at 1, 2, and 4 CPUs. The 12-CPU hardware-demo USB image
+reached sign-in and the desktop. Host tests and warning-denying host and
+affected-kernel feature Clippy passed. Evidence is under
+`audit-artifacts/font-mouse-20261203-134244`. The laptop USB mouse remains
+unverified on the changed image.
+
 ## WovenFiles USB preview verification — 2026-12-03
 
 QEMU verified two read-only FAT32 hotplugs, distinct file previews through
