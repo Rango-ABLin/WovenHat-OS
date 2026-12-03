@@ -2399,20 +2399,20 @@ impl Desktop {
         canvas.fill_rect(card.x + card.width - 1, card.y, 1, card.height as usize, blend(palette.accent, palette.surface, 120));
 
         // Welcome text above the card
-        let welcome = "Welcome to WovenHat OS";
+        let welcome = "WovenHat";
         let welcome_role = TypeRole::Headline;
         canvas.draw_ui_text(
             self.width / 2 - libwoven::ui_text_width(welcome, welcome_role.em_px()) / 2,
-            card.y - 40,
+            card.y - 50,
             welcome,
             palette.text,
-            welcome_role.em_px(),
+            welcome_role.em_px() + 4,
         );
-        let subtitle = "Sign in to continue";
+        let subtitle = "Welcome back";
         let sub_role = TypeRole::Subtitle;
         canvas.draw_ui_text(
             self.width / 2 - libwoven::ui_text_width(subtitle, sub_role.em_px()) / 2,
-            card.y - 20,
+            card.y - 24,
             subtitle,
             palette.text_muted,
             sub_role.em_px(),
