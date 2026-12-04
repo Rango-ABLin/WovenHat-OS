@@ -382,14 +382,24 @@ fn rename_selected(tab: &mut Tab, status: &mut &'static str, new_name: &[u8]) {
     }
 }
 
+fn read_transfer(file: u64, buffer: &mut [u8]) -> Result<usize, &'static str> {
+    let count = libwoven::read_all(file, buffer).map_err(|_| "Read failed")?;
+    if count == buffer.len()
+        && libwoven::read(file, &mut [0]).map_err(|_| "Read failed")? != 0
+    {
+        return Err("File exceeds the 4 KiB transfer limit");
+    }
+    Ok(count)
+}
+
 fn copy_selected(tab: &mut Tab, status: &mut &'static str) {
     if tab.selected_name_len == 0 { *status = "No file selected"; return; }
     let (full, fl) = tab.full_selected_path();
     let Ok(src) = core::str::from_utf8(&full[..fl]) else { *status = "Invalid path"; return; };
     let Ok(file) = libwoven::open(src) else { *status = "Cannot open source"; return; };
     let mut buf = [0u8; 4096];
-    let n = match libwoven::read(file, &mut buf) {
-        Ok(n) => n, Err(_) => { let _ = libwoven::close(file); *status = "Read failed"; return; }
+    let n = match read_transfer(file, &mut buf) {
+        Ok(n) => n, Err(error) => { let _ = libwoven::close(file); *status = error; return; }
     };
     let _ = libwoven::close(file);
     let mut dst_name = [0u8; MAX_NAME];
@@ -424,7 +434,7 @@ fn move_selected(tab: &mut Tab, status: &mut &'static str) {
     if let Ok(dst) = core::str::from_utf8(&dst_full[..dst_fl]) {
         if let Ok(f) = libwoven::open(src) {
             let mut buf = [0u8; 4096];
-            if let Ok(n) = libwoven::read(f, &mut buf) {
+            if let Ok(n) = read_transfer(f, &mut buf) {
                 let _ = libwoven::close(f);
                 if let Ok(df) = libwoven::open(dst) {
                     if libwoven::write_file_all(df, &buf[..n]).is_ok() {
@@ -460,7 +470,7 @@ fn trash_selected(tab: &mut Tab, status: &mut &'static str) {
         if let Ok(dst) = core::str::from_utf8(&dst_full[..dst_fl]) {
             if let Ok(f) = libwoven::open(src) {
                 let mut buf = [0u8; 4096];
-                if let Ok(n) = libwoven::read(f, &mut buf) {
+                if let Ok(n) = read_transfer(f, &mut buf) {
                     let _ = libwoven::close(f);
                     if let Ok(df) = libwoven::open(dst) {
                         let _ = libwoven::write_file_all(df, &buf[..n]);
@@ -642,9 +652,20 @@ fn draw_wex(canvas: &mut Canvas<'_>, size: (i32, i32), pointer: Option<(u16, u16
         }
     }
     if shown == 0 {
-        if tab.location().starts_with("/usb") {
-            canvas.draw_text_system(content_x + 8, list_y + 4, "No USB drives detected", TEXT_DIM);
-            canvas.draw_text_system(content_x + 8, list_y + 24, "Insert a USB drive and click Refresh", TEXT_DIM);
+        if tab.location() == "/usb" && view.filter_len == 0 {
+            canvas.draw_text_system(content_x + 8, list_y + 4, "No USB volumes mounted", TEXT_DIM);
+            let mut status = [0u8; 256];
+            if let Ok(file) = libwoven::open("/usb-status.txt") {
+                let result = libwoven::read_all(file, &mut status);
+                let _ = libwoven::close(file);
+                if let Ok(length) = result {
+                    if let Ok(summary) = core::str::from_utf8(&status[..length]) {
+                        for (index, line) in summary.lines().take(4).enumerate() {
+                            canvas.draw_text_system(content_x + 8, list_y + 24 + index as i32 * 20, line, TEXT_DIM);
+                        }
+                    }
+                }
+            }
         } else if tab.location() == "/mnt/.trash" {
             canvas.draw_text_system(content_x + 8, list_y + 4, "Trash is empty", TEXT_DIM);
         } else {
@@ -819,7 +840,7 @@ fn copy_file(src: &[u8], dst: &[u8]) -> i32 {
     let (Ok(src), Ok(dst)) = (core::str::from_utf8(src), core::str::from_utf8(dst)) else { return 2; };
     let Ok(file) = libwoven::open(src) else { return 1; };
     let mut buf = [0u8; 4096];
-    let n = match libwoven::read(file, &mut buf) { Ok(n) => n, Err(_) => { let _ = libwoven::close(file); return 1; } };
+    let n = match read_transfer(file, &mut buf) { Ok(n) => n, Err(_) => { let _ = libwoven::close(file); return 1; } };
     let _ = libwoven::close(file);
     if let Ok(f) = libwoven::open(dst) {
         if libwoven::write_file_all(f, &buf[..n]).is_ok() { let _ = libwoven::close(f); return 0; }
@@ -831,7 +852,7 @@ fn move_file(src: &[u8], dst: &[u8]) -> i32 {
     let (Ok(src), Ok(dst)) = (core::str::from_utf8(src), core::str::from_utf8(dst)) else { return 2; };
     let Ok(file) = libwoven::open(src) else { return 1; };
     let mut buf = [0u8; 4096];
-    let n = match libwoven::read(file, &mut buf) { Ok(n) => n, Err(_) => { let _ = libwoven::close(file); return 1; } };
+    let n = match read_transfer(file, &mut buf) { Ok(n) => n, Err(_) => { let _ = libwoven::close(file); return 1; } };
     let _ = libwoven::close(file);
     if let Ok(f) = libwoven::open(dst) {
         if libwoven::write_file_all(f, &buf[..n]).is_ok() {

@@ -888,7 +888,7 @@ pub fn create_disk_file_with_writable(
     length: usize,
     writable: bool,
 ) -> Result<(), Error> {
-    if length > NODE_CAPACITY {
+    if writable && length > NODE_CAPACITY {
         return Err(Error::Full);
     }
     let mut registry = REGISTRY.lock();
@@ -1130,6 +1130,9 @@ fn materialize_disk_node(index: usize, generation: u64) -> Result<(), Error> {
             };
             (backing, node.length, registry.versions[index])
         };
+        if length > bytes.len() {
+            return Err(Error::ReadOnly);
+        }
         let read = crate::task::file_fault_io(|| {
             crate::storage::read_disk_file(backing.as_str(), 0, &mut bytes[..length])
         });
@@ -1378,7 +1381,10 @@ fn read_from(
                 return Err(Error::InvalidDescriptor);
             }
             let count = core::cmp::min(node.length - offset, buffer.len());
-            if node.backing.is_none() || count == 0 {
+            if count == 0 {
+                return Ok(0);
+            }
+            if node.backing.is_none() {
                 if let Some(large_index) = node.large {
                     buffer[..count].copy_from_slice(
                         &registry.large_buffers[large_index][offset..offset + count],

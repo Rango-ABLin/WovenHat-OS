@@ -7,6 +7,7 @@ import re
 import runpy
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -298,15 +299,32 @@ def main():
         fixture['foreign_fat32'](external)
         second = out / 'external-second.img'
         fixture['foreign_fat32'](second)
+        volume = bytearray(second.read_bytes())
+        data = b'USB disk two payload!\n'
+        reserved, = struct.unpack_from('<H', volume, 14)
+        fat_size, = struct.unpack_from('<I', volume, 36)
+        root_offset = (reserved + 2 * fat_size) * 512
+        file_size = 257 * 1024
+        struct.pack_into('<I', volume, root_offset + 28, file_size)
+        last_cluster = 2 + file_size // 512
+        for fat_sector in (reserved, reserved + fat_size):
+            for cluster in range(3, last_cluster + 1):
+                next_cluster = cluster + 1 if cluster < last_cluster else 0x0fffffff
+                struct.pack_into('<I', volume, fat_sector * 512 + cluster * 4, next_cluster)
+        file_offset = root_offset + 512
+        volume[file_offset:file_offset + file_size] = data.ljust(file_size, b' ')
+        # The first FAT32-typed partition has no filesystem. Explorer must
+        # find the next valid partition and read its file past the VFS limit.
+        mbr = bytearray(512)
+        struct.pack_into('<B3xB3xII', mbr, 446, 0, 0x0c, 1, 2047)
+        struct.pack_into('<B3xB3xII', mbr, 462, 0, 0x0c, 2048, len(volume) // 512)
+        mbr[510:] = b'\x55\xaa'
         with second.open('r+b') as disk:
+            disk.write(mbr)
+            disk.seek(2048 * 512)
+            disk.write(volume)
             disk.truncate(80000 * 512)
-            data = b'USB disk two payload!\n'
-            assert len(data) == len(fixture['CONTENT'])
-            original = second.read_bytes().find(fixture['CONTENT'])
-            if original < 0:
-                raise RuntimeError('Second USB fixture file data is missing')
-            disk.seek(original)
-            disk.write(data)
+        data = data.ljust(8192, b' ')
         boot_devices += ['-device', 'qemu-xhci,id=external-xhci',
                          '-drive', f'if=none,id=external,format=raw,readonly=on,file={external}',
                          '-drive', f'if=none,id=external-second,format=raw,readonly=on,file={second}']

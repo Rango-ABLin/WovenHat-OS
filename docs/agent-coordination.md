@@ -12604,3 +12604,6 @@ Correcting embedded shell image preflight and running the legacy gate.
 ## Codex - native USB evidence
 Preparing current-head diagnostic image. Windows sees Intel xHCI 8086:06ed and both sticks. No native log found on the dedicated stick.
 Native USB diagnostic image passed 4-CPU emulated USB boot. Dedicated stick contains WH-TEST.TXT. Hardware evidence and boot-stick flash approval pending.
+
+## Codex - Explorer external FAT32 reads
+Fixing USB FAT32 partition probing and large file reads. Reserving the QEMU verification lane.

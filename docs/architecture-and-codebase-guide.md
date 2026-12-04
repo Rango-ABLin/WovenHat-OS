@@ -5730,7 +5730,10 @@ remain open.
 ## Per-drive USB mounts and WovenFiles
 
 The USB mount worker reconciles disk identities on enumeration events.
-Each compatible FAT32 disk exposes its first mountable volume read-only
-at /usb/<attachment-id>. Reads use that disk identity, and detach removes
-the namespace. WovenFiles provides a USB drives view with paging,
-directory navigation and a bounded text preview.
+Each compatible FAT32 disk exposes its first mountable volume at
+`/usb/<attachment-id>`. The worker checks the whole device and then the
+FAT32 candidates in the MBR and GPT. Reads use the attachment identity,
+and detach removes the namespace. FAT32 files larger than the VFS
+writable buffer remain disk-backed and can be read by byte range.
+WovenFiles provides directory navigation, a bounded text preview and
+controller and mount status when the USB drives view is empty.

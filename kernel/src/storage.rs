@@ -448,6 +448,7 @@ fn import_directory(
     writable_import: bool,
 ) -> Result<usize, fat32::Error> {
     let mut mounted = 0usize;
+    let usb_import = usb_mount_path(vfs_prefix);
     let mut children = alloc::vec::Vec::new();
     let mut metadata_paths = alloc::vec::Vec::new();
 
@@ -500,13 +501,16 @@ fn import_directory(
             return Ok(());
         }
 
-        if entry.size as usize > vfs::NODE_CAPACITY {
+        let fits_writable_buffer = entry.size as usize <= vfs::NODE_CAPACITY;
+        if !usb_import && !fits_writable_buffer {
             return Ok(());
         }
-        let writable = writable_import && entry.attributes & READ_ONLY_ATTRIBUTE == 0;
+        let writable = writable_import
+            && fits_writable_buffer
+            && entry.attributes & READ_ONLY_ATTRIBUTE == 0;
         match vfs::create_disk_file_with_writable(path, entry.size as usize, writable) {
             Ok(()) => {
-                if !usb_mount_path(vfs_prefix) && metadata_paths.len() < crate::config::MAX_VFS_NODES {
+                if !usb_import && metadata_paths.len() < crate::config::MAX_VFS_NODES {
                     metadata_paths.push((alloc::string::String::from(path), entry.first_cluster));
                 }
                 mounted = mounted.saturating_add(1)
@@ -3782,7 +3786,6 @@ fn mount_usb_fat32(
     with_usb_fat32(disk, |mut device, volume| publish(&mut device, volume, path))
 }
 
-#[cfg(not(feature = "qemu-test"))]
 fn with_usb_fat32<R>(
     disk: &mut crate::xhci::UsbDisk,
     operation: impl FnOnce(&mut dyn BlockDevice, fat32::Volume) -> Result<R, fat32::Error>,
@@ -3794,11 +3797,9 @@ fn with_usb_fat32<R>(
             // Save for diagnostics
             let last_err = err;
             // Try GPT partitions
-            let mut candidates = gpt::fat_partitions(disk).unwrap_or_default();
-            if let Ok(Some(part)) = partition::find_fat32(disk) {
-                candidates.insert(0, part);
-            }
-            for part in candidates {
+            let mbr = partition::fat32_partitions(disk).unwrap_or_default();
+            let gpt = gpt::fat_partitions(disk).unwrap_or_default();
+            for part in mbr.into_iter().flatten().chain(gpt) {
                 let Ok(mut view) = partition::PartitionDevice::new(&mut *disk, part) else {
                     continue;
                 };
