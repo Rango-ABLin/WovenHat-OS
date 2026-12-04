@@ -12598,3 +12598,5 @@ Explorer maximize, visible frame, restore and two USB previews passed at 1280x80
 
 ## Codex - Stage 20.4 preflight
 Correcting embedded shell image preflight and running the legacy gate.
+
+972a5f5a rebuilt with the WovenShell freestanding target restored. 4-CPU USB preflight passed and interactive QEMU reached sign-in.

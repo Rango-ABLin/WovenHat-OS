@@ -3732,10 +3732,14 @@ fn usb_mount_worker() -> ! {
                     "[USB MOUNT] {path} read-only entries={count}"
                 )),
                 Err(error) => {
-                    failures[index] = Some(error);
+                    // Debug: read first sector
+                    let mut sector = [0u8; 512];
+                    let _ = disk.read_sector(0, &mut sector);
                     crate::serial::write_line(format_args!(
-                        "[USB MOUNT] {path} failed: {error:?} (drive may need FAT32 formatting)"
+                        "[USB MOUNT] {path} failed: {error:?} sig={:02x}{:02x} bps={}",
+                        sector[510], sector[511], u16::from_le_bytes([sector[11], sector[12]])
                     ));
+                    failures[index] = Some(error);
                     let _ = vfs::unpublish_children(&path);
                     let _ = vfs::remove(&path);
                 }

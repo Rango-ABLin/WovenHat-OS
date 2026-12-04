@@ -3049,12 +3049,14 @@ pub fn vfs_write_through(
     bytes: &[u8],
     now: u64,
 ) -> Result<(), Error> {
+    crate::smp::debug_assert_bsp_service("vfs write");
     write_ata_file(authority, checked_vfs_name(path)?, bytes, now)
 }
 
 /// Read directly from the mounted volume with checksum verification.
 #[cfg(feature = "stage15-2-test")]
 pub fn vfs_read_through(path: &str, out: &mut [u8]) -> Result<usize, Error> {
+    crate::smp::debug_assert_bsp_service("vfs read");
     read_ata_file(checked_vfs_name(path)?, out)
 }
 

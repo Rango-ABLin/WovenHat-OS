@@ -210,6 +210,20 @@ pub fn lock_cpu_index() -> usize {
         .position(|entry| entry.load(Ordering::Relaxed) == id)
         .unwrap_or(0)
 }
+
+/// Enforce the BSP-ownership contract for legacy service domains (allocator,
+/// paging, VFS/storage, network, GUI). Those domains still depend on BSP
+/// interrupt/preemption ownership, so an application processor must never
+/// enter them. Checked in debug builds; the BSP-only AP-safety contract is
+/// documented on `task::spawn_on`.
+#[inline]
+pub fn debug_assert_bsp_service(domain: &'static str) {
+    debug_assert!(
+        lock_cpu_index() == 0,
+        "BSP-only service `{}` entered from an application processor",
+        domain
+    );
+}
 fn local_apic_id() -> u32 {
     if X2APIC_ACTIVE.load(Ordering::Acquire) {
         unsafe { Msr::new(0x802).read() as u32 }
