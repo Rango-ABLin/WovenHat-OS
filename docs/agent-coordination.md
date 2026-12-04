@@ -12583,3 +12583,10 @@ Building 4cf8a635 and reserving the QEMU verification lane.
 ## Codex - Files native USB navigation
 Fixing Files USB navigation and pointer protocol. Reserving QEMU verification lane.
 Files now receives the shell pointer protocol, and two late USB disk previews passed on 1/2/4 CPUs. Native USB evidence remains open.
+
+## Codex - Explorer launch allocation regression
+Restoring bounded Explorer canvas storage and qualifying launch in QEMU.
+Restored bounded Explorer canvas storage after 6e8f46a0 exceeded the process heap. QEMU Explorer launch and two USB previews passed on 1/2/4 CPUs and USB boot passed on 4 CPUs. Workspace tests and host Clippy passed. Standalone Files Clippy remains red. No USB stick attached for native retest. QEMU lane released.
+
+## Codex - Explorer growable heap and drawing
+Using the existing reclaiming allocator and a reusable band buffer. Reserving QEMU lane.

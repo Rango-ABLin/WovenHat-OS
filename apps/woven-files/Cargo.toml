@@ -12,7 +12,7 @@ path = "src/main.rs"
 test = false
 
 [dependencies]
-libwoven = { path = "../../libwoven" }
+libwoven = { path = "../../libwoven", features = ["reclaiming-allocator"] }
 
 [profile.release]
 panic = "abort"

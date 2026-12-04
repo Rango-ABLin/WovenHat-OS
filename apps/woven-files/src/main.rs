@@ -8,7 +8,6 @@ use libwoven::icons::KitIcon;
 use libwoven::layout::Frame;
 use libwoven::ui::{Button, TextField, Theme};
 use libwoven::{rgb, Args, Canvas, GraphicsSurface, InputEvent, Key};
-use libwoven::alloc;
 
 #[panic_handler]
 fn panic(_: &PanicInfo) -> ! {
@@ -23,8 +22,6 @@ const MAX_PREVIEW: usize = 8192;
 const MAX_PATH: usize = 512;
 const MAX_NAME: usize = 255;
 const MAX_TABS: usize = 8;
-const MAX_SURFACE_WIDTH: usize = 960;
-const MAX_SURFACE_HEIGHT: usize = 700;
 
 // Leave room for the shell chrome and for the compositor's initial damage
 // copy. The client can still accept larger surfaces when resized.
@@ -488,10 +485,9 @@ fn trash_selected(tab: &mut Tab, status: &mut &'static str) {
 
 // ---- Rendering ----
 
-fn draw_wex(canvas: &mut Canvas<'_>, pointer: Option<(u16, u16)>, pressed: bool, view: &WexView<'_>) {
+fn draw_wex(canvas: &mut Canvas<'_>, size: (i32, i32), pointer: Option<(u16, u16)>, pressed: bool, view: &WexView<'_>) {
     let tab = view.tab;
-    let w = canvas.width() as i32;
-    let h = canvas.height() as i32;
+    let (w, h) = size;
 
     canvas.fill_rect(0, 0, w as usize, h as usize, BG);
 
@@ -697,23 +693,41 @@ struct WexView<'a> {
     filter_len: usize,
 }
 
-fn render(window: &GraphicsSurface, pointer: Option<(u16, u16)>, pressed: bool, view: &WexView<'_>) -> bool {
-    let w = window.width() as usize;
-    let h = window.height() as usize;
-    let mut pixels = libwoven::alloc::vec![0u32; w * h];
-    let Some(mut canvas) = Canvas::new(&mut pixels, 0, 0, w, h) else { return false; };
-    draw_wex(&mut canvas, pointer, pressed, view);
-    let width = window.width() as u16;
-    let rows_per_write = 32;
-    canvas.pixels().chunks(usize::from(width) * rows_per_write).enumerate().all(|(index, pixels)| {
-        let y = (index * rows_per_write) as u16;
-        let rows = (pixels.len() / usize::from(width)) as u16;
-        window.write(0, y, width, rows, pixels).is_ok()
-    })
+// Draw in window coordinates into reusable, heap-backed bands. The
+// shared graphics surface owns the full window, so a second full-size
+// pixel allocation is unnecessary.
+fn render(
+    window: &GraphicsSurface,
+    scratch: &mut libwoven::alloc::vec::Vec<u32>,
+    pointer: Option<(u16, u16)>,
+    pressed: bool,
+    view: &WexView<'_>,
+) -> bool {
+    let width = window.width() as usize;
+    let height = window.height() as usize;
+    let rows = height.min(32);
+    let length = width * rows;
+    if length > scratch.len() {
+        if scratch.try_reserve_exact(length - scratch.len()).is_err() {
+            return false;
+        }
+        scratch.resize(length, 0);
+    }
+    for y in (0..height).step_by(rows) {
+        let count = rows.min(height - y);
+        let Some(mut canvas) = Canvas::new(&mut scratch[..width * count], 0, y as i32, width, count) else {
+            return false;
+        };
+        draw_wex(&mut canvas, (width as i32, height as i32), pointer, pressed, view);
+        if window.write(0, y as u16, width as u16, count as u16, canvas.pixels()).is_err() {
+            return false;
+        }
+    }
+    true
 }
 
 macro_rules! render_wex {
-    ($window:expr, $pointer:expr, $pressed:expr, $status:expr, $tab:expr, $tab_count:expr, $active_tab:expr, $tab_names:expr, $dual_pane:expr, $filter:expr, $filter_len:expr) => {{
+    ($window:expr, $scratch:expr, $pointer:expr, $pressed:expr, $status:expr, $tab:expr, $tab_count:expr, $active_tab:expr, $tab_names:expr, $dual_pane:expr, $filter:expr, $filter_len:expr) => {{
         let view = WexView {
             status: $status,
             tab: $tab,
@@ -724,7 +738,7 @@ macro_rules! render_wex {
             filter: $filter,
             filter_len: $filter_len,
         };
-        render($window, $pointer, $pressed, &view)
+        render($window, $scratch, $pointer, $pressed, &view)
     }};
 }
 
@@ -839,13 +853,14 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
     let mut active_tab = 0usize;
     let mut dual_pane = false;
     let mut status = "Ready";
+    let mut scratch = libwoven::alloc::vec::Vec::new();
     let mut pointer = None;
     let mut pointer_pressed = false;
     let mut tab_names: [&str; MAX_TABS] = ["/mnt", "/mnt", "/mnt", "/mnt", "/mnt", "/mnt", "/mnt", "/mnt"];
     let mut filter = [0u8; 64];
     let mut filter_len = 0usize;
 
-    if !render_wex!(&window, None, false, status, &tabs[active_tab], tab_count, active_tab, tab_names, dual_pane, filter, filter_len) {
+    if !render_wex!(&window, &mut scratch, None, false, status, &tabs[active_tab], tab_count, active_tab, tab_names, dual_pane, filter, filter_len) {
         fail(4);
     }
     if window.share_with(shell).is_err() { fail(5); }
@@ -875,19 +890,19 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
             if message.get(..length.min(4)) == Some(&b"WCLS"[..]) { break; }
             if message.get(..length) == Some(&b"WCAN"[..]) {
                 pointer_pressed = false;
-                let _ = render_wex!(&window, pointer, pointer_pressed, status, &tabs[active_tab], tab_count, active_tab, tab_names, dual_pane, filter, filter_len);
+                let _ = render_wex!(&window, &mut scratch, pointer, pointer_pressed, status, &tabs[active_tab], tab_count, active_tab, tab_names, dual_pane, filter, filter_len);
                 continue;
             }
             if message.get(..4) == Some(&b"WSIZ"[..]) && length == 8 {
-                let width = u32::from(u16::from_le_bytes([message[4], message[5]])).min(MAX_SURFACE_WIDTH as u32);
-                let height = u32::from(u16::from_le_bytes([message[6], message[7]])).min(MAX_SURFACE_HEIGHT as u32);
+                let width = u32::from(u16::from_le_bytes([message[4], message[5]]));
+                let height = u32::from(u16::from_le_bytes([message[6], message[7]]));
                 if let Ok(resized) = GraphicsSurface::create(width, height) {
-                    if resized.share_with(shell).is_ok() && send_resize(&resized, shell) {
-                        if render_wex!(&resized, pointer, pointer_pressed, status, &tabs[active_tab], tab_count, active_tab, tab_names, dual_pane, filter, filter_len) {
-                            let previous = core::mem::replace(&mut window, resized);
-                            drop(previous);
-                        } else { drop(resized); }
-                    } else { drop(resized); }
+                    if render_wex!(&resized, &mut scratch, pointer, pointer_pressed, status, &tabs[active_tab], tab_count, active_tab, tab_names, dual_pane, filter, filter_len)
+                        && resized.share_with(shell).is_ok()
+                        && send_resize(&resized, shell)
+                    {
+                        window = resized;
+                    }
                 }
             } else if let Some((code, ascii)) = libwoven::gui_protocol::decode_key(&message[..length]) {
                 use libwoven::gui_protocol::key;
@@ -925,7 +940,7 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                         // Store first 12 chars of path as tab name hint
                     }
                 }
-                let _ = render_wex!(&window, pointer, pointer_pressed, status, &tabs[active_tab], tab_count, active_tab, tab_names, dual_pane, filter, filter_len);
+                let _ = render_wex!(&window, &mut scratch, pointer, pointer_pressed, status, &tabs[active_tab], tab_count, active_tab, tab_names, dual_pane, filter, filter_len);
             } else if length == 10 && &message[..4] == b"WPBT" && message[4] == 0 {
                 let x = u16::from_le_bytes([message[6], message[7]]);
                 let y = u16::from_le_bytes([message[8], message[9]]);
@@ -953,7 +968,7 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                         }
                     }
                 }
-                let _ = render_wex!(&window, pointer, pointer_pressed, status, &tabs[active_tab], tab_count, active_tab, tab_names, dual_pane, filter, filter_len);
+                let _ = render_wex!(&window, &mut scratch, pointer, pointer_pressed, status, &tabs[active_tab], tab_count, active_tab, tab_names, dual_pane, filter, filter_len);
             }
 
         }
