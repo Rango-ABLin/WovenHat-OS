@@ -82,16 +82,16 @@ pub const MAX_PATH_SIZE: usize = 512;
 pub const MAX_IO_SIZE: usize = 1024;
 
 /// Maximum VFS nodes (files) that can exist simultaneously.
-pub const MAX_VFS_NODES: usize = 16;
+pub const MAX_VFS_NODES: usize = 64;
 
 /// Capacity of each VFS node data buffer (bytes). This is also the largest
 /// executable image `exec` reads from the VFS. Production signed system-app
 /// packages can exceed 128 KiB (the signed WovenImages package is 166,248
 /// bytes), so the capacity must cover it while remaining a bounded per-node
-/// allocation. Increased to 1 MiB to accommodate larger shell images and
-/// remove the 256 KiB bottleneck.
+/// allocation. The Stage 20.4 shell ELF is loaded directly from the kernel
+/// image, outside this VFS path.
 /// Never put a buffer of this size on a kernel stack.
-pub const VFS_NODE_CAPACITY: usize = 1024 * 1024;
+pub const VFS_NODE_CAPACITY: usize = 256 * 1024;
 
 /// Number of oversized, read-only system assets the VFS can hold alongside
 /// its normal `VFS_NODE_CAPACITY`-bounded nodes (graphics-modernization
