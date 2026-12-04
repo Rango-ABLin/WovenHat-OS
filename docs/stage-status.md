@@ -16319,3 +16319,21 @@ edits blocked a fresh build. Kernel and host Clippy passed earlier in
 the run. Workspace tests reported three existing font-rendering assertion
 failures on this source baseline. Evidence is in
 audit-artifacts/usb-console-20261203-105136.
+
+## Explorer FAT32 external-drive reads (2026-12-04)
+
+The USB mount worker tries all FAT32 candidates in a valid MBR until one
+mounts. Explorer lists FAT32 files above 256 KiB with read-only, disk-backed
+access and displays controller and mount status when no volumes are mounted.
+Explorer rejects transfers above its 4 KiB copy/move buffer instead of
+silently truncating the source.
+
+On QEMU WHPX at 1, 2 and 4 CPUs, Explorer opened two hot-plugged drives and
+matched both file previews. The second fixture placed a 257 KiB file in a
+valid FAT32 partition after an unformatted FAT32-typed MBR entry. The guest
+observed the second drive detach. The 4-CPU USB boot and sign-in preflight,
+workspace tests, host Clippy and default, hardware-demo and Stage 13.18
+kernel Clippy passed. Image and logs are in
+D:/WovenHat-OS-output/explorer-usb-read-20261204. Native controller,
+physical drive and G0 acceptance remain pending.
+The Stage 13.18 two-disk test with a USB hub passed at 1, 2 and 4 CPUs.
