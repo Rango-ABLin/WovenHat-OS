@@ -78,9 +78,9 @@ def shell_image_size_error(size: int, capacity: int | None) -> str | None:
 
 def validate_shell_image(image: Path, config_path: Path, stage: str) -> bool:
     try:
-        # Stage 20.12 passes the embedded bytes directly to session::start,
-        # which validates and maps the ELF without creating a VFS file.
-        capacity = None if stage == '20.12' else vfs_node_capacity(config_path)
+        # Stage 20.4 loads the embedded ELF directly, and Stage 20.12
+        # does so through session::start. Neither creates a shell VFS node.
+        capacity = None if stage in ('20.4', '20.12') else vfs_node_capacity(config_path)
         size = image.stat().st_size
     except (OSError, ValueError) as error:
         print(f'FAILED: WovenShell image preflight: {error}', file=sys.stderr)

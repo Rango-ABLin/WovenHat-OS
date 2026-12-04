@@ -19,8 +19,10 @@ class WovenShellPreflightTests(unittest.TestCase):
             image = Path(temp) / "woven-shell"
             image.write_bytes(bytes(capacity + 1))
             with contextlib.redirect_stderr(io.StringIO()):
+                self.assertTrue(validate(image, CONFIG, "20.4"))
                 self.assertTrue(validate(image, CONFIG, "20.12"))
                 self.assertFalse(validate(image, CONFIG, "20.1"))
                 image.write_bytes(b"")
+                self.assertFalse(validate(image, CONFIG, "20.4"))
                 self.assertFalse(validate(image, CONFIG, "20.12"))
                 self.assertFalse(validate(image.with_suffix(".missing"), CONFIG, "20.12"))

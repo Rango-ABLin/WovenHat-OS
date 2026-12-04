@@ -12595,3 +12595,6 @@ Explorer now explicitly opts into the reclaiming allocator and draws into reusab
 ## Codex - graphics surface budget
 Aligning client dimensions with compositor, qualifying bounded resize headroom. Reserving QEMU lane.
 Explorer maximize, visible frame, restore and two USB previews passed at 1280x800 on 1/2/4 CPUs. Stage 18.1 passed on 1/2/4. Host tests and host/affected-feature Clippy passed. Stage 20.4 remains blocked at its 256 KiB shell VFS preflight. Image and traces are under D:/WovenHat-OS-output/graphics-surface-budget-20261204. QEMU lane released.
+
+## Codex - Stage 20.4 preflight
+Correcting embedded shell image preflight and running the legacy gate.
