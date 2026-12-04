@@ -3733,7 +3733,9 @@ fn usb_mount_worker() -> ! {
                 )),
                 Err(error) => {
                     failures[index] = Some(error);
-                    crate::serial::write_line(format_args!("[USB MOUNT] {path} failed: {error:?}"));
+                    crate::serial::write_line(format_args!(
+                        "[USB MOUNT] {path} failed: {error:?} (drive may need FAT32 formatting)"
+                    ));
                     let _ = vfs::unpublish_children(&path);
                     let _ = vfs::remove(&path);
                 }
