@@ -8,6 +8,7 @@ use libwoven::icons::KitIcon;
 use libwoven::layout::Frame;
 use libwoven::ui::{Button, TextField, Theme};
 use libwoven::{rgb, Args, Canvas, GraphicsSurface, InputEvent, Key};
+use libwoven::alloc;
 
 #[panic_handler]
 fn panic(_: &PanicInfo) -> ! {
@@ -52,10 +53,9 @@ const QUICK_ACTION_BG: u32 = rgb(32, 32, 48);
 
 const THEME: Theme = Theme::DARK;
 
-struct PixelBuffer(core::cell::UnsafeCell<[u32; MAX_SURFACE_WIDTH * MAX_SURFACE_HEIGHT]>);
-unsafe impl Sync for PixelBuffer {}
-static CANVAS_PIXELS: PixelBuffer =
-    PixelBuffer(core::cell::UnsafeCell::new([0; MAX_SURFACE_WIDTH * MAX_SURFACE_HEIGHT]));
+// ---- Pixel buffer (dynamically allocated) ----
+// No fixed-size static buffer. The canvas buffer is allocated per-frame
+// based on the actual window dimensions, so any window size is supported.
 
 fn stroke_rect(canvas: &mut Canvas<'_>, x: i32, y: i32, width: usize, height: usize, color: u32) {
     canvas.fill_rect(x, y, width, 1, color);
@@ -698,8 +698,10 @@ struct WexView<'a> {
 }
 
 fn render(window: &GraphicsSurface, pointer: Option<(u16, u16)>, pressed: bool, view: &WexView<'_>) -> bool {
-    let pixels = unsafe { &mut *CANVAS_PIXELS.0.get() };
-    let Some(mut canvas) = Canvas::new(pixels, 0, 0, window.width() as usize, window.height() as usize) else { return false; };
+    let w = window.width() as usize;
+    let h = window.height() as usize;
+    let mut pixels = libwoven::alloc::vec![0u32; w * h];
+    let Some(mut canvas) = Canvas::new(&mut pixels, 0, 0, w, h) else { return false; };
     draw_wex(&mut canvas, pointer, pressed, view);
     let width = window.width() as u16;
     let rows_per_write = 32;

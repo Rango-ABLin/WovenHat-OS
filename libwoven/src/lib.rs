@@ -19,7 +19,7 @@
 //! exit-status payload. After checking the full-width error sentinels, casting
 //! that payload to `i32` recovers negative statuses, including -1 and -2.
 
-extern crate alloc;
+pub extern crate alloc;
 #[cfg(not(target_os = "none"))]
 extern crate std;
 
