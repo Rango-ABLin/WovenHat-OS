@@ -74,6 +74,14 @@ fn fail(code: u64) -> ! {
 }
 
 // ---- Tab state ----
+const SIDEBAR_WIDTH: i32 = 190;
+const CONTENT_TOP: i32 = 88;
+const QUICK_LINK_TOP: i32 = CONTENT_TOP + 26;
+const QUICK_LINK_STRIDE: i32 = 22;
+const PLACES_TOP: i32 = QUICK_LINK_TOP + 5 * QUICK_LINK_STRIDE + 24;
+const LIST_TOP: i32 = CONTENT_TOP + 26;
+const ROW_HEIGHT: i32 = 20;
+
 struct Tab {
     path: [u8; MAX_PATH],
     length: usize,
@@ -127,6 +135,11 @@ impl Tab {
         self.first = 0; self.selected = usize::MAX; self.selected_name_len = 0;
         self.preview_len = 0; self.filter_len = 0;
         self.count_entries();
+        if path == "/usb" || path.starts_with("/usb/") {
+            let _ = libwoven::print("WovenFiles: location ");
+            let _ = libwoven::print(self.location());
+            let _ = libwoven::print("\n");
+        }
     }
     fn go_back(&mut self) {
         if self.history_pos == 0 { return; }
@@ -157,7 +170,7 @@ impl Tab {
         let mut parent = [0u8; MAX_PATH]; let mut plen = 0;
         if let Some(pos) = loc.rfind('/') {
             if pos == 0 { parent[0] = b'/'; plen = 1; }
-            else { plen = pos; parent[..plen].copy_from_slice(loc.as_bytes()); }
+            else { plen = pos; parent[..plen].copy_from_slice(&loc.as_bytes()[..plen]); }
         } else { return; }
         if let Ok(p) = core::str::from_utf8(&parent[..plen]) { self.open(p); }
     }
@@ -169,10 +182,19 @@ impl Tab {
     fn read_preview(&mut self, path: &str) -> bool {
         self.preview_len = 0;
         let Ok(file) = libwoven::open(path) else { return false; };
-        let result = libwoven::read(file, &mut self.preview);
+        let result = libwoven::read_all(file, &mut self.preview);
         let _ = libwoven::close(file);
         let Ok(length) = result else { return false; };
         self.preview_len = length.min(MAX_PREVIEW);
+        if path.starts_with("/usb/") {
+            let checksum = self.preview[..self.preview_len].iter().fold(0x811c9dc5u32, |hash, &byte| {
+                (hash ^ u32::from(byte)).wrapping_mul(0x01000193)
+            });
+            let mut buffer = [0; 20];
+            let _ = libwoven::print("WovenFiles: USB preview fnv1a=");
+            let _ = libwoven::write_all(1, libwoven::format_u64(u64::from(checksum), &mut buffer));
+            let _ = libwoven::print("\n");
+        }
         true
     }
     fn select_entry(&mut self, index: usize, name: &[u8], is_dir: bool) {
@@ -183,7 +205,7 @@ impl Tab {
         let loc = self.location();
         let mut full = [0u8; MAX_PATH]; let mut fl = loc.len();
         full[..fl].copy_from_slice(loc.as_bytes());
-        if !loc.ends_with('/') { full[fl] = b'/'; fl += 1; }
+        if !loc.ends_with('/') && fl < MAX_PATH { full[fl] = b'/'; fl += 1; }
         let name_len = len.min(MAX_PATH - fl);
         full[fl..fl + name_len].copy_from_slice(&name[..name_len]);
         fl += name_len;
@@ -196,12 +218,43 @@ impl Tab {
         let loc = self.location();
         let mut full = [0u8; MAX_PATH]; let mut fl = loc.len();
         full[..fl].copy_from_slice(loc.as_bytes());
-        if !loc.ends_with('/') { full[fl] = b'/'; fl += 1; }
+        if !loc.ends_with('/') && fl < MAX_PATH { full[fl] = b'/'; fl += 1; }
         let name_len = self.selected_name_len.min(MAX_PATH - fl);
         full[fl..fl + name_len].copy_from_slice(&self.selected_name[..name_len]);
         fl += name_len;
         (full, fl)
     }
+    fn activate(&mut self) {
+        if !self.selected_is_dir || self.selected_name_len == 0
+            || self.length + self.selected_name_len + usize::from(!self.location().ends_with('/')) > MAX_PATH
+        {
+            return;
+        }
+        let (path, length) = self.full_selected_path();
+        if let Ok(path) = core::str::from_utf8(&path[..length]) {
+            self.open(path);
+        }
+    }
+
+    fn pick_row(&mut self, row: usize, filter: &[u8], filter_len: usize) -> bool {
+        let mut name = [0; 255];
+        let mut visible = 0;
+        for index in self.first..MAX_ENTRIES {
+            let Ok((length, is_dir)) = libwoven::read_dir(self.location(), index, &mut name) else {
+                break;
+            };
+            if !self.matches_filter(&name[..length], filter, filter_len) {
+                continue;
+            }
+            if visible == row {
+                self.select_entry(index, &name[..length], is_dir);
+                return true;
+            }
+            visible += 1;
+        }
+        false
+    }
+
     fn matches_filter(&self, name: &[u8], filter: &[u8], filter_len: usize) -> bool {
         if filter_len == 0 { return true; }
         if name.len() < filter_len { return false; }
@@ -494,8 +547,8 @@ fn draw_wex(canvas: &mut Canvas<'_>, pointer: Option<(u16, u16)>, pressed: bool,
     canvas.draw_text_system(search_x + 24, 9, "Search files", TEXT_DIM);
 
     // Sidebar
-    let sidebar_w = 190i32;
-    let content_top = 88;
+    let sidebar_w = SIDEBAR_WIDTH;
+    let content_top = CONTENT_TOP;
     let content_h = h - content_top - 32;
     canvas.fill_rect(0, content_top, sidebar_w as usize, content_h as usize, SIDEBAR_BG);
     canvas.fill_rect(sidebar_w, content_top, 1, content_h as usize, BORDER);
@@ -505,8 +558,8 @@ fn draw_wex(canvas: &mut Canvas<'_>, pointer: Option<(u16, u16)>, pressed: bool,
     canvas.draw_text_system(12, sy, "QUICK ACCESS", ACCENT);
     sy += 18;
     let places = [
-        ("Mounted files", true, KitIcon::Drive),
-        ("USB drives", false, KitIcon::Drive),
+        ("Mounted files", tab.location() == "/mnt" || tab.location().starts_with("/mnt/"), KitIcon::Drive),
+        ("USB drives", tab.location() == "/usb" || tab.location().starts_with("/usb/"), KitIcon::Drive),
         ("Recent", false, KitIcon::Document),
         ("Favorites", false, KitIcon::Folder),
         ("Trash", false, KitIcon::Trash),
@@ -543,9 +596,9 @@ fn draw_wex(canvas: &mut Canvas<'_>, pointer: Option<(u16, u16)>, pressed: bool,
     canvas.fill_rect(content_x, content_y + 19, content_w as usize, 1, BORDER);
 
     // File list
-    let list_y = content_y + 22;
-    let row_h = 20;
-    let max_rows = ((content_h - 60) / row_h) as usize;
+    let list_y = LIST_TOP;
+    let row_h = ROW_HEIGHT;
+    let max_rows = ((content_h - 60) / row_h).max(0) as usize;
     let mut name_buf = [0u8; 255];
     let mut shown = 0usize;
     for index in tab.first..MAX_ENTRIES {
@@ -556,7 +609,7 @@ fn draw_wex(canvas: &mut Canvas<'_>, pointer: Option<(u16, u16)>, pressed: bool,
                     continue;
                 }
                 let row_y = list_y + (shown as i32) * row_h;
-                if shown == tab.selected {
+                if index == tab.selected {
                     canvas.fill_rect(content_x, row_y, content_w as usize, row_h as usize, SELECTION);
                 } else if shown % 2 == 1 {
                     canvas.fill_rect(content_x, row_y, content_w as usize, row_h as usize, PANEL_BG);
@@ -618,9 +671,12 @@ fn draw_wex(canvas: &mut Canvas<'_>, pointer: Option<(u16, u16)>, pressed: bool,
         canvas.draw_text_system(content_x + 4, preview_y + 4, "Preview:", ACCENT);
         let preview = core::str::from_utf8(&tab.preview[..tab.preview_len])
             .ok()
-            .filter(|text| !text.chars().any(char::is_control))
+            .filter(|text| !text.chars().any(|ch| ch.is_control() && !matches!(ch, '\r' | '\n' | '\t')))
+            .map(|text| text.lines().next().unwrap_or(""))
             .unwrap_or("Binary file");
-        canvas.draw_text_system(content_x + 70, preview_y + 4, preview, TEXT_DIM);
+        let max_chars = ((pw - 76) / 14).max(0) as usize;
+        let end = preview.char_indices().nth(max_chars).map_or(preview.len(), |(i, _)| i);
+        canvas.draw_text_system(content_x + 70, preview_y + 4, &preview[..end], TEXT_DIM);
     }
 
     // Pointer
@@ -798,7 +854,10 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
     open[12..14].copy_from_slice(&(WIDTH as u16).to_le_bytes());
     open[14..16].copy_from_slice(&(HEIGHT as u16).to_le_bytes());
     open[16..].copy_from_slice(TITLE);
-    if libwoven::message_send(shell, &open).is_err() || libwoven::message_send(shell, b"WCAP\x01").is_err() {
+    if libwoven::message_send(shell, &open).is_err()
+        || libwoven::message_send(shell, b"WCAP\x01").is_err()
+        || libwoven::message_send(shell, libwoven::gui_protocol::OPT_IN).is_err()
+    {
         fail(6);
     }
     let _ = libwoven::print("WEX: window opened\n");
@@ -828,9 +887,22 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                         } else { drop(resized); }
                     } else { drop(resized); }
                 }
-            } else if message.get(..4) == Some(&b"WKEY"[..]) {
-                if length >= 5 {
-                    let key = message[4];
+            } else if let Some((code, ascii)) = libwoven::gui_protocol::decode_key(&message[..length]) {
+                use libwoven::gui_protocol::key;
+                let tab = &mut tabs[active_tab];
+                match (code, ascii) {
+                    (key::ASCII, Some(b'b' | b'B')) => tab.open("/usb"),
+                    (key::ENTER, _) => tab.activate(),
+                    (key::TAB, _) if tab.entry_count > 0 => {
+                        let index = if tab.selected >= tab.entry_count - 1 { 0 } else { tab.selected + 1 };
+                        let mut name = [0; 255];
+                        if let Ok((length, is_dir)) = libwoven::read_dir(tab.location(), index, &mut name) {
+                            tab.select_entry(index, &name[..length], is_dir);
+                        }
+                    }
+                    _ => {}
+                }
+                if let Some(key) = ascii {
                     match key {
                         b'u' | b'U' => tabs[active_tab].up(),
                         b'n' | b'N' => create_folder(&mut tabs[active_tab], &mut status),
@@ -850,36 +922,38 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                         let loc = tabs[i].location();
                         // Store first 12 chars of path as tab name hint
                     }
-                    let _ = render_wex!(&window, pointer, pointer_pressed, status, &tabs[active_tab], tab_count, active_tab, tab_names, dual_pane, filter, filter_len);
                 }
-            } else if message.get(..4) == Some(&b"WPTD"[..]) && length >= 6 {
-                let x = u16::from_le_bytes([message[2], message[3]]);
-                let y = u16::from_le_bytes([message[4], message[5]]);
+                let _ = render_wex!(&window, pointer, pointer_pressed, status, &tabs[active_tab], tab_count, active_tab, tab_names, dual_pane, filter, filter_len);
+            } else if length == 10 && &message[..4] == b"WPBT" && message[4] == 0 {
+                let x = u16::from_le_bytes([message[6], message[7]]);
+                let y = u16::from_le_bytes([message[8], message[9]]);
                 pointer = Some((x, y));
-                pointer_pressed = true;
-                let content_x = 188i32;
-                let list_y = 114i32;
-                let row_h = 20i32;
-                if x as i32 >= content_x {
-                    let row = (y as i32 - list_y) / row_h;
-                    if row >= 0 {
-                        let idx = tabs[active_tab].first + row as usize;
-                        let mut name = [0u8; 255];
-                        if let Ok((len, is_dir)) = libwoven::read_dir(tabs[active_tab].location(), idx, &mut name) {
-                            tabs[active_tab].select_entry(idx, &name[..len], is_dir);
+                pointer_pressed = message[5] == 1;
+                let (x, y) = (i32::from(x), i32::from(y));
+                if pointer_pressed {
+                    let tab = &mut tabs[active_tab];
+                    if (8..SIDEBAR_WIDTH - 8).contains(&x) {
+                        let target = [
+                            (QUICK_LINK_TOP, 20, "/mnt"),
+                            (QUICK_LINK_TOP + QUICK_LINK_STRIDE, 20, "/usb"),
+                            (PLACES_TOP, 18, "/mnt"),
+                            (PLACES_TOP + 20, 18, "/usb"),
+                            (PLACES_TOP + 40, 18, "/tmp"),
+                        ].into_iter().find(|&(top, height, _)| (top..top + height).contains(&y));
+                        if let Some((_, _, path)) = target {
+                            tab.open(path);
+                        }
+                    } else if x >= SIDEBAR_WIDTH + 8 && y >= LIST_TOP {
+                        let row = (y - LIST_TOP) / ROW_HEIGHT;
+                        let max_rows = (window.height() as i32 - CONTENT_TOP - 92) / ROW_HEIGHT;
+                        if row < max_rows && tab.pick_row(row as usize, &filter, filter_len) {
+                            tab.activate();
                         }
                     }
                 }
                 let _ = render_wex!(&window, pointer, pointer_pressed, status, &tabs[active_tab], tab_count, active_tab, tab_names, dual_pane, filter, filter_len);
-            } else if message.get(..4) == Some(&b"WPTU"[..]) && length >= 6 {
-                pointer_pressed = false;
-                let _ = render_wex!(&window, pointer, pointer_pressed, status, &tabs[active_tab], tab_count, active_tab, tab_names, dual_pane, filter, filter_len);
-            } else if message.get(..4) == Some(&b"WMOV"[..]) && length >= 6 {
-                let x = u16::from_le_bytes([message[2], message[3]]);
-                let y = u16::from_le_bytes([message[4], message[5]]);
-                pointer = Some((x, y));
-                let _ = render_wex!(&window, pointer, pointer_pressed, status, &tabs[active_tab], tab_count, active_tab, tab_names, dual_pane, filter, filter_len);
             }
+
         }
     }
     libwoven::exit(0)

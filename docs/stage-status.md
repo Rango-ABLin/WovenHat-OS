@@ -1,5 +1,16 @@
 # Stage status
 
+## Files USB navigation — 2026-12-04
+
+Files now handles the shell's WPBT click protocol and maps the USB
+sidebar to /usb. A click opens a directory or previews a file. The
+keyboard supports B for USB drives, Tab to select, and Enter to open a
+directory. Previews use bounded reads and accept normal text newlines.
+QEMU verified two late-attached read-only FAT32 disks, matching file
+checksums and distinct on-screen previews on 1, 2, and 4 CPUs. Evidence
+is in audit-artifacts/files-usb-navigation-20261204. Physical USB
+enumeration, WOVENLOG creation, and mouse reconnect remain open.
+
 ## Live-machine diagnostic log snapshot — 2026-12-03
 
 The boot-log header contains a build ID and bounded USB port, disk, memory,

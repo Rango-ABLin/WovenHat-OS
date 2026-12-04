@@ -232,16 +232,16 @@ const CENTER_TITLE: &str = "Notifications";
 const CENTER_CLEAR: &str = "Clear";
 const QS_TITLE: &str = "Quick Settings";
 /// Quick Settings panel, Win11-style: action grid + sliders + footer.
-const QS_WIDTH: i32 = 360;
-const QS_PADDING: i32 = 12;
+const QS_WIDTH: i32 = 400;
+const QS_PADDING: i32 = 14;
 const QS_GRID_COLS: usize = 3;
-const QS_GRID_GAP: i32 = 8;
-const QS_BUTTON_HEIGHT: i32 = 48;
+const QS_GRID_GAP: i32 = 10;
+const QS_BUTTON_HEIGHT: i32 = 56;
 const QS_BUTTON_RADIUS: usize = 10;
-const QS_SLIDER_HEIGHT: i32 = 34;
-const QS_SLIDER_GAP: i32 = 10;
-const QS_SECTION_GAP: i32 = 8;
-const QS_FOOTER_HEIGHT: i32 = 40;
+const QS_SLIDER_HEIGHT: i32 = 38;
+const QS_SLIDER_GAP: i32 = 12;
+const QS_SECTION_GAP: i32 = 10;
+const QS_FOOTER_HEIGHT: i32 = 44;
 /// Grid rows shown in the quick-action panel. Five rows hold the combined
 /// action set from both reconciled Phase B branches (one spare cell).
 const QS_GRID_ROWS: usize = 5;

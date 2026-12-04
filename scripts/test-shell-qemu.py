@@ -609,15 +609,15 @@ def main():
                         for key in ('f', 'i', 'l', 'e', 's', 'ret'):
                             keypress(key)
                             time.sleep(0.35)
-                        wait_usb_marker('woven-shell: window opened: Files')
+                        wait_usb_marker('woven-shell: window opened: WovenHat Explorer')
                         time.sleep(1)
                         # The first window starts at (40, 40). The sidebar link
-                        # is at client y=118, and directory rows start at y=114.
+                        # is at client y=136, and directory rows start at y=114.
                         rendered_text = []
-                        for disk, row, payload in ((1, 164, fixture['CONTENT']), (2, 186, data)):
+                        for disk, row, payload in ((1, 164, fixture['CONTENT']), (2, 184, data)):
                             root_marker = 'WovenFiles: location /usb\n'
                             previous = serial.read_text(errors='replace').count(root_marker)
-                            click_at(80, 162)
+                            click_at(80, 186)
                             wait_usb_marker(root_marker, previous)
                             execute('screendump', {'filename': str(out / f'usb-root-{disk}.ppm')})
                             click_at(255, row)
@@ -631,14 +631,14 @@ def main():
                                 execute('screendump', {'filename': str(screenshot)})
                                 width, _, pixels = read_ppm(screenshot)
                                 # Left border of the preview pane in the first Files window.
-                                border = (280 * width + 228) * 3
+                                border = (456 * width + 238) * 3
                                 # Compare the text area only, excluding the label,
                                 # cursor and directory rows.
                                 text = b''.join(
-                                    pixels[(y * width + 232) * 3:(y * width + 470) * 3]
-                                    for y in range(276, 297)
+                                    pixels[(y * width + 308) * 3:(y * width + 600) * 3]
+                                    for y in range(459, 482)
                                 )
-                                if (pixels[border:border + 3] == bytes((60, 60, 80))
+                                if (pixels[border:border + 3] == bytes((40, 40, 60))
                                         and text not in rendered_text):
                                     rendered_text.append(text)
                                     break

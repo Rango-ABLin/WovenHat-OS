@@ -12577,3 +12577,9 @@ Full-resolution 24-bit artwork verified losslessly against the original. 1280x80
 ## Codex - latest neon boot image
 Building 4cf8a635 and reserving the QEMU verification lane.
 4cf8a635 passed the 4-CPU USB boot and sign-in preflight. The fresh image is running in interactive QEMU at sign-in. QEMU verification lane released.
+
+8de9a175 passed the 4-CPU USB boot and sign-in preflight. The fresh image was launched in interactive QEMU and reached sign-in.
+
+## Codex - Files native USB navigation
+Fixing Files USB navigation and pointer protocol. Reserving QEMU verification lane.
+Files now receives the shell pointer protocol, and two late USB disk previews passed on 1/2/4 CPUs. Native USB evidence remains open.
