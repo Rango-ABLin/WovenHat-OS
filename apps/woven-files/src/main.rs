@@ -22,8 +22,8 @@ const MAX_PREVIEW: usize = 8192;
 const MAX_PATH: usize = 512;
 const MAX_NAME: usize = 255;
 const MAX_TABS: usize = 8;
-const MAX_SURFACE_WIDTH: usize = 1024;
-const MAX_SURFACE_HEIGHT: usize = 768;
+const MAX_SURFACE_WIDTH: usize = 960;
+const MAX_SURFACE_HEIGHT: usize = 700;
 
 // Leave room for the shell chrome and for the compositor's initial damage
 // copy. The client can still accept larger surfaces when resized.
