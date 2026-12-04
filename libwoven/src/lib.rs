@@ -31,7 +31,7 @@ mod userspace_allocator {
     use core::sync::atomic::{AtomicU64, Ordering};
 
     #[cfg(not(feature = "reclaiming-allocator"))]
-    const ARENA_BYTES: u64 = 64 * 1024;
+    const ARENA_BYTES: u64 = 1024 * 1024; // 1MB
     #[cfg(not(feature = "reclaiming-allocator"))]
     static NEXT: AtomicU64 = AtomicU64::new(0);
     #[cfg(not(feature = "reclaiming-allocator"))]

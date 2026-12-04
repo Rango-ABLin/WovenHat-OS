@@ -7,7 +7,7 @@ edition = "2024"
 path = "src/lib.rs"
 
 [features]
-default = ["userspace-allocator"]
+default = ["userspace-allocator", "reclaiming-allocator"]
 userspace-allocator = []
 # WovenWeb runtime remains opt-in until the general kernel VM lease layer is qualified.
 reclaiming-allocator = ["userspace-allocator"]
