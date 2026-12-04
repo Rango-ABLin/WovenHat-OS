@@ -12600,3 +12600,7 @@ Explorer maximize, visible frame, restore and two USB previews passed at 1280x80
 Correcting embedded shell image preflight and running the legacy gate.
 
 972a5f5a rebuilt with the WovenShell freestanding target restored. 4-CPU USB preflight passed and interactive QEMU reached sign-in.
+
+## Codex - native USB evidence
+Preparing current-head diagnostic image. Windows sees Intel xHCI 8086:06ed and both sticks. No native log found on the dedicated stick.
+Native USB diagnostic image passed 4-CPU emulated USB boot. Dedicated stick contains WH-TEST.TXT. Hardware evidence and boot-stick flash approval pending.

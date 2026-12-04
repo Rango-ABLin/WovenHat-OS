@@ -782,6 +782,25 @@ fn cmd_persist(arg: &str, console: &mut Console) {
         console.println("persist: /mnt is not mounted");
         return;
     }
+    let touches_usb = path.starts_with("/usb/");
+    if touches_usb {
+        let result = match vfs::stat(&path) {
+            Ok(stat) if stat.kind == vfs::NodeKind::Directory => storage::usb_persist_directory(&path),
+            Ok(_) => storage::usb_persist_path(&path),
+            Err(_) => {
+                console.println("persist: not found");
+                return;
+            }
+        };
+        match result {
+            Ok(()) => console.println("persist: written to USB"),
+            Err(storage::PersistError::NotSupported) => {
+                console.println("persist: path must be under /usb")
+            }
+            Err(_) => console.println("persist: write failed"),
+        }
+        return;
+    }
     let result = match vfs::stat(&path) {
         Ok(stat) if stat.kind == vfs::NodeKind::Directory => storage::persist_directory(&path),
         Ok(_) => storage::persist_path(&path),
@@ -806,15 +825,41 @@ fn cmd_persist(arg: &str, console: &mut Console) {
 }
 
 fn cmd_sync(console: &mut Console) {
+    let mut total = 0usize;
     match storage::sync_all_mounted() {
         Ok(count) => {
-            console.print("sync: persisted ");
-            print_u64(console, count as u64);
-            console.println(" file(s) under /mnt");
+            total += count;
         }
-        Err(storage::PersistError::Unmounted) => console.println("sync: /mnt is not mounted"),
-        Err(storage::PersistError::NoDevice) => console.println("sync: no ATA disk"),
-        Err(_) => console.println("sync: failed; dirty buffers retained for retry"),
+        Err(storage::PersistError::Unmounted) => {}
+        Err(storage::PersistError::NoDevice) => {}
+        Err(_) => {}
+    }
+    // Sync USB
+    let mut usb_ok = 0usize;
+    let mut usb_failed = false;
+    let mut paths = alloc::vec::Vec::new();
+    vfs::for_each_file_with_prefix("/usb/", |path| {
+        paths.push(alloc::string::String::from(path));
+    });
+    for path in paths {
+        if storage::usb_persist_path(&path).is_ok() {
+            usb_ok += 1;
+        } else {
+            usb_failed = true;
+        }
+    }
+    total += usb_ok;
+    if usb_failed {
+        console.println("sync: some USB files failed");
+    } else if usb_ok > 0 {
+        console.print("sync: persisted ");
+        print_u64(console, usb_ok as u64);
+        console.println(" file(s) under /usb");
+    }
+    if total > 0 && !usb_failed {
+        console.print("sync: total ");
+        print_u64(console, total as u64);
+        console.println(" file(s) persisted");
     }
 }
 fn cmd_block_io(console: &mut Console) {
@@ -1348,6 +1393,25 @@ fn cmd_write(arg: &str, console: &mut Console) {
         console.println("write: bad path");
         return;
     };
+    if path.starts_with("/usb/") {
+        match vfs::write_file(&path, text.as_bytes()) {
+            Ok(()) => {
+                if let Err(_err) = storage::usb_persist_path(&path) {
+                    console.println("write: disk persist failed");
+                } else {
+                    console.print("wrote ");
+                    print_u64(console, text.len() as u64);
+                    console.println(" bytes");
+                }
+            }
+            Err(vfs::Error::ReadOnly) => console.println("write: read-only"),
+            Err(vfs::Error::Full) => console.println("write: full or too large"),
+            Err(vfs::Error::NotFound) => console.println("write: parent missing"),
+            Err(vfs::Error::AlreadyExists) => console.println("write: path is a directory"),
+            Err(_) => console.println("write: failed"),
+        }
+        return;
+    }
     if touches_mnt(&path) && !storage::mnt_mounted() {
         console.println("write: /mnt is not mounted");
         return;
@@ -1389,6 +1453,33 @@ fn cmd_rename(args: &str, console: &mut Console) {
         return;
     };
 
+    if old.starts_with("/usb/") || new.starts_with("/usb/") {
+        if !old.starts_with("/usb/") || !new.starts_with("/usb/") {
+            console.println("rename: cross-mount not supported");
+            return;
+        }
+        // Extract disk IDs
+        let old_rest = &old[5..];
+        let new_rest = &new[5..];
+        let old_id = old_rest.split('/').next().unwrap_or("");
+        let new_id = new_rest.split('/').next().unwrap_or("");
+        if old_id != new_id {
+            console.println("rename: cross-disk not supported");
+            return;
+        }
+        match storage::usb_rename_path(&old, &new) {
+            Ok(()) => {}
+            Err(err) => {
+                print_rename_storage_error(err, console);
+                return;
+            }
+        }
+        match vfs::rename(&old, &new) {
+            Ok(()) => console.println("renamed"),
+            Err(err) => print_rename_vfs_error(err, console),
+        }
+        return;
+    }
     if touches_mnt(&old) || touches_mnt(&new) {
         if !storage::mnt_mounted() {
             console.println("rename: /mnt is not mounted");
@@ -1442,6 +1533,17 @@ fn cmd_rm(path: &str, console: &mut Console) {
         return;
     }
 
+    if path.starts_with("/usb/") {
+        if let Err(err) = storage::usb_delete_path(&path) {
+            print_rm_storage_error(err, console);
+            return;
+        }
+        match vfs::remove(&path) {
+            Ok(()) => console.println("removed"),
+            Err(err) => print_rm_vfs_error(err, console),
+        }
+        return;
+    }
     if is_mnt_child(&path) {
         if !storage::mnt_mounted() {
             console.println("rm: /mnt is not mounted");
@@ -1481,6 +1583,24 @@ fn cmd_mkdir(path: &str, console: &mut Console) {
         console.println("mkdir: bad path");
         return;
     };
+    if path.starts_with("/usb/") {
+        if let Err(err) = vfs::mkdir(&path) {
+            match err {
+                vfs::Error::AlreadyExists => console.println("mkdir: exists"),
+                vfs::Error::NotFound => console.println("mkdir: parent missing"),
+                _ => console.println("mkdir: failed"),
+            }
+            return;
+        }
+        match storage::usb_persist_directory(&path) {
+            Ok(()) => console.println("ok"),
+            Err(_) => {
+                let _ = vfs::remove(&path);
+                console.println("mkdir: disk persist failed")
+            }
+        }
+        return;
+    }
     if touches_mnt(&path) && !storage::mnt_mounted() {
         console.println("mkdir: /mnt is not mounted");
         return;

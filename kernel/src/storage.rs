@@ -3732,12 +3732,8 @@ fn usb_mount_worker() -> ! {
                     "[USB MOUNT] {path} read-only entries={count}"
                 )),
                 Err(error) => {
-                    // Debug: read first sector
-                    let mut sector = [0u8; 512];
-                    let _ = disk.read_sector(0, &mut sector);
                     crate::serial::write_line(format_args!(
-                        "[USB MOUNT] {path} failed: {error:?} sig={:02x}{:02x} bps={}",
-                        sector[510], sector[511], u16::from_le_bytes([sector[11], sector[12]])
+                        "[USB MOUNT] {path} failed: {error:?}"
                     ));
                     failures[index] = Some(error);
                     let _ = vfs::unpublish_children(&path);
@@ -3780,7 +3776,7 @@ fn mount_usb_fat32(
         path: &str,
     ) -> Result<usize, fat32::Error> {
         vfs::mkdir(path).map_err(|_| fat32::Error::DirectoryFull)?;
-        import_directory(disk, volume, volume.root_cluster, path, 0, false)
+        import_directory(disk, volume, volume.root_cluster, path, 0, true)
     }
 
     with_usb_fat32(disk, |mut device, volume| publish(&mut device, volume, path))
@@ -3791,22 +3787,28 @@ fn with_usb_fat32<R>(
     disk: &mut crate::xhci::UsbDisk,
     operation: impl FnOnce(&mut dyn BlockDevice, fat32::Volume) -> Result<R, fat32::Error>,
 ) -> Result<R, fat32::Error> {
-    if let Ok(volume) = fat32::mount(disk) {
-        return operation(disk, volume);
-    }
-    let mut candidates = gpt::fat_partitions(disk).unwrap_or_default();
-    if let Ok(Some(part)) = partition::find_fat32(disk) {
-        candidates.insert(0, part);
-    }
-    for part in candidates {
-        let Ok(mut view) = partition::PartitionDevice::new(&mut *disk, part) else {
-            continue;
-        };
-        if let Ok(volume) = fat32::mount(&mut view) {
-            return operation(&mut view, volume);
+    // Try whole-disk mount first
+    match fat32::mount(disk) {
+        Ok(volume) => operation(disk, volume),
+        Err(err) => {
+            // Save for diagnostics
+            let last_err = err;
+            // Try GPT partitions
+            let mut candidates = gpt::fat_partitions(disk).unwrap_or_default();
+            if let Ok(Some(part)) = partition::find_fat32(disk) {
+                candidates.insert(0, part);
+            }
+            for part in candidates {
+                let Ok(mut view) = partition::PartitionDevice::new(&mut *disk, part) else {
+                    continue;
+                };
+                if let Ok(volume) = fat32::mount(&mut view) {
+                    return operation(&mut view, volume);
+                }
+            }
+            Err(last_err)
         }
     }
-    Err(fat32::Error::InvalidBootSector)
 }
 
 pub fn read_disk_file(
@@ -3891,6 +3893,98 @@ pub fn read_disk_file(
         }
     }
     Ok(copied)
+}
+
+pub fn usb_persist_path(path: &str) -> Result<(), PersistError> {
+    if !path.starts_with("/usb/") {
+        return Err(PersistError::NotSupported);
+    }
+    // Parse disk ID
+    let rest = &path[5..];
+    let (id_str, relative) = rest.split_once('/').ok_or(PersistError::BadName)?;
+    let id: u64 = id_str.parse().map_err(|_| PersistError::BadName)?;
+    if relative.is_empty() {
+        return Err(PersistError::BadName);
+    }
+
+    // Read VFS data
+    let mut data = alloc::vec![0_u8; vfs::NODE_CAPACITY];
+    let length = match vfs::read_all(path, &mut data) {
+        Ok(n) => n,
+        Err(vfs::Error::NotFound) => return Err(PersistError::NotFound),
+        Err(_) => return Err(PersistError::Failed),
+    };
+
+    // Write to USB disk
+    let mut disk = crate::xhci::UsbDisk(id);
+    with_usb_fat32(&mut disk, |mut device, volume| {
+        fat32::create_path_file(&mut device, volume, relative, &data[..length])
+    })
+    .map_err(|_| PersistError::Failed)?;
+    Ok(())
+}
+
+pub fn usb_persist_directory(path: &str) -> Result<(), PersistError> {
+    if !path.starts_with("/usb/") {
+        return Err(PersistError::NotSupported);
+    }
+    let rest = &path[5..];
+    let (id_str, relative) = rest.split_once('/').ok_or(PersistError::BadName)?;
+    let id: u64 = id_str.parse().map_err(|_| PersistError::BadName)?;
+    if relative.is_empty() {
+        return Ok(());
+    }
+
+    let mut disk = crate::xhci::UsbDisk(id);
+    with_usb_fat32(&mut disk, |mut device, volume| {
+        fat32::mkdir_path(&mut device, volume, relative)
+    })
+    .map_err(|_| PersistError::Failed)?;
+    Ok(())
+}
+
+pub fn usb_delete_path(path: &str) -> Result<(), MutationError> {
+    if !path.starts_with("/usb/") {
+        return Err(MutationError::NotSupported);
+    }
+    let rest = &path[5..];
+    let (id_str, relative) = rest.split_once('/').ok_or(MutationError::NotSupported)?;
+    let id: u64 = id_str.parse().map_err(|_| MutationError::NotSupported)?;
+    if relative.is_empty() {
+        return Err(MutationError::NotSupported);
+    }
+
+    let mut disk = crate::xhci::UsbDisk(id);
+    with_usb_fat32(&mut disk, |mut device, volume| {
+        fat32::delete_path(&mut device, volume, relative)
+    })
+    .map_err(|_| MutationError::Failed)?;
+    Ok(())
+}
+
+pub fn usb_rename_path(old: &str, new: &str) -> Result<(), MutationError> {
+    if !old.starts_with("/usb/") || !new.starts_with("/usb/") {
+        return Err(MutationError::NotSupported);
+    }
+    let old_rest = &old[5..];
+    let new_rest = &new[5..];
+    let (old_id_str, old_relative) = old_rest.split_once('/').ok_or(MutationError::NotSupported)?;
+    let (new_id_str, new_relative) = new_rest.split_once('/').ok_or(MutationError::NotSupported)?;
+    let old_id: u64 = old_id_str.parse().map_err(|_| MutationError::NotSupported)?;
+    let new_id: u64 = new_id_str.parse().map_err(|_| MutationError::NotSupported)?;
+    if old_id != new_id {
+        return Err(MutationError::NotSupported);
+    }
+    if old_relative.is_empty() || new_relative.is_empty() {
+        return Err(MutationError::NotSupported);
+    }
+
+    let mut disk = crate::xhci::UsbDisk(old_id);
+    with_usb_fat32(&mut disk, |mut device, volume| {
+        fat32::rename_path(&mut device, volume, old_relative, new_relative)
+    })
+    .map_err(|_| MutationError::Failed)?;
+    Ok(())
 }
 
 fn read_volume_page(

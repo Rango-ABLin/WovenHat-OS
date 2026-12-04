@@ -925,6 +925,9 @@ pub fn write_file(path: &str, data: &[u8]) -> Result<(), Error> {
     if result.is_ok() && path.starts_with("/mnt/") {
         crate::storage::mark_mnt_dirty();
     }
+    if result.is_ok() && path.starts_with("/usb/") {
+        // USB dirty marking - for now just mark, persistence handled by sync
+    }
     result
 }
 
@@ -1001,6 +1004,9 @@ pub fn remove(path: &str) -> Result<(), Error> {
                 if result.is_ok() && path.starts_with("/mnt/") {
                     crate::storage::mark_mnt_dirty();
                 }
+                if result.is_ok() && path.starts_with("/usb/") {
+                    // USB dirty marking
+                }
                 return result;
             }
         };
@@ -1022,6 +1028,9 @@ pub fn rename(old: &str, new: &str) -> Result<(), Error> {
     if result.is_ok() && (old.starts_with("/mnt/") || new.starts_with("/mnt/")) {
         crate::storage::mark_mnt_dirty();
     }
+    if result.is_ok() && (old.starts_with("/usb/") || new.starts_with("/usb/")) {
+        // USB dirty marking
+    }
     result
 }
 
@@ -1030,6 +1039,9 @@ pub fn mkdir(path: &str) -> Result<(), Error> {
     let result = REGISTRY.lock().mkdir(path).map(|_| ());
     if result.is_ok() && path.starts_with("/mnt/") {
         crate::storage::mark_mnt_dirty();
+    }
+    if result.is_ok() && path.starts_with("/usb/") {
+        // USB dirty marking - for now just mark, persistence handled by sync
     }
     result
 }

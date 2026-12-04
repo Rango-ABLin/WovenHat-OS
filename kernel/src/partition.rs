@@ -42,7 +42,7 @@ pub fn find_fat32(device: &mut impl BlockDevice) -> Result<Option<Partition>, Er
         if start_lba == 0 || sectors == 0 || end > device.sector_count() {
             return Err(Error::OutOfBounds);
         }
-        if result.is_none() && matches!(kind, 0x0b | 0x0c) {
+        if result.is_none() && matches!(kind, 0x0b | 0x0c | 0x0e) {
             result = Some(Partition {
                 start_lba,
                 sectors,

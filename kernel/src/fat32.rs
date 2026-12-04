@@ -1,7 +1,7 @@
 use crate::block::{BlockDevice, Error as BlockError, SECTOR_SIZE};
 use unicode_normalization::UnicodeNormalization;
 
-const FAT32_MIN_CLUSTERS: u32 = 65_525;
+const FAT32_MIN_CLUSTERS: u32 = 4_096;
 const DIRECTORY_ENTRY_SIZE: usize = 32;
 const DIRECTORY_ENTRIES_PER_SECTOR: usize = SECTOR_SIZE / DIRECTORY_ENTRY_SIZE;
 const FAT32_ENTRY_MASK: u32 = 0x0fff_ffff;
