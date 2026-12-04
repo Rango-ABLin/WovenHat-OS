@@ -705,7 +705,7 @@ fn render(
 ) -> bool {
     let width = window.width() as usize;
     let height = window.height() as usize;
-    let rows = height.min(32);
+    let rows = height.min(32).min((16 * 1024 / width).max(1));
     let length = width * rows;
     if length > scratch.len() {
         if scratch.try_reserve_exact(length - scratch.len()).is_err() {
@@ -902,7 +902,11 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                         && send_resize(&resized, shell)
                     {
                         window = resized;
+                    } else {
+                        let _ = libwoven::print("WEX: replacement surface render or publication failed\n");
                     }
+                } else {
+                    let _ = libwoven::print("WEX: replacement surface allocation refused\n");
                 }
             } else if let Some((code, ascii)) = libwoven::gui_protocol::decode_key(&message[..length]) {
                 use libwoven::gui_protocol::key;

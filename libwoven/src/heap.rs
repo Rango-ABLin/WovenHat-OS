@@ -4,8 +4,8 @@
 //! service a single larger allocation. Bitmaps live outside application payloads;
 //! freeing a span immediately makes it reusable without free-list fragmentation.
 use core::alloc::Layout;
-pub const REGION_BYTES: usize = 256 * 1024;
-pub const MAX_REGIONS: usize = 64;
+pub const REGION_BYTES: usize = 64 * 1024;
+pub const MAX_REGIONS: usize = 16;
 pub const GRANULE: usize = 16;
 const UNITS: usize = REGION_BYTES / GRANULE;
 const WORDS: usize = UNITS / 64;

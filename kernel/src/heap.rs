@@ -12,7 +12,8 @@ use crate::{memory, paging};
 
 pub const START: u64 = 0x4444_5000_0000;
 pub const MIN_SIZE: usize = 256 * 1024;
-pub const MAX_BOOT_SIZE: usize = 8 * 1024 * 1024;
+const BASE_BOOT_SIZE: usize = 8 * 1024 * 1024;
+pub const MAX_BOOT_SIZE: usize = 48 * 1024 * 1024;
 // Keep growth inside the heap's existing P4 slot, which is shared by every
 // already-created user address space. Physical frames still bound demand.
 pub const MAX_SIZE: usize = 64 * 1024 * 1024 * 1024;
@@ -22,14 +23,14 @@ const LOW_WATER: usize = 1024 * 1024;
 
 fn initial_boot_size(remaining_frames: usize) -> usize {
     let proportional = remaining_frames.saturating_mul(PAGE_SIZE) / 16;
-    let size = if remaining_frames >= MAX_BOOT_SIZE / PAGE_SIZE {
-        // The boot compositor can own a multi-megabyte framebuffer surface.
-        // Reserve the complete bounded bootstrap heap whenever the physical
-        // map can afford it; otherwise a proportional heap can fail before
-        // runtime growth is available to the earliest boot allocations.
-        MAX_BOOT_SIZE
+    let size = if remaining_frames >= BASE_BOOT_SIZE / PAGE_SIZE {
+        // Interrupt-gate graphics calls cannot enter the pager to grow the
+        // heap. Provision display-sized copies on machines with room while
+        // retaining the 8 MiB bootstrap on low-memory guests.
+        let graphics_size = remaining_frames.saturating_mul(PAGE_SIZE) / 64;
+        graphics_size.clamp(BASE_BOOT_SIZE, MAX_BOOT_SIZE)
     } else {
-        proportional.clamp(MIN_SIZE, MAX_BOOT_SIZE)
+        proportional.clamp(MIN_SIZE, BASE_BOOT_SIZE)
     };
     size & !(PAGE_SIZE - 1)
 }
@@ -679,15 +680,12 @@ fn align_up(value: usize, alignment: usize) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn bootstrap_heap_reserves_full_bound_when_frames_can_afford_it() {
-        assert_eq!(
-            super::initial_boot_size(super::MAX_BOOT_SIZE / super::PAGE_SIZE),
-            super::MAX_BOOT_SIZE
-        );
-        assert!(
-            super::initial_boot_size(super::MAX_BOOT_SIZE / super::PAGE_SIZE - 1)
-                < super::MAX_BOOT_SIZE
-        );
+    fn bootstrap_heap_preserves_low_memory_and_provisions_graphics() {
+        let pages_per_mib = 1024 * 1024 / super::PAGE_SIZE;
+        assert_eq!(super::initial_boot_size(256 * pages_per_mib), super::BASE_BOOT_SIZE);
+        assert_eq!(super::initial_boot_size(4096 * pages_per_mib), super::MAX_BOOT_SIZE);
+        assert!(super::initial_boot_size(super::BASE_BOOT_SIZE / super::PAGE_SIZE - 1)
+            < super::BASE_BOOT_SIZE);
     }
 
     #[test]

@@ -1,5 +1,17 @@
 # Stage status
 
+## Graphics surface budget — 2026-12-04
+
+Client surfaces now admit compositor-sized 2560×1200 windows. A process
+has room in its quota for an old and replacement surface. Heap bootstrap
+capacity scales with available frames to support graphics syscalls where
+paging is unavailable. Explorer maximized, presented client pixels,
+restored, and showed both USB file previews at 1280×800 on 1/2/4 CPUs.
+Stage 18.1 registry and quota checks passed on 1/2/4 CPUs. Host tests and
+host and affected-feature Clippy passed. Stage 20.4 remains blocked at
+its 256 KiB shell VFS preflight. Native and maximum-resolution
+presentation remain unverified.
+
 ## Files USB navigation — 2026-12-04
 
 Files now handles the shell's WPBT click protocol and maps the USB

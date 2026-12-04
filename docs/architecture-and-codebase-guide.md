@@ -1787,6 +1787,21 @@ The sign-in surface uses the proportional system face. Other callers may
 continue using fixed-cell metrics. Repeated points quantized to the same
 glyph pixel do not consume the bounded contour budget.
 
+## Graphics surface admission and resize headroom
+
+Client surfaces share the compositor's 2560×1200 dimension limit.
+The owner pixel quota covers two maximum-size surfaces so a client can
+draw a replacement before releasing its old surface. The global pixel
+quota covers four such pairs. The existing four handles per owner and
+sixteen total handle slots still apply. Pixel storage is allocated on demand.
+
+Graphics syscalls enter through an interrupt gate and cannot grow the
+kernel heap inline. Boot reserves between 8 and 48 MiB on systems that
+can accommodate the graphics reserve, scaling with available frames.
+Smaller machines retain the existing proportional rule. Explorer draws
+into heap-backed bands that fit within one allocator region, then
+uploads the bands to a replacement surface before publishing it.
+
 ## WovenStart launcher layout (2026-12-03)
 
 WovenStart shares its card rectangles between rendering and pointer hit

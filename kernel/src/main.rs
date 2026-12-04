@@ -5230,7 +5230,7 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
     }
     #[cfg(feature = "stage18-1-test")]
     {
-        if !user_graphics::structural_self_test() {
+        if !user_graphics::structural_self_test() || !user_graphics::budget_self_test() {
             serial::write_line(format_args!("[S18.1] client surface registry: FAILED"));
             qemu_test_exit_failure();
         }
@@ -14975,8 +14975,9 @@ fn stage20_5_self_test() -> bool {
 /// - A takes its key and exits.
 #[cfg(feature = "stage20-4-test")]
 fn stage20_4_self_test() -> bool {
-    use crate::display::{blend_pixel, rgb};
-    use crate::user_graphics::{Error as SurfaceError, OWNER_PIXEL_BUDGET};
+    use crate::display::{blend_pixel, rgb, Surface};
+
+    const UNSET: u32 = 0x0100_0000;
 
     const WALLPAPER_TOP: u32 = rgb(11, 29, 58);
     const WALLPAPER_BOTTOM: u32 = rgb(16, 78, 82);
@@ -15077,37 +15078,9 @@ fn stage20_4_self_test() -> bool {
         true
     }
 
-    // Budgets, checked on the registry directly with owners no process uses.
-    const OWNER: u64 = 4300;
-    let oversized = user_graphics::create(OWNER, user_graphics::MAX_WIDTH + 1, 1)
-        == Err(SurfaceError::OutOfRange)
-        && user_graphics::create(OWNER, 1, user_graphics::MAX_HEIGHT + 1)
-            == Err(SurfaceError::OutOfRange);
-    let whole = user_graphics::create(OWNER, 1024, 1024);
-    let per_owner = oversized
-        && OWNER_PIXEL_BUDGET == 1024 * 1024
-        && whole.is_ok()
-        && user_graphics::create(OWNER, 1, 1) == Err(SurfaceError::OwnerFull)
-        && whole.is_ok_and(|handle| user_graphics::destroy(handle).is_ok())
-        && user_graphics::create(OWNER, 1, 1).is_ok();
-    user_graphics::release_owner(OWNER);
-    if !step("one process is held to its pixel budget", per_owner) {
-        return false;
-    }
-    let owners = [4301u64, 4302, 4303, 4304];
-    let filled = owners
-        .iter()
-        .all(|&owner| user_graphics::create(owner, 1024, 1024).is_ok());
-    let system = filled
-        && user_graphics::create(4305, 1, 1) == Err(SurfaceError::SystemFull)
-        && user_graphics::release_owner(owners[0]) == 1
-        && user_graphics::create(4305, 1, 1).is_ok();
-    for owner in owners.into_iter().chain([4305]) {
-        user_graphics::release_owner(owner);
-    }
     if !step(
-        "all processes together are held to the system budget",
-        system,
+        "surface size, owner/system budgets, and reclamation",
+        user_graphics::budget_self_test(),
     ) {
         return false;
     }

@@ -18,7 +18,7 @@
 //! # Locking
 //!
 //! The registry lock disables preemption, not interrupts. A surface is up to
-//! 9 MB, and copying one for the compositor must not hold interrupts off.
+//! 12 MiB, and copying one for the compositor must not hold interrupts off.
 //! Nothing takes the lock from interrupt context. A new surface is allocated
 //! with the lock released, between a budget check before and a re-check
 //! after, and a destroyed one is freed after the lock is released.
@@ -38,13 +38,14 @@ use crate::irq_lock::PreemptMutex as Mutex;
 
 pub const MAX_SURFACES: usize = 16;
 pub const MAX_PER_OWNER: usize = 4;
-pub const MAX_WIDTH: u32 = 1920;
-pub const MAX_HEIGHT: u32 = 1200;
-/// Pixels one process may hold across its surfaces: 4 MB, enough for a
-/// window filling a 1280×800 screen.
-pub const OWNER_PIXEL_BUDGET: usize = 1 << 20;
-/// Pixels all processes may hold together: 16 MB.
-pub const SYSTEM_PIXEL_BUDGET: usize = 1 << 22;
+pub const MAX_WIDTH: u32 = crate::compositor::MAX_WIDTH;
+pub const MAX_HEIGHT: u32 = crate::compositor::MAX_HEIGHT;
+const FULL_SURFACE_PIXELS: usize = MAX_WIDTH as usize * MAX_HEIGHT as usize;
+/// Reserve room for both the current and replacement full-size surfaces.
+pub const OWNER_PIXEL_BUDGET: usize = 2 * FULL_SURFACE_PIXELS;
+/// Allow four owners to replace full-size surfaces concurrently. This is an
+/// admission ceiling; the kernel allocates pixel storage only as requested.
+pub const SYSTEM_PIXEL_BUDGET: usize = 4 * OWNER_PIXEL_BUDGET;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -199,13 +200,8 @@ impl Registry {
             .filter(|slot| slot.owner == owner)
             .map(Slot::pixels)
             .sum();
-        if owned + pixels > OWNER_PIXEL_BUDGET {
-            return Err(Error::OwnerFull);
-        }
         let total: usize = self.slots.iter().map(Slot::pixels).sum();
-        if total + pixels > SYSTEM_PIXEL_BUDGET {
-            return Err(Error::SystemFull);
-        }
+        admit_pixels(owned, total, pixels)?;
         self.slots
             .iter()
             .position(|slot| slot.surface.is_none())
@@ -232,6 +228,16 @@ fn with_registry<R>(operation: impl FnOnce(&mut Registry) -> R) -> R {
     let mut guard = REGISTRY.lock();
     let registry = guard.get_or_insert_with(Registry::new);
     operation(registry)
+}
+
+fn admit_pixels(owned: usize, total: usize, pixels: usize) -> Result<(), Error> {
+    if pixels > OWNER_PIXEL_BUDGET.saturating_sub(owned) {
+        return Err(Error::OwnerFull);
+    }
+    if pixels > SYSTEM_PIXEL_BUDGET.saturating_sub(total) {
+        return Err(Error::SystemFull);
+    }
+    Ok(())
 }
 
 /// Allocate a surface for `owner`.
@@ -679,6 +685,24 @@ pub fn structural_self_test() -> bool {
     }
     release_owner(2);
     true
+}
+
+/// Exercise full-size replacement overlap, quota rejection, and reclamation.
+#[cfg(any(feature = "stage18-1-test", feature = "stage20-4-test"))]
+pub fn budget_self_test() -> bool {
+    // Budgets, checked on the registry directly with owners no process uses.
+    const OWNER: u64 = 4300;
+    let oversized = create(OWNER, MAX_WIDTH + 1, 1)
+        == Err(Error::OutOfRange)
+        && create(OWNER, 1, MAX_HEIGHT + 1)
+            == Err(Error::OutOfRange);
+    oversized
+        && OWNER_PIXEL_BUDGET == 2 * FULL_SURFACE_PIXELS
+        && admit_pixels(FULL_SURFACE_PIXELS, FULL_SURFACE_PIXELS, FULL_SURFACE_PIXELS).is_ok()
+        && admit_pixels(OWNER_PIXEL_BUDGET, OWNER_PIXEL_BUDGET, 1) == Err(Error::OwnerFull)
+        && admit_pixels(0, SYSTEM_PIXEL_BUDGET, 1) == Err(Error::SystemFull)
+        && admit_pixels(0, SYSTEM_PIXEL_BUDGET - FULL_SURFACE_PIXELS, FULL_SURFACE_PIXELS).is_ok()
+
 }
 
 /// Grant rules for the Stage 19.7 gate.

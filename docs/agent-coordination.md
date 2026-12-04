@@ -12590,3 +12590,8 @@ Restored bounded Explorer canvas storage after 6e8f46a0 exceeded the process hea
 
 ## Codex - Explorer growable heap and drawing
 Using the existing reclaiming allocator and a reusable band buffer. Reserving QEMU lane.
+Explorer now explicitly opts into the reclaiming allocator and draws into reusable dynamic bands. The same QEMU image opened Explorer and verified both USB previews on 1/2/4 CPUs. A concurrent heap increase requested mappings larger than the kernel accepts and caused Explorer failure 4; restored the compatible per-mapping size and opt-in default. Graphics surface quotas still apply. QEMU lane released.
+
+## Codex - graphics surface budget
+Aligning client dimensions with compositor, qualifying bounded resize headroom. Reserving QEMU lane.
+Explorer maximize, visible frame, restore and two USB previews passed at 1280x800 on 1/2/4 CPUs. Stage 18.1 passed on 1/2/4. Host tests and host/affected-feature Clippy passed. Stage 20.4 remains blocked at its 256 KiB shell VFS preflight. Image and traces are under D:/WovenHat-OS-output/graphics-surface-budget-20261204. QEMU lane released.
