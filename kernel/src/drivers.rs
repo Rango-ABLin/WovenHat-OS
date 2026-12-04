@@ -121,7 +121,7 @@ const SPECS: [Spec; COUNT] = [
     Spec {
         name: "xhci0",
         kind: DeviceKind::UsbHost,
-        matcher: class(0x0c, 0x03, Some(0x30)),
+        matcher: class(0x0c, 0x03, None),
         init: |device| {
             let (_, ports, _, _) =
                 crate::xhci::init_at(device).map_err(|error| init_error("xhci0", error))?;
