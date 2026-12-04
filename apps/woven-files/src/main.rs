@@ -581,6 +581,18 @@ fn draw_wex(canvas: &mut Canvas<'_>, size: (i32, i32), pointer: Option<(u16, u16
         sy += 20;
     }
 
+    sy += 6;
+    canvas.draw_text_system(12, sy, "DRIVES", ACCENT);
+    sy += 18;
+    canvas.fill_rect(8, sy, (sidebar_w - 16) as usize, 18, SIDEBAR_BG);
+    KitIcon::Drive.draw(canvas, 12, sy + 1, 16);
+    canvas.draw_text_system(30, sy + 2, "System (C:)", TEXT_DIM);
+    sy += 20;
+    canvas.fill_rect(8, sy, (sidebar_w - 16) as usize, 18, SIDEBAR_BG);
+    KitIcon::Drive.draw(canvas, 12, sy + 1, 16);
+    canvas.draw_text_system(30, sy + 2, "USB (if attached)", TEXT_DIM);
+    sy += 20;
+
     // Main content area
     let content_x = sidebar_w + 8;
     let content_y = content_top + 4;
@@ -630,7 +642,14 @@ fn draw_wex(canvas: &mut Canvas<'_>, size: (i32, i32), pointer: Option<(u16, u16
         }
     }
     if shown == 0 {
-        canvas.draw_text_system(content_x + 8, list_y + 4, "This folder is empty", TEXT_DIM);
+        if tab.location().starts_with("/usb") {
+            canvas.draw_text_system(content_x + 8, list_y + 4, "No USB drives detected", TEXT_DIM);
+            canvas.draw_text_system(content_x + 8, list_y + 24, "Insert a USB drive and click Refresh", TEXT_DIM);
+        } else if tab.location() == "/mnt/.trash" {
+            canvas.draw_text_system(content_x + 8, list_y + 4, "Trash is empty", TEXT_DIM);
+        } else {
+            canvas.draw_text_system(content_x + 8, list_y + 4, "This folder is empty", TEXT_DIM);
+        }
     }
 
     // Right pane (if dual-pane)
