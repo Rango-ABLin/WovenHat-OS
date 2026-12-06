@@ -5754,3 +5754,15 @@ and file data is read on demand from the original attachment. NTFS
 system records, reparse points, compressed and encrypted files are
 skipped. Windows ACLs and alternate data streams are outside this
 reader's scope.
+
+### USB hub reconnect and Explorer Refresh
+
+The xHCI input worker waits on a bounded deadline when downstream hubs are
+present so reattachment can be discovered even when other input devices are
+idle. Hub polling restores the parent control endpoint before enumerating a
+child. It resets software input state on slot retirement and reuse. A failed
+Disable Slot retains the affected DMA backing.
+
+Explorer Refresh rescans the current directory on a completed toolbar click
+or keyboard shortcut. Workspace cancellation clears the armed toolbar
+gesture before the shell sends its synthetic release.

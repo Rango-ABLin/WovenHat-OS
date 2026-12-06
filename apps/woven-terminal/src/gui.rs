@@ -4,8 +4,8 @@ use libwoven::ui::{Button, Label, Theme};
 use libwoven::{rgb, Canvas, GraphicsSurface};
 use wovenhat_terminal::{complete, parse, Command};
 
-const WIDTH: u32 = 360;
-const HEIGHT: u32 = 220;
+const WIDTH: u32 = 640;
+const HEIGHT: u32 = 400;
 const BACKGROUND: u32 = rgb(10, 14, 22);
 const MUTED: u32 = rgb(150, 170, 190);
 const POINTER_MARKER: u32 = rgb(255, 80, 80);
@@ -16,13 +16,13 @@ const BUTTON_WIDTH: usize = 80;
 const BUTTON_HEIGHT: usize = 20;
 const PANEL_X: i32 = 12;
 const PANEL_Y: i32 = 12;
-const PANEL_WIDTH: usize = 336;
-const PANEL_HEIGHT: usize = 196;
+const PANEL_WIDTH: usize = 624;
+const PANEL_HEIGHT: usize = 384;
 // Keep the static render target below the userspace image/stack window while
 // still covering the common tiled-client geometry. Larger WSIZ requests are
 // answered with this bounded surface size.
-const MAX_SURFACE_WIDTH: usize = 480;
-const MAX_SURFACE_HEIGHT: usize = 320;
+const MAX_SURFACE_WIDTH: usize = 1280;
+const MAX_SURFACE_HEIGHT: usize = 800;
 
 struct PixelBuffer(core::cell::UnsafeCell<[u32; MAX_SURFACE_WIDTH * MAX_SURFACE_HEIGHT]>);
 
