@@ -86,27 +86,13 @@ impl Keyboard {
         }
     }
 
-    fn poll(&mut self, allow_legacy: bool) -> Option<Key> {
+    fn poll(&mut self) -> Option<Key> {
         if let Some(scancode) = SCANCODES.pop() {
             return self.decode(scancode);
         }
-        if allow_legacy {
-            return self.poll_legacy();
-        }
+        // Never read from i8042 directly - the IRQ handler is the sole reader.
+        // This prevents stealing scancodes from the interrupt-driven path.
         None
-    }
-
-    pub fn poll_legacy(&mut self) -> Option<Key> {
-        // SAFETY: read of the fixed i8042 status port.
-        let status = unsafe { inb(STATUS_PORT) };
-        // An auxiliary (mouse) byte is left for the mouse IRQ.
-        if status & 1 == 0 || status & 0x20 != 0 {
-            return None;
-        }
-        // SAFETY: read of the fixed i8042 data port; output buffer is full and
-        // is a keyboard (not auxiliary) byte per the status check above.
-        let scancode = unsafe { inb(DATA_PORT) };
-        self.decode(scancode)
     }
 
     fn decode(&mut self, scancode: u8) -> Option<Key> {
@@ -207,16 +193,35 @@ impl Keyboard {
     }
 }
 
-fn drain_scancodes(allow_legacy: bool) {
-    let mut decoder = DECODER.lock();
-    while let Some(key) = decoder.poll(allow_legacy) {
-        let _ = woven_input::publish_key(key);
+fn drain_scancodes() {
+    // Collect decoded keys first, releasing DECODER before publishing.
+    // This avoids holding DECODER (rank 10) while acquiring FOCUS/QUEUE (rank 10),
+    // reducing lock hold time and nested acquisition depth from IRQ context.
+    let mut keys = [None; SCANCODE_QUEUE_CAPACITY];
+    let mut count = 0;
+    {
+        let mut decoder = DECODER.lock();
+        while count < keys.len() {
+            match decoder.poll() {
+                Some(key) => {
+                    keys[count] = Some(key);
+                    count += 1;
+                }
+                None => break,
+            }
+        }
+    }
+    // Publish all collected keys with DECODER released.
+    for key in keys[..count].iter().flatten() {
+        let _ = woven_input::publish_key(*key);
     }
 }
 
 pub fn service() {
-    let allow_legacy = !x86_64::instructions::interrupts::are_enabled();
-    drain_scancodes(allow_legacy);
+    // Only drain the scancode queue. Never read from i8042 directly.
+    // The keyboard IRQ handler is the sole reader of the hardware port.
+    // This prevents stealing scancodes from the interrupt-driven path.
+    drain_scancodes();
 }
 
 pub fn poll() -> Option<Key> {
@@ -279,7 +284,7 @@ pub fn handle_interrupt() {
     // keystrokes undelivered to a focus holder asleep in `InputWait`, which
     // polls nothing. Every lock on this path is an IRQ mutex at rank 10, so
     // the interrupted code cannot hold one on this CPU.
-    drain_scancodes(false);
+    drain_scancodes();
 }
 
 /// # Safety

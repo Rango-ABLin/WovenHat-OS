@@ -141,8 +141,12 @@ pub fn handle_interrupt() {
         return;
     }
     let byte = unsafe { inb(DATA_PORT) };
-    let events = DECODER.lock().push(byte);
-    // Published with DECODER released.
+    // Decode first, releasing DECODER before publishing.
+    let events = {
+        let mut decoder = DECODER.lock();
+        decoder.push(byte)
+    };
+    // Publish with DECODER released.
     for event in events.into_iter().flatten() {
         let _ = woven_input::publish(event);
     }
