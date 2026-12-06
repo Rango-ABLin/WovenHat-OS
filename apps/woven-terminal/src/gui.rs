@@ -38,6 +38,10 @@ fn fail(code: u64) -> ! {
     libwoven::exit(code)
 }
 
+fn draw_text(canvas: &mut Canvas<'_>, x: i32, y: i32, text: &str, color: u32) {
+    canvas.draw_text_system(x, y, text, color);
+}
+
 fn stroke_rect(canvas: &mut Canvas<'_>, x: i32, y: i32, width: usize, height: usize, color: u32) {
     canvas.fill_rect(x, y, width, 1, color);
     canvas.fill_rect(x, y + height as i32 - 1, width, 1, color);
@@ -49,6 +53,7 @@ const MAX_INPUT: usize = 48;
 const MAX_ROWS: usize = 100;
 const ROW_HEIGHT: i32 = 14;
 const CHAR_WIDTH: i32 = 8;
+const FONT_SIZE: u16 = 14; // Configurable: 12, 14, 16, 18
 const MOUSE_REPORTING: bool = false;
 const SCROLLBACK_LINES: usize = 8; // Lines visible at once
 const TAB_HEIGHT: i32 = 24;
@@ -84,7 +89,7 @@ fn render_ansi_text(canvas: &mut Canvas<'_>, x: i32, y: i32, text: &str) {
             Action::Newline | Action::CarriageReturn => {
                 if seg_len > 0 {
                     if let Ok(s) = core::str::from_utf8(&segment[..seg_len]) {
-                        canvas.draw_text_system(cx, y, s, current_color);
+                        canvas.draw_text(cx, y, s, current_color);
                         cx += seg_len as i32 * 6; // Approx char width
                     }
                     seg_len = 0;
@@ -94,7 +99,7 @@ fn render_ansi_text(canvas: &mut Canvas<'_>, x: i32, y: i32, text: &str) {
                 // Flush current segment
                 if seg_len > 0 {
                     if let Ok(s) = core::str::from_utf8(&segment[..seg_len]) {
-                        canvas.draw_text_system(cx, y, s, current_color);
+                        canvas.draw_text(cx, y, s, current_color);
                         cx += seg_len as i32 * 6;
                     }
                     seg_len = 0;
@@ -109,7 +114,7 @@ fn render_ansi_text(canvas: &mut Canvas<'_>, x: i32, y: i32, text: &str) {
     // Flush remaining
     if seg_len > 0 {
         if let Ok(s) = core::str::from_utf8(&segment[..seg_len]) {
-            canvas.draw_text_system(cx, y, s, current_color);
+            canvas.draw_text(cx, y, s, current_color);
         }
     }
 }
