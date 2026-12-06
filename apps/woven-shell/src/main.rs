@@ -5305,6 +5305,24 @@ impl Desktop {
                 }
                 empty
             }
+            InputEvent::Key(Key::PageUp) => {
+                if let Some(window) = self.focused().and_then(|slot| self.windows[slot]) {
+                    if window.keyboard_v2 {
+                        self.send_v2_key(window.owner, gui_protocol::key::PAGE_UP, None);
+                        return window.body();
+                    }
+                }
+                empty
+            }
+            InputEvent::Key(Key::PageDown) => {
+                if let Some(window) = self.focused().and_then(|slot| self.windows[slot]) {
+                    if window.keyboard_v2 {
+                        self.send_v2_key(window.owner, gui_protocol::key::PAGE_DOWN, None);
+                        return window.body();
+                    }
+                }
+                empty
+            }
             InputEvent::Key(Key::Home) => {
                 if let Some(window) = self.focused().and_then(|slot| self.windows[slot]) {
                     if window.keyboard_v2 {

@@ -47,6 +47,7 @@ fn stroke_rect(canvas: &mut Canvas<'_>, x: i32, y: i32, width: usize, height: us
 
 const MAX_INPUT: usize = 48;
 const MAX_ROWS: usize = 100;
+const SCROLLBACK_LINES: usize = 8; // Lines visible at once
 const ROW_HEIGHT: i32 = 12;
 
 struct TerminalView<'a, 'b> {
@@ -56,6 +57,7 @@ struct TerminalView<'a, 'b> {
     history: &'a [[u8; MAX_INPUT]; MAX_ROWS],
     results: &'a [u8; MAX_ROWS],
     history_len: usize,
+    scroll_offset: usize,
 }
 
 fn render_ansi_text(canvas: &mut Canvas<'_>, x: i32, y: i32, text: &str) {
@@ -130,8 +132,10 @@ fn draw(
     )
     .draw(canvas, THEME);
     canvas.draw_text_system(PANEL_X + 10, PANEL_Y + 32, "Command history", THEME.accent);
-    let start = view.history_len.saturating_sub(8);
-    for row in start..view.history_len {
+    let visible_rows = 8usize;
+    let start = view.history_len.saturating_sub(visible_rows + view.scroll_offset);
+    let end = view.history_len.saturating_sub(view.scroll_offset);
+    for row in start..end {
         let slot = row % MAX_ROWS;
         let y = PANEL_Y + 46 + ((row - start) as i32) * ROW_HEIGHT;
         let used = view.history[slot]
@@ -201,7 +205,7 @@ fn render(
 }
 
 macro_rules! render_terminal {
-    ($window:expr, $pointer:expr, $pressed:expr, $line:expr, $status:expr, $clear:expr, $history:expr, $results:expr, $count:expr) => {{
+    ($window:expr, $pointer:expr, $pressed:expr, $line:expr, $status:expr, $clear:expr, $history:expr, $results:expr, $count:expr, $scroll:expr) => {{
         let view = TerminalView {
             line: $line,
             status: $status,
@@ -209,6 +213,7 @@ macro_rules! render_terminal {
             history: $history,
             results: $results,
             history_len: $count,
+            scroll_offset: $scroll,
         };
         render($window, $pointer, $pressed, &view)
     }};
@@ -263,6 +268,7 @@ pub fn run(shell: Option<&[u8]>) -> ! {
     let mut history_count = 0usize;
     let line = [0u8; MAX_INPUT];
     let status: &[u8] = b"Ready for a bounded command preview";
+    let mut scroll_offset = 0usize;
     if !render_terminal!(
         &window,
         None,
@@ -272,7 +278,8 @@ pub fn run(shell: Option<&[u8]>) -> ! {
         &clear,
         &history,
         &results,
-        history_count
+        history_count,
+        scroll_offset
     ) {
         fail(3)
     }
@@ -322,7 +329,8 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                     &clear,
                     &history,
                     &results,
-                    history_count
+                    history_count,
+                    scroll_offset
                 ) {
                     fail(9)
                 }
@@ -347,7 +355,8 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                             &clear,
                             &history,
                             &results,
-                            history_count
+                            history_count,
+                            scroll_offset
                         ) {
                             let previous = core::mem::replace(&mut window, resized);
                             drop(previous);
@@ -378,7 +387,8 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                     &clear,
                     &history,
                     &results,
-                    history_count
+                    history_count,
+                    scroll_offset
                 ) {
                     fail(9)
                 }
@@ -405,7 +415,8 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                     &clear,
                     &history,
                     &results,
-                    history_count
+                    history_count,
+                    scroll_offset
                 ) {
                     fail(9)
                 }
@@ -451,6 +462,18 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                         length = length.saturating_sub(1);
                         status = b"Editing command preview";
                     }
+                    gui_protocol::key::PAGE_UP => {
+                        if scroll_offset + 8 < history_count {
+                            scroll_offset += 1;
+                        }
+                        status = b"Scrolled up";
+                    }
+                    gui_protocol::key::PAGE_DOWN => {
+                        if scroll_offset > 0 {
+                            scroll_offset -= 1;
+                        }
+                        status = b"Scrolled down";
+                    }
                     gui_protocol::key::TAB => {
                         let mut completed = [0u8; MAX_INPUT];
                         if let Some(count) = complete(&line[..length], &mut completed) {
@@ -481,7 +504,8 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                     &clear,
                     &history,
                     &results,
-                    history_count
+                    history_count,
+                    scroll_offset
                 ) {
                     fail(9)
                 }
