@@ -598,10 +598,25 @@ fn draw_wex(canvas: &mut Canvas<'_>, size: (i32, i32), pointer: Option<(u16, u16
     KitIcon::Drive.draw(canvas, 12, sy + 1, 16);
     canvas.draw_text_system(30, sy + 2, "System (C:)", TEXT_DIM);
     sy += 20;
-    canvas.fill_rect(8, sy, (sidebar_w - 16) as usize, 18, SIDEBAR_BG);
-    KitIcon::Drive.draw(canvas, 12, sy + 1, 16);
-    canvas.draw_text_system(30, sy + 2, "USB (if attached)", TEXT_DIM);
-    sy += 20;
+    // Show USB drives dynamically
+    let mut usb_name = [0u8; 255];
+    let mut usb_index = 0usize;
+    let mut found_usb = false;
+    while let Ok((length, _)) = libwoven::read_dir("/usb", usb_index, &mut usb_name) {
+        found_usb = true;
+        canvas.fill_rect(8, sy, (sidebar_w - 16) as usize, 18, SIDEBAR_BG);
+        KitIcon::Drive.draw(canvas, 12, sy + 1, 16);
+        let name = core::str::from_utf8(&usb_name[..length]).unwrap_or("USB");
+        canvas.draw_text_system(30, sy + 2, name, TEXT_DIM);
+        sy += 20;
+        usb_index += 1;
+    }
+    if !found_usb {
+        canvas.fill_rect(8, sy, (sidebar_w - 16) as usize, 18, SIDEBAR_BG);
+        KitIcon::Drive.draw(canvas, 12, sy + 1, 16);
+        canvas.draw_text_system(30, sy + 2, "USB (if attached)", TEXT_DIM);
+        sy += 20;
+    }
 
     // Main content area
     let content_x = sidebar_w + 8;

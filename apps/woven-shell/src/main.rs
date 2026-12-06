@@ -5273,6 +5273,7 @@ impl Desktop {
                 if let Some(window) = self.focused().and_then(|slot| self.windows[slot]) {
                     if window.keyboard_v2 {
                         self.send_v2_key(window.owner, gui_protocol::key::ARROW_UP, None);
+                        return window.body();
                     }
                 }
                 empty
@@ -5281,6 +5282,7 @@ impl Desktop {
                 if let Some(window) = self.focused().and_then(|slot| self.windows[slot]) {
                     if window.keyboard_v2 {
                         self.send_v2_key(window.owner, gui_protocol::key::ARROW_DOWN, None);
+                        return window.body();
                     }
                 }
                 empty
@@ -5289,6 +5291,7 @@ impl Desktop {
                 if let Some(window) = self.focused().and_then(|slot| self.windows[slot]) {
                     if window.keyboard_v2 {
                         self.send_v2_key(window.owner, gui_protocol::key::ARROW_LEFT, None);
+                        return window.body();
                     }
                 }
                 empty
@@ -5297,6 +5300,7 @@ impl Desktop {
                 if let Some(window) = self.focused().and_then(|slot| self.windows[slot]) {
                     if window.keyboard_v2 {
                         self.send_v2_key(window.owner, gui_protocol::key::ARROW_RIGHT, None);
+                        return window.body();
                     }
                 }
                 empty
