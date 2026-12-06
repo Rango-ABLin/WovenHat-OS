@@ -12612,3 +12612,7 @@ Explorer two-drive preview and detach passed on 1/2/4 CPUs. Stage 13.18 two disk
 ## Codex - read-only external storage
 Restricting USB file mounts to reads and adding privileged raw-sector diagnostics. Reserving QEMU verification.
 USB read-only mount and raw LBA checks passed on 1/2/4 CPUs. The prior two-drive USB hub gate passed on 1/2/4 CPUs in D:/wh-usb-ro. Native disk validation and additional filesystem drivers remain open. QEMU verification lane released.
+
+## Codex - USB NTFS reads
+Adding a read-only NTFS backend for external storage. Reserving storage verification.
+NTFS read-only preview and detach passed in QEMU on 1/2/4 CPUs. FAT32 regression and USB boot passed on 4 CPUs. Native Toshiba verification remains open. QEMU verification lane released.

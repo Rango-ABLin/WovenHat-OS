@@ -3732,7 +3732,7 @@ fn usb_mount_worker() -> ! {
             }
             let path = alloc::format!("/usb/{}", disk.0);
             failures[index] = None;
-            match mount_usb_fat32(&mut disk, &path) {
+            match mount_usb_volume(&mut disk, &path) {
                 Ok(count) => crate::serial::write_line(format_args!(
                     "[USB MOUNT] {path} read-only entries={count}"
                 )),
@@ -3745,7 +3745,7 @@ fn usb_mount_worker() -> ! {
                     let _ = vfs::remove(&path);
                     let id = disk.0;
                     let info = alloc::format!(
-                        "USB disk {id}\n512-byte sectors: {}\nFAT32 mount failed: {error:?}\nRead a sector in the diagnostic console with usbread {id} <sector>.\n",
+                        "USB disk {id}\n512-byte sectors: {}\nFilesystem mount failed: {error:?}\nRead a sector in the diagnostic console with usbread {id} <sector>.\n",
                         disk.sector_count()
                     );
                     let _ = vfs::create_read_only(
@@ -3780,7 +3780,7 @@ fn usb_mount_worker() -> ! {
 }
 
 #[cfg(not(feature = "qemu-test"))]
-fn mount_usb_fat32(
+fn mount_usb_volume(
     disk: &mut crate::xhci::UsbDisk,
     path: &str,
 ) -> Result<usize, fat32::Error> {
@@ -3793,17 +3793,48 @@ fn mount_usb_fat32(
         import_directory(disk, volume, volume.root_cluster, path, 0, false)
     }
 
-    with_usb_fat32(disk, |mut device, volume| publish(&mut device, volume, path))
+    match with_usb_fat32(disk, |mut device, volume| publish(&mut device, volume, path)) {
+        Ok(result) => result,
+        Err(fat_error) => with_usb_ntfs(disk, |reader, volume| {
+            vfs::mkdir(path).map_err(|_| fat32::Error::DirectoryFull)?;
+            let count = crate::usb_ntfs::publish(volume, reader, path)
+                .ok_or(fat32::Error::InvalidBootSector)?;
+            crate::serial::write_line(format_args!("[USB NTFS] {path} read-only"));
+            Ok(count)
+        })
+        .unwrap_or(Err(fat_error)),
+    }
+}
+
+#[cfg(not(feature = "qemu-test"))]
+fn with_usb_ntfs<R>(
+    disk: &mut crate::xhci::UsbDisk,
+    operation: impl FnOnce(&mut crate::usb_ntfs::Reader<'_>, &ntfs::Ntfs) -> R,
+) -> Option<R> {
+    if let Some((mut reader, volume)) = crate::usb_ntfs::Reader::open(disk) {
+        return Some(operation(&mut reader, &volume));
+    }
+    let mbr = partition::primary_partitions(disk).unwrap_or_default();
+    let gpt = gpt::fat_partitions(disk).unwrap_or_default();
+    for partition in mbr.into_iter().flatten().filter(|part| part.kind == 0x07).chain(gpt) {
+        let Ok(mut view) = partition::PartitionDevice::new(&mut *disk, partition) else {
+            continue;
+        };
+        if let Some((mut reader, volume)) = crate::usb_ntfs::Reader::open(&mut view) {
+            return Some(operation(&mut reader, &volume));
+        }
+    }
+    None
 }
 
 #[cfg(not(feature = "qemu-test"))]
 fn with_usb_fat32<R>(
     disk: &mut crate::xhci::UsbDisk,
-    operation: impl FnOnce(&mut dyn BlockDevice, fat32::Volume) -> Result<R, fat32::Error>,
+    operation: impl FnOnce(&mut dyn BlockDevice, fat32::Volume) -> R,
 ) -> Result<R, fat32::Error> {
     // Try whole-disk mount first
     match fat32::mount(disk) {
-        Ok(volume) => operation(disk, volume),
+        Ok(volume) => Ok(operation(disk, volume)),
         Err(err) => {
             // Save for diagnostics
             let last_err = err;
@@ -3815,7 +3846,7 @@ fn with_usb_fat32<R>(
                     continue;
                 };
                 if let Ok(volume) = fat32::mount(&mut view) {
-                    return operation(&mut view, volume);
+                    return Ok(operation(&mut view, volume));
                 }
             }
             Err(last_err)
@@ -3833,10 +3864,16 @@ pub fn read_disk_file(
         let (id, relative) = path.split_once('/').ok_or(crate::block::Error::InvalidBuffer)?;
         let id = id.parse().map_err(|_| crate::block::Error::InvalidBuffer)?;
         let mut disk = crate::xhci::UsbDisk(id);
-        return with_usb_fat32(&mut disk, |mut device, volume| {
+        return match with_usb_fat32(&mut disk, |mut device, volume| {
             read_volume_page(&mut device, volume, relative, offset, output)
-        })
-        .map_err(|_| crate::block::Error::DeviceFault);
+        }) {
+            Ok(result) => result.map_err(|_| crate::block::Error::DeviceFault),
+            Err(_) => with_usb_ntfs(&mut disk, |reader, volume| {
+                crate::usb_ntfs::read(volume, reader, relative, offset, output)
+            })
+            .flatten()
+            .ok_or(crate::block::Error::DeviceFault),
+        };
     }
     if !mnt_mounted() {
         return Err(crate::block::Error::DeviceFault);

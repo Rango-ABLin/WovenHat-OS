@@ -5745,3 +5745,12 @@ error. In the diagnostic console, `usblog` lists attachment IDs and
 require the existing StorageIo capability. The controller validates the
 attachment identity during I/O, and detach removes its published entries.
 The dedicated live-log writer continues to use its own WOVENLOG path.
+
+USB devices without a mountable FAT32 volume can expose an NTFS volume
+from a whole disk, a primary MBR type 0x07 partition, or a GPT data
+partition. The NTFS parser receives a bounded read/seek adapter with no
+write operation. Directory publication uses the existing VFS budget,
+and file data is read on demand from the original attachment. NTFS
+system records, reparse points, compressed and encrypted files are
+skipped. Windows ACLs and alternate data streams are outside this
+reader's scope.

@@ -16353,3 +16353,25 @@ tests and host, hardware-demo and Stage 13.18 Clippy passed. The Stage 13.18
 two-drive USB hub gate passed on 1/2/4 CPUs in an isolated checkout while
 the shared mouse changes were in progress. The verified image and logs are
 in D:/WovenHat-OS-output/usb-readonly-20261206.
+
+## USB NTFS read-only integration (2026-12-06)
+
+Explorer exposes supported NTFS volumes under the attachment's existing
+`/usb/<id>` path. FAT32 retains precedence. NTFS uses a bounded read-only
+sector adapter and the existing VFS publication and detach lifecycle.
+Whole-volume, primary MBR and GPT partition views are supported. The USB
+transport still requires 512-byte logical sectors. Compressed and
+encrypted streams, reparse points, Windows ACLs and alternate streams are
+outside this integration.
+
+The NTFS acceptance fixture is a 32 MiB NTFS volume made with mkntfs and
+populated with ntfscp. The QEMU harness places it in an MBR type 0x07
+partition, then opens a 257 KiB file in Explorer. Native Toshiba hardware
+validation remains open.
+
+QEMU WHPX passed FAT32 and NTFS previews and NTFS detach on 1/2/4 CPUs.
+The final parser checks passed the 4-CPU NTFS and two-drive FAT32
+regressions. A separate image built from the same source passed 4-CPU USB
+boot and sign-in. Workspace tests and warning-denying host, kernel,
+hardware-demo and Stage 13.18 Clippy passed. Images and evidence are under
+D:/WovenHat-OS-output/ntfs-20261206.

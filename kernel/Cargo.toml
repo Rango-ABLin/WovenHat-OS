@@ -397,6 +397,8 @@ wovenweb-memory-test = ["qemu-test"]
 wovenweb-net-test = ["qemu-test"]
 
 [dependencies]
+binrw = { version = "0.11.2", default-features = false }
+ntfs = { version = "0.4.0", default-features = false }
 libwoven = { path = "../libwoven", default-features = false }
 bootloader_api = "0.11.17"
 x86_64 = "0.15.5"

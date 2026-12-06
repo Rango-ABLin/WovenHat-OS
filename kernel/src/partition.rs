@@ -25,6 +25,14 @@ pub fn find_fat32(device: &mut impl BlockDevice) -> Result<Option<Partition>, Er
 pub fn fat32_partitions(
     device: &mut impl BlockDevice,
 ) -> Result<[Option<Partition>; PARTITION_COUNT], Error> {
+    Ok(primary_partitions(device)?.map(|entry| {
+        entry.filter(|part| matches!(part.kind, 0x0b | 0x0c | 0x0e | 0x1b | 0x1c | 0x1e))
+    }))
+}
+
+pub fn primary_partitions(
+    device: &mut impl BlockDevice,
+) -> Result<[Option<Partition>; PARTITION_COUNT], Error> {
     let mut sector = [0_u8; SECTOR_SIZE];
     device.read_sector(0, &mut sector).map_err(Error::Block)?;
     let mut result = [None; PARTITION_COUNT];
@@ -48,13 +56,11 @@ pub fn fat32_partitions(
         if start_lba == 0 || sectors == 0 || end > device.sector_count() {
             return Err(Error::OutOfBounds);
         }
-        if matches!(kind, 0x0b | 0x0c | 0x0e | 0x1b | 0x1c | 0x1e) {
-            *candidate = Some(Partition {
-                start_lba,
-                sectors,
-                kind,
-            });
-        }
+        *candidate = Some(Partition {
+            start_lba,
+            sectors,
+            kind,
+        });
     }
     Ok(result)
 }

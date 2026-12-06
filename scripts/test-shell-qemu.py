@@ -171,6 +171,8 @@ def main():
     parser.add_argument('--late-usb-storage', action='store_true',
                         help='attach a read-only USB disk after boot on an empty controller')
     parser.add_argument('--check-usb-browser', action='store_true')
+    parser.add_argument('--ntfs-fixture', type=Path,
+                        help='512-byte-sector NTFS volume with HELLO.TXT containing the second USB fixture payload')
     parser.add_argument('--usb-boot-preflight', action='store_true',
                         help='verify USB boot and demo sign-in through the first desktop frame')
     parser.add_argument('--supervisor-test', action='store_true',
@@ -180,6 +182,8 @@ def main():
     parser.add_argument('--phase-d-splash-test', action='store_true',
                         help='capture and verify splash-to-desktop framebuffer ownership')
     args = parser.parse_args()
+    if args.ntfs_fixture and not args.check_usb_browser:
+        parser.error('--ntfs-fixture requires --check-usb-browser')
     if args.check_usb_browser and not args.late_usb_storage:
         parser.error('--check-usb-browser requires --late-usb-storage')
     if args.late_usb_storage and (not args.usb_boot_preflight or args.usb_boot):
@@ -298,28 +302,35 @@ def main():
         fixture = runpy.run_path(str(root / 'scripts' / 'test-stage13-17-foreign-disk.py'))
         fixture['foreign_fat32'](external)
         second = out / 'external-second.img'
-        fixture['foreign_fat32'](second)
-        volume = bytearray(second.read_bytes())
         data = b'USB disk two payload!\n'
-        reserved, = struct.unpack_from('<H', volume, 14)
-        fat_size, = struct.unpack_from('<I', volume, 36)
-        root_offset = (reserved + 2 * fat_size) * 512
-        file_size = 257 * 1024
-        struct.pack_into('<I', volume, root_offset + 28, file_size)
-        last_cluster = 2 + file_size // 512
-        for fat_sector in (reserved, reserved + fat_size):
-            for cluster in range(3, last_cluster + 1):
-                next_cluster = cluster + 1 if cluster < last_cluster else 0x0fffffff
-                struct.pack_into('<I', volume, fat_sector * 512 + cluster * 4, next_cluster)
-        file_offset = root_offset + 512
-        volume[file_offset:file_offset + file_size] = data.ljust(file_size, b' ')
+        if args.ntfs_fixture:
+            volume = args.ntfs_fixture.read_bytes()
+            if volume[3:11] != b'NTFS    ' or len(volume) % 512 or len(volume) > (80000 - 2048) * 512:
+                parser.error('the NTFS fixture must be a standalone volume that fits in the test partition')
+            partition_kind = 0x07
+        else:
+            fixture['foreign_fat32'](second)
+            volume = bytearray(second.read_bytes())
+            reserved, = struct.unpack_from('<H', volume, 14)
+            fat_size, = struct.unpack_from('<I', volume, 36)
+            root_offset = (reserved + 2 * fat_size) * 512
+            file_size = 257 * 1024
+            struct.pack_into('<I', volume, root_offset + 28, file_size)
+            last_cluster = 2 + file_size // 512
+            for fat_sector in (reserved, reserved + fat_size):
+                for cluster in range(3, last_cluster + 1):
+                    next_cluster = cluster + 1 if cluster < last_cluster else 0x0fffffff
+                    struct.pack_into('<I', volume, fat_sector * 512 + cluster * 4, next_cluster)
+            file_offset = root_offset + 512
+            volume[file_offset:file_offset + file_size] = data.ljust(file_size, b' ')
+            partition_kind = 0x0c
         # The first FAT32-typed partition has no filesystem. Explorer must
         # find the next valid partition and read its file past the VFS limit.
         mbr = bytearray(512)
         struct.pack_into('<B3xB3xII', mbr, 446, 0, 0x0c, 1, 2047)
-        struct.pack_into('<B3xB3xII', mbr, 462, 0, 0x0c, 2048, len(volume) // 512)
+        struct.pack_into('<B3xB3xII', mbr, 462, 0, partition_kind, 2048, len(volume) // 512)
         mbr[510:] = b'\x55\xaa'
-        with second.open('r+b') as disk:
+        with second.open('wb') as disk:
             disk.write(mbr)
             disk.seek(2048 * 512)
             disk.write(volume)
@@ -529,7 +540,9 @@ def main():
                             r'mass storage on port (\d+): 80000 blocks of 512 bytes \(disk 2\)',
                             serial.read_text(errors='replace'),
                         )
-                        if second_disk and '[USB MOUNT] /usb/2 read-only entries=1' in serial.read_text(errors='replace'):
+                        contents = serial.read_text(errors='replace')
+                        ntfs_ready = not args.ntfs_fixture or '[USB NTFS] /usb/2 read-only' in contents
+                        if second_disk and ntfs_ready and '[USB MOUNT] /usb/2 read-only entries=1' in contents:
                             break
                         if process.poll() is not None or time.monotonic() > deadline:
                             raise RuntimeError(f'Second USB disk was not enumerated; evidence: {out}')

@@ -167,6 +167,8 @@ mod smp;
 #[cfg(feature = "stage12-4-test")]
 mod snapshots;
 mod storage;
+#[cfg(not(feature = "qemu-test"))]
+mod usb_ntfs;
 mod structured_logging;
 mod telemetry_hooks;
 #[cfg(feature = "system-apps")]
