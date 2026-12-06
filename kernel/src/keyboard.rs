@@ -71,6 +71,7 @@ pub struct Keyboard {
     shift: bool,
     control: bool,
     alt: bool,
+    caps_lock: bool,
     extended: bool,
 }
 
@@ -80,6 +81,7 @@ impl Keyboard {
             shift: false,
             control: false,
             alt: false,
+            caps_lock: false,
             extended: false,
         }
     }
@@ -132,6 +134,7 @@ impl Keyboard {
             0x2A | 0x36 => { self.shift = true; return None; }
             0x1D => { self.control = true; return None; }
             0x38 => { self.alt = true; return None; }
+            0x3A => { self.caps_lock = !self.caps_lock; return None; }
             _ => {}
         }
         // Extended keys
@@ -164,7 +167,7 @@ impl Keyboard {
             0x3D => Some(Key::F3),
             0x3E => Some(Key::F4),
             0x58 => Some(Key::F12),
-            code => decode_scancode(code, self.shift).map(|character| {
+            code => decode_scancode(code, self.shift, self.caps_lock).map(|character| {
                 if self.control && character.is_ascii_alphabetic() {
                     Key::Char((character.to_ascii_lowercase() as u8 - b'a' + 1) as char)
                 } else {
@@ -267,7 +270,7 @@ unsafe fn inb(port: u16) -> u8 {
     value
 }
 
-fn decode_scancode(code: u8, shift: bool) -> Option<char> {
+fn decode_scancode(code: u8, shift: bool, caps_lock: bool) -> Option<char> {
     let normal = match code {
         0x02 => '1',
         0x03 => '2',
@@ -306,6 +309,12 @@ fn decode_scancode(code: u8, shift: bool) -> Option<char> {
         0x31 => 'n',
         0x32 => 'm',
         0x39 => ' ',
+        0x29 => '`',
+        0x1A => '[',
+        0x1B => ']',
+        0x27 => ';',
+        0x28 => '\'',
+        0x2B => '\\',
         0x0C => '-',
         0x0D => '=',
         0x33 => ',',
@@ -313,7 +322,9 @@ fn decode_scancode(code: u8, shift: bool) -> Option<char> {
         0x35 => '/',
         _ => return None,
     };
-    if !shift {
+    // Caps lock toggles case for letters; combined with shift it inverts.
+    let effective_shift = shift ^ (caps_lock && normal.is_ascii_alphabetic());
+    if !effective_shift {
         return Some(normal);
     }
     Some(match normal {
@@ -328,6 +339,12 @@ fn decode_scancode(code: u8, shift: bool) -> Option<char> {
         '8' => '*',
         '9' => '(',
         '0' => ')',
+        '`' => '~',
+        '[' => '{',
+        ']' => '}',
+        ';' => ':',
+        '\'' => '"',
+        '\\' => '|',
         '-' => '_',
         '=' => '+',
         ',' => '<',
