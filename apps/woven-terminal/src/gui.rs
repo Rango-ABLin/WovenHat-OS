@@ -46,7 +46,7 @@ fn stroke_rect(canvas: &mut Canvas<'_>, x: i32, y: i32, width: usize, height: us
 }
 
 const MAX_INPUT: usize = 48;
-const MAX_ROWS: usize = 10;
+const MAX_ROWS: usize = 100;
 const ROW_HEIGHT: i32 = 12;
 
 struct TerminalView<'a, 'b> {
