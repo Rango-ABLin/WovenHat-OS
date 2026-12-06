@@ -9,6 +9,7 @@ use wovenhat_terminal::{
     parse, parse_shell, Command, ShellCommand, ShellLine, MAX_ARG, MAX_PIPE_COMMANDS,
 };
 
+mod ansi;
 mod gui;
 
 libwoven::entry!(main);
@@ -562,3 +563,4 @@ fn format_signed(value: i64, output: &mut [u8; 24]) -> &str {
 fn panic(_: &PanicInfo) -> ! {
     libwoven::exit(101)
 }
+
