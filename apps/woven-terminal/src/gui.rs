@@ -6,18 +6,24 @@ use wovenhat_terminal::{complete, parse, Command};
 
 const WIDTH: u32 = 640;
 const HEIGHT: u32 = 400;
-const BACKGROUND: u32 = rgb(10, 14, 22);
-const MUTED: u32 = rgb(150, 170, 190);
+const BACKGROUND: u32 = rgb(16, 19, 23);
+const MUTED: u32 = rgb(137, 147, 159);
 const POINTER_MARKER: u32 = rgb(255, 80, 80);
 const THEME: Theme = Theme::DARK;
+const PANEL_X: i32 = 0;
+const PANEL_Y: i32 = 0;
+const PANEL_WIDTH: usize = 640;
+const PANEL_HEIGHT: usize = 480;
+const TITLE_HEIGHT: i32 = 48;
+const TAB_HEIGHT: i32 = 46;
+const STATUS_HEIGHT: i32 = 40;
 const BUTTON_X: i32 = 250;
 const BUTTON_Y: i32 = 170;
 const BUTTON_WIDTH: usize = 80;
 const BUTTON_HEIGHT: usize = 20;
-const PANEL_X: i32 = 12;
-const PANEL_Y: i32 = 12;
-const PANEL_WIDTH: usize = 624;
-const PANEL_HEIGHT: usize = 384;
+const ACCENT: u32 = rgb(141, 218, 194);
+const FOREGROUND: u32 = rgb(224, 230, 233);
+const CHROME: u32 = rgb(27, 32, 38);
 // Keep the static render target below the userspace image/stack window while
 // still covering the common tiled-client geometry. Larger WSIZ requests are
 // answered with this bounded surface size.
@@ -57,7 +63,6 @@ const FONT_SIZE: u16 = 14;
 const MAX_CLIPBOARD: usize = 4096; // Configurable: 12, 14, 16, 18
 const MOUSE_REPORTING: bool = false;
 const SCROLLBACK_LINES: usize = 8; // Lines visible at once
-const TAB_HEIGHT: i32 = 24;
 const MAX_TABS: usize = 4;
 
 struct TerminalView<'a, 'b> {
