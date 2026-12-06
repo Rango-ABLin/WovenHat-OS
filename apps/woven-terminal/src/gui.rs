@@ -131,84 +131,86 @@ fn draw(
     pressed: bool,
     view: &TerminalView<'_, '_>,
 ) {
-    canvas.fill_rect(0, 0, canvas.width(), canvas.height(), BACKGROUND);
-    canvas.fill_rect(PANEL_X, PANEL_Y, PANEL_WIDTH, PANEL_HEIGHT, THEME.surface);
-    stroke_rect(
-        canvas,
-        PANEL_X,
-        PANEL_Y,
-        PANEL_WIDTH,
-        PANEL_HEIGHT,
-        THEME.accent,
-    );
-    Label::new(
-        Frame::new(PANEL_X + 10, PANEL_Y + 8, 180, 16),
-        "WovenTerminal",
-    )
-    .draw(canvas, THEME);
-    canvas.draw_text_system(PANEL_X + 10, PANEL_Y + 32, "Command history", THEME.accent);
+    let width = canvas.width() as i32;
+    let height = canvas.height() as i32;
+
+    // Background - Midnight Mint
+    canvas.fill_rect(0, 0, width as usize, height as usize, rgb(16, 19, 23));
+
+    // Chrome bar (title bar)
+    canvas.fill_rect(0, 0, width as usize, 48, rgb(27, 32, 38));
+    canvas.draw_text_system(20, 14, "WeaveShell", rgb(224, 230, 233));
+    canvas.draw_text_system(width - 120, 14, "-   ?   x", rgb(224, 230, 233));
+
     // Tab bar
-    let tab_y = PANEL_Y + 28;
-    canvas.fill_rect(PANEL_X + 10, tab_y, PANEL_WIDTH - 20, 4, rgb(30, 34, 50));
-    for i in 0..4u32 {
-        let tab_x = PANEL_X + 10 + i as i32 * 60;
-        let tab_color = if i == 0 { rgb(50, 54, 70) } else { rgb(25, 29, 45) };
-        canvas.fill_rect(tab_x, tab_y, 56, 4, tab_color);
-    }
-    // Split divider (visual indicator)
-    let split_x = PANEL_X + PANEL_WIDTH as i32 / 2;
-    canvas.fill_rect(split_x, PANEL_Y + 32, 1, PANEL_HEIGHT as usize - 32, rgb(40, 40, 60));
-    let visible_rows = 8usize;
+    canvas.fill_rect(0, 48, width as usize, 46, rgb(23, 27, 33));
+    canvas.draw_text_system(26, 62, "Home", rgb(224, 230, 233));
+    canvas.draw_text_system(205, 62, "+   ?", rgb(137, 147, 159));
+
+    // Status bar
+    canvas.fill_rect(0, height - 40, width as usize, 40, rgb(27, 32, 38));
+    canvas.draw_text_system(20, height - 25, "\u{25C9} Local session", rgb(141, 218, 194));
+    canvas.draw_text_system(width - 200, height - 25, "Standard user \u{00B7} UTF-8", rgb(137, 147, 159));
+
+    // Content area
+    let content_top = 94;
+    let content_bottom = height - 40;
+    let content_height = content_bottom - content_top;
+    canvas.fill_rect(0, content_top, width as usize, content_height as usize, rgb(16, 19, 23));
+
+    // Developer pane divider
+    let divider_x = width * 2 / 3;
+    canvas.fill_rect(divider_x, content_top, 1, content_height as usize, rgb(52, 61, 70));
+
+    // System resources (right pane)
+    let rx = divider_x + 30;
+    canvas.draw_text_system(rx, content_top + 46, "SYSTEM RESOURCES", rgb(137, 147, 159));
+    canvas.draw_text_system(rx, content_top + 91, "CPU  24%", rgb(224, 230, 233));
+    canvas.fill_rect(rx, content_top + 103, 300, 6, rgb(41, 47, 54));
+    canvas.fill_rect(rx, content_top + 103, 72, 6, rgb(141, 218, 194));
+    canvas.draw_text_system(rx, content_top + 166, "RAM  38%", rgb(224, 230, 233));
+    canvas.fill_rect(rx, content_top + 178, 300, 6, rgb(41, 47, 54));
+    canvas.fill_rect(rx, content_top + 178, 114, 6, rgb(141, 218, 194));
+    canvas.draw_text_system(rx, content_top + 241, "GPU  16%", rgb(224, 230, 233));
+    canvas.fill_rect(rx, content_top + 253, 300, 6, rgb(41, 47, 54));
+    canvas.fill_rect(rx, content_top + 253, 48, 6, rgb(141, 218, 194));
+
+    // Left pane: welcome + command history
+    canvas.draw_text_system(32, content_top + 61, "WeaveShell", rgb(141, 218, 194));
+    canvas.draw_text_system(32, content_top + 93, "Your system. Your command.", rgb(137, 147, 159));
+
+    // Command history
+    let visible_rows = ((content_height - 120) / ROW_HEIGHT).max(1) as usize;
     let start = view.history_len.saturating_sub(visible_rows + view.scroll_offset);
     let end = view.history_len.saturating_sub(view.scroll_offset);
     for row in start..end {
         let slot = row % MAX_ROWS;
-        let y = PANEL_Y + 46 + ((row - start) as i32) * ROW_HEIGHT;
+        let y = content_top + 146 + ((row - start) as i32) * ROW_HEIGHT;
         let used = view.history[slot]
             .iter()
             .position(|byte| *byte == 0)
             .unwrap_or(MAX_INPUT);
-        if let Ok(text) = core::str::from_utf8(&view.history[slot][..used]) {
-            // Render with ANSI color support
-            render_ansi_text(canvas, PANEL_X + 10, y, text);
+        if used > 0 {
+            if let Ok(text) = core::str::from_utf8(&view.history[slot][..used]) {
+                render_ansi_text(canvas, 32, y, text);
+            }
         }
-        let mark = if view.results[slot] == 0 {
-            b"ok"
-        } else {
-            b"er"
-        };
-        canvas.draw_text_system(
-            PANEL_X + 300,
-            y,
-            core::str::from_utf8(mark).unwrap_or(""),
-            THEME.accent,
-        );
     }
-    canvas.draw_text_system(PANEL_X + 10, PANEL_Y + 150, ">", THEME.accent);
+
+    // Command prompt
+    let prompt_y = content_bottom - 32;
+    canvas.draw_text_system(32, prompt_y, "\u{276F} ", rgb(141, 218, 194));
     if let Ok(text) = core::str::from_utf8(view.line) {
-        canvas.draw_text_system(PANEL_X + 20, PANEL_Y + 150, text, THEME.accent);
+        let used = text.bytes().position(|b| b == 0).unwrap_or(text.len());
+        canvas.draw_text_system(48, prompt_y, &text[..used], rgb(224, 230, 233));
     }
-    if let Ok(text) = core::str::from_utf8(view.status) {
-        canvas.draw_text_system(PANEL_X + 10, PANEL_Y + 164, text, THEME.text);
-    }
-    view.clear.draw(canvas, THEME);
-    canvas.draw_text_system(
-        PANEL_X + 10,
-        PANEL_Y + 180,
-        "cd | pwd | export | ls | cat | calc | jobs | fg",
-        MUTED,
-    );
+
+    // Cursor
     if let Some((x, y)) = pointer {
-        let color = if pressed { THEME.text } else { POINTER_MARKER };
-        canvas.fill_rect(
-            i32::from(x).saturating_sub(2),
-            i32::from(y).saturating_sub(2),
-            5,
-            5,
-            color,
-        );
+        canvas.fill_rect(x as i32, y as i32, 2, 2, rgb(224, 230, 233));
     }
 }
+
 
 fn render(
     window: &GraphicsSurface,
@@ -589,3 +591,5 @@ fn parse_u64(text: &[u8]) -> Option<u64> {
     }
     Some(value)
 }
+
+
