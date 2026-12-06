@@ -1427,16 +1427,8 @@ impl Desktop {
                 }
             }
             Key::F1 => return self.toggle_launcher(),
-            // Tiling waits until the launcher closes.
-            Key::Char(_)
-            | Key::WindowNext
-            | Key::WindowPrevious
-            | Key::F2
-            | Key::F3
-            | Key::F4
-            | Key::Delete
-            | Key::Insert
-            | Key::Super => {}
+            // Keys outside launcher navigation and search are ignored here.
+            _ => {}
         }
         before.union(self.overview_area())
     }

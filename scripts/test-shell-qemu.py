@@ -580,6 +580,10 @@ def main():
                         raise RuntimeError(f'Invalid pre-F12 desktop framebuffer: {error}') from error
                     print(f'Normal desktop first-frame evidence: {frame_width}x{frame_height}', flush=True)
                     if args.check_usb_browser:
+                        execute('device_add', {'driver': 'usb-tablet',
+                                               'bus': 'external-xhci.0', 'id': 'test-tablet'})
+                        time.sleep(1)
+
                         def wait_usb_marker(marker, previous=0):
                             deadline = time.monotonic() + 25
                             while serial.read_text(errors='replace').count(marker) <= previous:
@@ -592,13 +596,6 @@ def main():
                                                  'hold-time': 40})
                             time.sleep(0.15)
 
-                        def move_pointer(dx, dy):
-                            execute('input-send-event', {'events': [
-                                {'type': 'rel', 'data': {'axis': 'x', 'value': dx}},
-                                {'type': 'rel', 'data': {'axis': 'y', 'value': dy}},
-                            ]})
-                            time.sleep(0.35)
-
                         def click():
                             for down in (True, False):
                                 execute('input-send-event', {'events': [
@@ -606,18 +603,14 @@ def main():
                                 ]})
                                 time.sleep(0.2)
 
-                        pointer = (frame_width // 2, frame_height // 2)
-
                         def click_at(x, y):
-                            nonlocal pointer
-                            dx, dy = x - pointer[0], y - pointer[1]
-                            while dx or dy:
-                                step_x = max(-120, min(120, dx))
-                                step_y = max(-120, min(120, dy))
-                                move_pointer(step_x, step_y)
-                                dx -= step_x
-                                dy -= step_y
-                            pointer = (x, y)
+                            execute('input-send-event', {'events': [
+                                {'type': 'abs', 'data': {'axis': 'x',
+                                 'value': round(x * 32767 / (frame_width - 1))}},
+                                {'type': 'abs', 'data': {'axis': 'y',
+                                 'value': round(y * 32767 / (frame_height - 1))}},
+                            ]})
+                            time.sleep(0.35)
                             click()
 
                         def preview_marker(payload):

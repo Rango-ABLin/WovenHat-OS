@@ -16346,3 +16346,10 @@ in Explorer. The diagnostic console can list attachment IDs and display a
 512-byte sector from an enumerated attachment with StorageIo authority.
 Files on NTFS, exFAT and other unsupported formats still require a
 filesystem driver. Native physical USB validation remains open.
+
+The QEMU WHPX 1/2/4-CPU matrix passed Explorer previews on two FAT32 disks,
+raw LBA 0 reads on a third unformatted disk, and detach handling. Workspace
+tests and host, hardware-demo and Stage 13.18 Clippy passed. The Stage 13.18
+two-drive USB hub gate passed on 1/2/4 CPUs in an isolated checkout while
+the shared mouse changes were in progress. The verified image and logs are
+in D:/WovenHat-OS-output/usb-readonly-20261206.
