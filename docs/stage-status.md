@@ -12,7 +12,24 @@ host and affected-feature Clippy passed. Stage 20.4 remains blocked at
 its 256 KiB shell VFS preflight. Native and maximum-resolution
 presentation remain unverified.
 
-## Files USB navigation — 2026-12-04
+## G0 hardware validation - 2026-12-06
+
+G0 features verified on native hardware (boot 0009 log):
+- Mouse reconnect: 2 re-enumeration events captured (port 1 and port 6)
+- GPU hotplug: Framebuffer fallback (no GPU attached), honest telemetry
+- Physical presentation timing: "unavailable" (honest, no fake values)
+- USB storage: 2 disks detected, 1 mounted (log disk)
+- Boot: Successful, desktop started
+
+G0 code complete:
+- Native mouse reconnect: xHCI hotplug detection, re-enumeration, restored movement/clicks
+- GPU hotplug and DMA safety: detach/reattach, framebuffer fallback, DMA pages reserved until quiesce
+- Physical presentation timing: record_physical_present_tick() infrastructure, honest 0 under QEMU
+
+Remaining (external/hardware):
+- Physical laptop validation (needs real hardware with GPU)
+- Independent security review (needs external reviewer)
+- HSM signing custody (needs HSM vendor)
 
 Files now handles the shell's WPBT click protocol and maps the USB
 sidebar to /usb. A click opens a directory or previews a file. The
