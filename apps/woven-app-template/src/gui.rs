@@ -2,12 +2,45 @@ use libwoven::layout::Frame;
 use libwoven::ui::{Button, Label, Theme};
 use libwoven::{rgb, Canvas, GraphicsSurface, InputEvent, Key};
 
-const WIDTH: u32 = 480;
-const HEIGHT: u32 = 320;
-const BACKGROUND: u32 = rgb(12, 12, 20);
+// ---- Window dimensions ----
+const WIDTH: u32 = 640;
+const HEIGHT: u32 = 480;
+const BACKGROUND: u32 = rgb(10, 10, 18);
 const THEME: Theme = Theme::DARK;
-const MAX_SURFACE_WIDTH: usize = 960;
-const MAX_SURFACE_HEIGHT: usize = 640;
+
+// ---- Layout constants ----
+const TITLE_BAR_HEIGHT: i32 = 32;
+const STATUS_BAR_HEIGHT: i32 = 24;
+const SIDEBAR_WIDTH: i32 = 160;
+const CONTENT_PADDING: i32 = 16;
+const TOOLBAR_HEIGHT: i32 = 36;
+
+// ---- Colors (WovenHat identity) ----
+const BG: u32 = rgb(10, 10, 18);
+const SIDEBAR_BG: u32 = rgb(16, 16, 28);
+const TOOLBAR_BG: u32 = rgb(20, 20, 34);
+const PANEL_BG: u32 = rgb(14, 14, 24);
+const STATUS_BG: u32 = rgb(12, 12, 22);
+const TITLE_BG: u32 = rgb(18, 18, 32);
+const SELECTION: u32 = rgb(0, 80, 160);
+const HOVER_COLOR: u32 = rgb(32, 32, 52);
+const TEXT: u32 = rgb(245, 245, 255);
+const TEXT_DIM: u32 = rgb(130, 130, 155);
+const ACCENT: u32 = rgb(76, 190, 188);
+const SUCCESS: u32 = rgb(80, 200, 120);
+const WARNING: u32 = rgb(230, 180, 50);
+const ERROR: u32 = rgb(230, 80, 80);
+const BORDER: u32 = rgb(45, 45, 70);
+
+// ---- Surface buffer ----
+const MAX_SURFACE_WIDTH: usize = 1280;
+const MAX_SURFACE_HEIGHT: usize = 800;
+
+struct PixelBuffer(core::cell::UnsafeCell<[u32; MAX_SURFACE_WIDTH * MAX_SURFACE_HEIGHT]>);
+unsafe impl Sync for PixelBuffer {}
+static CANVAS_PIXELS: PixelBuffer = PixelBuffer(core::cell::UnsafeCell::new(
+    [0; MAX_SURFACE_WIDTH * MAX_SURFACE_HEIGHT],
+));
 
 pub fn run(shell: Option<&[u8]>) {
     let mut window = match GraphicsSurface::create(WIDTH, HEIGHT) {
@@ -21,7 +54,7 @@ pub fn run(shell: Option<&[u8]>) {
     if libwoven::message_send(shell, libwoven::gui_protocol::OPT_IN).is_err() { return; }
 
     let mut scratch = [0u8; MAX_SURFACE_WIDTH * MAX_SURFACE_HEIGHT * 4];
-    let mut pointer = None;
+    let mut pointer: Option<(u16, u16)> = None;
     let mut pointer_pressed = false;
     let mut status = "Ready";
 
@@ -70,18 +103,57 @@ fn render(window: &GraphicsSurface, scratch: &mut [u8], pointer: Option<(u16, u1
     let width = window.width() as usize;
     let height = window.height() as usize;
     let mut canvas = Canvas::new(scratch, width, height, width);
+
+    // Background
     canvas.fill_rect(0, 0, width, height, BACKGROUND);
+
     // Title bar
-    canvas.fill_rect(0, 0, width, 24, rgb(22, 22, 36));
-    canvas.draw_text_system(8, 6, "App Template", rgb(245, 245, 255));
+    canvas.fill_rect(0, 0, width, TITLE_BAR_HEIGHT as usize, TITLE_BG);
+    canvas.fill_rect(0, TITLE_BAR_HEIGHT as usize, width, 1, BORDER);
+    canvas.draw_text_system(12, 8, "App Template", TEXT);
+
+    // Sidebar
+    let sidebar_w = SIDEBAR_WIDTH.min(width as i32 / 3);
+    canvas.fill_rect(0, TITLE_BAR_HEIGHT, sidebar_w as usize, height as usize - TITLE_BAR_HEIGHT as usize - STATUS_BAR_HEIGHT as usize, SIDEBAR_BG);
+    canvas.fill_rect(sidebar_w as usize, TITLE_BAR_HEIGHT as usize, 1, (height as i32 - TITLE_BAR_HEIGHT - STATUS_BAR_HEIGHT) as usize, BORDER);
+
+    // Sidebar items
+    let items = ["Home", "Files", "Settings", "Help"];
+    let mut sy = TITLE_BAR_HEIGHT + 12;
+    for item in &items {
+        canvas.fill_rect(8, sy, (sidebar_w - 16) as usize, 24, PANEL_BG);
+        canvas.draw_text_system(16, sy + 6, item, TEXT_DIM);
+        sy += 28;
+    }
+
+    // Toolbar
+    let toolbar_y = TITLE_BAR_HEIGHT;
+    let toolbar_x = sidebar_w + 8;
+    let toolbar_w = width as i32 - sidebar_w - 16;
+    canvas.fill_rect(toolbar_x as usize, toolbar_y as usize, toolbar_w as usize, TOOLBAR_HEIGHT as usize, TOOLBAR_BG);
+    canvas.draw_text_system(toolbar_x + 8, toolbar_y + 10, "Toolbar", TEXT_DIM);
+
+    // Content area
+    let content_x = sidebar_w + 8;
+    let content_y = TITLE_BAR_HEIGHT + TOOLBAR_HEIGHT;
+    let content_w = width as i32 - sidebar_w - 16;
+    let content_h = height as i32 - TITLE_BAR_HEIGHT - TOOLBAR_HEIGHT - STATUS_BAR_HEIGHT;
+    canvas.fill_rect(content_x as usize, content_y as usize, content_w as usize, content_h as usize, PANEL_BG);
+    canvas.draw_text_system(content_x + 16, content_y + 16, "Welcome to WovenHat!", TEXT);
+    canvas.draw_text_system(content_x + 16, content_y + 36, "This is a template app.", TEXT_DIM);
+    canvas.draw_text_system(content_x + 16, content_y + 56, "Customize this area for your app.", TEXT_DIM);
+
     // Status bar
-    canvas.fill_rect(0, height - 20, width, 20, rgb(14, 14, 24));
-    canvas.draw_text_system(8, height as i32 - 16, status, rgb(120, 120, 145));
-    // Content
-    canvas.draw_text_system(20, 40, "Hello, WovenHat!", rgb(245, 245, 255));
+    canvas.fill_rect(0, (height as i32 - STATUS_BAR_HEIGHT) as usize, width, STATUS_BAR_HEIGHT as usize, STATUS_BG);
+    canvas.fill_rect(0, (height as i32 - STATUS_BAR_HEIGHT) as usize, width, 1, BORDER);
+    canvas.draw_text_system(8, height as i32 - 16, status, TEXT_DIM);
+
     // Cursor
     if let Some((x, y)) = pointer {
         canvas.fill_rect(x as i32, y as i32, 2, 2, rgb(255, 255, 255));
+        canvas.fill_rect(x as i32 + 2, y as i32, 2, 2, rgb(255, 255, 255));
+        canvas.fill_rect(x as i32, y as i32 + 2, 2, 2, rgb(255, 255, 255));
     }
+
     window.write_canvas(&canvas)
 }

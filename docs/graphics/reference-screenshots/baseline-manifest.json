@@ -4,13 +4,13 @@
   "references": [
     {
       "capture": "sign-in.ppm",
-      "file": "sign-in-1280x800-virtio-vga.ppm",
+      "file": "sign-in-1280x800-sunset.ppm",
       "scene": "locked sign-in card before any input",
       "display": "virtio-vga",
       "resolution": "1280x800",
       "tolerance_percent": 0.1,
-      "approved_utc": "2026-11-27",
-      "rationale": "Re-approved for the intentional sign-in-card evolution since the 2026-11-23 image: date line, unified design-system type roles, selected-account pill, updated card geometry, and sign-in/power controls. The superseded image is preserved as sign-in-1280x800-virtio-vga.pre-login-controls-20261123.ppm, and the older Stage 3 capture remains as sign-in-1280x800-virtio-vga.stage3-20261123.ppm. Deterministic scene: no clock, no animation, no input-dependent state. This PPM is byte-identical across three independent 1-CPU VirtIO-GPU boots at source 36da4931 (SHA256 2713645622A311910D31F04E133F77DE0B0A2BC82C7C0EB6733AA9BAF838C6AC), captured before input; evidence: audit-artifacts/desktop-qualification-p0-signin-20261127/. Rounded card, avatar, account pills and PIN prompt remain intact. The 0.1% tolerance is unchanged. This approves the visual scene only: the functional journey markers passed, but the full timing gate remains blocked by sign-in input latency under TCG."
+      "approved_utc": "2026-12-06",
+      "rationale": "Reference for the requested full-color sunset sign-in design. The previous reference is retained as sign-in-1280x800-virtio-vga.ppm. QEMU uses a fixed virtual RTC for the visible clock. Two independent 4-CPU VirtIO-VGA captures matched byte for byte (SHA256 6D36E4A740C5729287CE899756F121625759036BA7FFE57D0E006E6CA20EF217). The capture shows the account picker, PIN field, sign-in button and status controls. The 0.1% tolerance is unchanged."
     }
   ],
   "deferred": [
