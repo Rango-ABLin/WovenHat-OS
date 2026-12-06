@@ -115,6 +115,7 @@ pub struct Parser {
     param_count: usize,
     intermediate: u8,
     attrs: Attributes,
+    pub bracketed_paste: bool,
 }
 
 impl Parser {
@@ -125,6 +126,7 @@ impl Parser {
             param_count: 0,
             intermediate: 0,
             attrs: Attributes::new(),
+            bracketed_paste: false,
         }
     }
 
@@ -178,7 +180,10 @@ impl Parser {
                 }
             }
             State::Csi => {
-                if byte.is_ascii_digit() {
+                if byte == b'?' {
+                    self.intermediate = b'?';
+                    Action::None
+                } else if byte.is_ascii_digit() {
                     if self.param_count < 16 {
                         self.params[self.param_count] =
                             self.params[self.param_count].saturating_mul(10).saturating_add((byte - b'0') as u16);
@@ -210,8 +215,25 @@ impl Parser {
         }
     }
 
-    fn handle_csi(&self, final_byte: u8) -> Action {
+    fn handle_csi(&mut self, final_byte: u8) -> Action {
         let param0 = if self.param_count > 0 { self.params[0] } else { 0 };
+        // Private mode set/reset (DECSET/DECRST)
+        if self.intermediate == b'?' {
+            if param0 == 2004 {
+                match final_byte {
+                    b'h' => {
+                        self.bracketed_paste = true;
+                        return Action::None;
+                    }
+                    b'l' => {
+                        self.bracketed_paste = false;
+                        return Action::None;
+                    }
+                    _ => {}
+                }
+            }
+            return Action::None;
+        }
         match final_byte {
             b'm' => {
                 // SGR
@@ -246,8 +268,8 @@ impl Parser {
         &self.attrs
     }
 
-    pub fn attributes_mut(&mut self) -> &mut Attributes {
-        &mut self.attrs
+    pub fn bracketed_paste_enabled(&self) -> bool {
+        self.bracketed_paste
     }
 }
 
