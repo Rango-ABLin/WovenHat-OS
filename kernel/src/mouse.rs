@@ -77,12 +77,9 @@ impl Decoder {
         }
         let dx = i16::from(self.bytes[1]) - if flags & 0x10 != 0 { 256 } else { 0 };
         let dy = i16::from(self.bytes[2]) - if flags & 0x20 != 0 { 256 } else { 0 };
-        // Apply 2x sensitivity multiplier for better mouse speed
-        let dx = dx * 2;
-        let dy = dy * 2;
-        // Apply 2x sensitivity multiplier for better mouse speed
-        let dx = dx * 2;
-        let dy = dy * 2;
+        // Apply 1.5x sensitivity multiplier for responsive but smooth mouse speed
+        let dx = dx * 3 / 2;
+        let dy = dy * 3 / 2;
         let mut count = 0;
         if dx != 0 || dy != 0 {
             events[count] = Some(Event::PointerMove { dx, dy: -dy });
