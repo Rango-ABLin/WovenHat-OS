@@ -12616,3 +12616,6 @@ USB read-only mount and raw LBA checks passed on 1/2/4 CPUs. The prior two-drive
 ## Codex - USB NTFS reads
 Adding a read-only NTFS backend for external storage. Reserving storage verification.
 NTFS read-only preview and detach passed in QEMU on 1/2/4 CPUs. FAT32 regression and USB boot passed on 4 CPUs. Native Toshiba verification remains open. QEMU verification lane released.
+
+## Codex - NTFS compressed files
+Adding read-only LZNT1 compression-unit decoding and preserving fail-closed handling for encrypted streams.

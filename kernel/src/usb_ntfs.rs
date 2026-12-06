@@ -1,7 +1,7 @@
 //! Read-only NTFS access through a bounded USB partition view.
-use alloc::{format, string::String, vec::Vec};
+use alloc::{format, string::String, vec, vec::Vec};
 use binrw::io::{self, Read, Seek, SeekFrom};
-use ntfs::attribute_value::NtfsAttributeValue;
+use ntfs::attribute_value::{NtfsAttributeValue, NtfsNonResidentAttributeValue};
 use ntfs::indexes::NtfsFileNameIndex;
 use ntfs::structured_values::NtfsFileAttributeFlags;
 use ntfs::{
@@ -146,9 +146,7 @@ fn open_entry<'n>(
         return None;
     }
     let file = entry.to_file(ntfs, reader).ok()?;
-    let blocked = NtfsFileAttributeFlags::REPARSE_POINT
-        | NtfsFileAttributeFlags::COMPRESSED
-        | NtfsFileAttributeFlags::ENCRYPTED;
+    let blocked = NtfsFileAttributeFlags::REPARSE_POINT | NtfsFileAttributeFlags::ENCRYPTED;
     (file.sequence_number() == entry.sequence_number()
         && file.flags().contains(NtfsFileFlags::IN_USE)
         && !file.info().ok()?.file_attributes().intersects(blocked))
@@ -277,9 +275,14 @@ fn publish_directory(
 fn file_size(file: &NtfsFile<'_>, reader: &mut Reader<'_>) -> Option<usize> {
     let item = file.data(reader, "")?.ok()?;
     let attribute = item.to_attribute().ok()?;
-    if attribute
-        .flags()
-        .intersects(NtfsAttributeFlags::COMPRESSED | NtfsAttributeFlags::ENCRYPTED)
+    if attribute.flags().contains(NtfsAttributeFlags::ENCRYPTED) {
+        return None;
+    }
+    if attribute.flags().contains(NtfsAttributeFlags::COMPRESSED)
+        && matches!(
+            attribute.value(reader).ok()?,
+            NtfsAttributeValue::AttributeListNonResident(_)
+        )
     {
         return None;
     }
@@ -315,10 +318,7 @@ pub(super) fn read(
     }
     let item = file.data(reader, "")?.ok()?;
     let attribute = item.to_attribute().ok()?;
-    if attribute
-        .flags()
-        .intersects(NtfsAttributeFlags::COMPRESSED | NtfsAttributeFlags::ENCRYPTED)
-    {
+    if attribute.flags().contains(NtfsAttributeFlags::ENCRYPTED) {
         return None;
     }
     let mut value = attribute.value(reader).ok()?;
@@ -326,8 +326,158 @@ pub(super) fn read(
         .ok()?
         .min(output.len());
     if count != 0 {
+        if attribute.flags().contains(NtfsAttributeFlags::COMPRESSED) {
+            match &value {
+                NtfsAttributeValue::NonResident(stream) => {
+                    read_compressed(ntfs, reader, stream, offset as u64, &mut output[..count])?;
+                    return Some(count);
+                }
+                NtfsAttributeValue::Resident(_) => {}
+                NtfsAttributeValue::AttributeListNonResident(_) => return None,
+            }
+        }
         value.seek(reader, SeekFrom::Start(offset as u64)).ok()?;
         value.read_exact(reader, &mut output[..count]).ok()?;
     }
     Some(count)
+}
+
+fn read_compressed(
+    ntfs: &Ntfs,
+    reader: &mut Reader<'_>,
+    stream: &NtfsNonResidentAttributeValue<'_, '_>,
+    offset: u64,
+    output: &mut [u8],
+) -> Option<()> {
+    const CLUSTERS_PER_UNIT: usize = 16;
+    let cluster = ntfs.cluster_size() as usize;
+    if !(SECTOR_SIZE..=4096).contains(&cluster) {
+        return None;
+    }
+    let unit = cluster * CLUSTERS_PER_UNIT;
+    let mut encoded = vec![0; unit];
+    let mut decoded = vec![0; unit];
+    let mut unit_start = offset / unit as u64 * unit as u64;
+    let mut copied = 0;
+    let mut runs = stream.data_runs();
+    let mut run = runs.next()?.ok()?;
+    let mut run_start = 0_u64;
+    while copied < output.len() {
+        let needed = usize::try_from((stream.len() - unit_start).min(unit as u64)).ok()?;
+        let unit_end = unit_start.checked_add(unit as u64)?;
+        let mut cursor = unit_start;
+        let mut allocated = 0;
+        let mut sparse = false;
+        while cursor < unit_end {
+            let run_end = run_start.checked_add(run.allocated_size())?;
+            if run_end <= cursor {
+                run_start = run_end;
+                let Some(next) = runs.next() else {
+                    if cursor >= unit_start + needed as u64 {
+                        break;
+                    }
+                    return None;
+                };
+                run = next.ok()?;
+                continue;
+            }
+            let end = run_end.min(unit_end);
+            let length = usize::try_from(end - cursor).ok()?;
+            if let Some(position) = run.data_position().value() {
+                if sparse {
+                    return None;
+                }
+                let start = position.get().checked_add(cursor - run_start)?;
+                reader.seek(SeekFrom::Start(start)).ok()?;
+                reader
+                    .read_exact(encoded.get_mut(allocated..allocated + length)?)
+                    .ok()?;
+                allocated += length;
+            } else {
+                sparse = true;
+            }
+            cursor = end;
+        }
+        let start = usize::try_from(offset.saturating_sub(unit_start)).ok()?;
+        let length = (output.len() - copied).min(needed.checked_sub(start)?);
+        let target = &mut output[copied..copied + length];
+        if allocated == 0 {
+            target.fill(0);
+        } else if !sparse {
+            target.copy_from_slice(encoded.get(start..start + length)?);
+        } else {
+            let decoded_size = decode_lznt1(&encoded[..allocated], &mut decoded)?;
+            if start + length > decoded_size {
+                return None;
+            }
+            target.copy_from_slice(&decoded[start..start + length]);
+        }
+        copied += length;
+        unit_start = unit_end;
+    }
+    Some(())
+}
+
+fn decode_lznt1(input: &[u8], output: &mut [u8]) -> Option<usize> {
+    const CHUNK: usize = 4096;
+    let mut source = 0;
+    let mut written = 0;
+    while source < input.len() && written < output.len() {
+        let header = u16::from_le_bytes(input.get(source..source + 2)?.try_into().ok()?);
+        source += 2;
+        if header == 0 {
+            break;
+        }
+        if header & 0x7000 != 0x3000 {
+            return None;
+        }
+        let end = source + usize::from(header & 0x0fff) + 1;
+        let chunk = input.get(source..end)?;
+        source = end;
+        let chunk_start = written;
+        if header & 0x8000 == 0 {
+            output
+                .get_mut(written..written + chunk.len())?
+                .copy_from_slice(chunk);
+            written += chunk.len();
+            continue;
+        }
+        let mut remaining = chunk;
+        while let Some((&flags, rest)) = remaining.split_first() {
+            remaining = rest;
+            for bit in 0..8 {
+                if remaining.is_empty() {
+                    break;
+                }
+                let in_chunk = written - chunk_start;
+                if flags & (1 << bit) == 0 {
+                    if in_chunk == CHUNK {
+                        return None;
+                    }
+                    *output.get_mut(written)? = remaining[0];
+                    remaining = &remaining[1..];
+                    written += 1;
+                    continue;
+                }
+                let token = u16::from_le_bytes(remaining.get(..2)?.try_into().ok()?);
+                remaining = &remaining[2..];
+                let mut shift = 12;
+                let mut position = in_chunk.saturating_sub(1);
+                while position >= 16 {
+                    shift -= 1;
+                    position >>= 1;
+                }
+                let distance = usize::from(token >> shift) + 1;
+                let length = usize::from(token & ((1 << shift) - 1)) + 3;
+                if distance > in_chunk || length > CHUNK - in_chunk {
+                    return None;
+                }
+                for _ in 0..length {
+                    *output.get_mut(written)? = output[written - distance];
+                    written += 1;
+                }
+            }
+        }
+    }
+    Some(written)
 }

@@ -80,6 +80,9 @@ impl Decoder {
         // Apply 2x sensitivity multiplier for better mouse speed
         let dx = dx * 2;
         let dy = dy * 2;
+        // Apply 2x sensitivity multiplier for better mouse speed
+        let dx = dx * 2;
+        let dy = dy * 2;
         let mut count = 0;
         if dx != 0 || dy != 0 {
             events[count] = Some(Event::PointerMove { dx, dy: -dy });
