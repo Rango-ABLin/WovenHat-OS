@@ -91,6 +91,13 @@ pub enum Key {
     F2,
     F3,
     F4,
+    F5,
+    F6,
+    F7,
+    F8,
+    F9,
+    F10,
+    F11,
     /// Switches between the desktop and the diagnostic console; handled by
     /// the kernel and never delivered (Stage 20.15).
     F12,
@@ -107,6 +114,23 @@ pub enum Key {
     PageDown,
     Delete,
     Insert,
+    /// Numpad keys.
+    Numpad0,
+    Numpad1,
+    Numpad2,
+    Numpad3,
+    Numpad4,
+    Numpad5,
+    Numpad6,
+    Numpad7,
+    Numpad8,
+    Numpad9,
+    NumpadEnter,
+    NumpadAdd,
+    NumpadSubtract,
+    NumpadMultiply,
+    NumpadDivide,
+    NumpadDecimal,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -526,6 +550,13 @@ pub fn read_bytes(buffer: &mut [u8]) -> usize {
             | Key::F2
             | Key::F3
             | Key::F4
+            | Key::F5
+            | Key::F6
+            | Key::F7
+            | Key::F8
+            | Key::F9
+            | Key::F10
+            | Key::F11
             | Key::F12
             | Key::Super
             | Key::ArrowUp
@@ -538,6 +569,22 @@ pub fn read_bytes(buffer: &mut [u8]) -> usize {
             | Key::PageDown
             | Key::Delete
             | Key::Insert
+            | Key::Numpad0
+            | Key::Numpad1
+            | Key::Numpad2
+            | Key::Numpad3
+            | Key::Numpad4
+            | Key::Numpad5
+            | Key::Numpad6
+            | Key::Numpad7
+            | Key::Numpad8
+            | Key::Numpad9
+            | Key::NumpadEnter
+            | Key::NumpadAdd
+            | Key::NumpadSubtract
+            | Key::NumpadMultiply
+            | Key::NumpadDivide
+            | Key::NumpadDecimal
             | Key::Char(_) => continue,
         };
         let termios = crate::terminal::termios();

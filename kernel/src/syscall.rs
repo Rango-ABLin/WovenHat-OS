@@ -4805,6 +4805,13 @@ const INPUT_KIND_F1: u64 = 5;
 const INPUT_KIND_F2: u64 = 8;
 const INPUT_KIND_F3: u64 = 14;
 const INPUT_KIND_F4: u64 = 15;
+const INPUT_KIND_F5: u64 = 31;
+const INPUT_KIND_F6: u64 = 32;
+const INPUT_KIND_F7: u64 = 33;
+const INPUT_KIND_F8: u64 = 34;
+const INPUT_KIND_F9: u64 = 35;
+const INPUT_KIND_F10: u64 = 36;
+const INPUT_KIND_F11: u64 = 37;
 const INPUT_KIND_ESCAPE: u64 = 16;
 const INPUT_KIND_WINDOW_NEXT: u64 = 17;
 const INPUT_KIND_WINDOW_PREVIOUS: u64 = 18;
@@ -4826,6 +4833,22 @@ const INPUT_KIND_PAGE_DOWN: u64 = 27;
 const INPUT_KIND_DELETE: u64 = 28;
 const INPUT_KIND_INSERT: u64 = 29;
 const INPUT_KIND_SUPER: u64 = 30;
+const INPUT_KIND_NUMPAD0: u64 = 38;
+const INPUT_KIND_NUMPAD1: u64 = 39;
+const INPUT_KIND_NUMPAD2: u64 = 40;
+const INPUT_KIND_NUMPAD3: u64 = 41;
+const INPUT_KIND_NUMPAD4: u64 = 42;
+const INPUT_KIND_NUMPAD5: u64 = 43;
+const INPUT_KIND_NUMPAD6: u64 = 44;
+const INPUT_KIND_NUMPAD7: u64 = 45;
+const INPUT_KIND_NUMPAD8: u64 = 46;
+const INPUT_KIND_NUMPAD9: u64 = 47;
+const INPUT_KIND_NUMPAD_ENTER: u64 = 48;
+const INPUT_KIND_NUMPAD_ADD: u64 = 49;
+const INPUT_KIND_NUMPAD_SUBTRACT: u64 = 50;
+const INPUT_KIND_NUMPAD_MULTIPLY: u64 = 51;
+const INPUT_KIND_NUMPAD_DIVIDE: u64 = 52;
+const INPUT_KIND_NUMPAD_DECIMAL: u64 = 53;
 
 fn encode_input(event: crate::woven_input::Event) -> Option<u64> {
     use crate::woven_input::{Event, Key};
@@ -4844,6 +4867,13 @@ fn encode_input(event: crate::woven_input::Event) -> Option<u64> {
         Event::Key(Key::F2) => Some(packed(INPUT_KIND_F2, 0)),
         Event::Key(Key::F3) => Some(packed(INPUT_KIND_F3, 0)),
         Event::Key(Key::F4) => Some(packed(INPUT_KIND_F4, 0)),
+        Event::Key(Key::F5) => Some(packed(INPUT_KIND_F5, 0)),
+        Event::Key(Key::F6) => Some(packed(INPUT_KIND_F6, 0)),
+        Event::Key(Key::F7) => Some(packed(INPUT_KIND_F7, 0)),
+        Event::Key(Key::F8) => Some(packed(INPUT_KIND_F8, 0)),
+        Event::Key(Key::F9) => Some(packed(INPUT_KIND_F9, 0)),
+        Event::Key(Key::F10) => Some(packed(INPUT_KIND_F10, 0)),
+        Event::Key(Key::F11) => Some(packed(INPUT_KIND_F11, 0)),
         // The kernel's own key; never published to a focus holder.
         Event::Key(Key::F12) => None,
         Event::Key(Key::ArrowUp) => Some(packed(INPUT_KIND_ARROW_UP, 0)),
@@ -4857,6 +4887,22 @@ fn encode_input(event: crate::woven_input::Event) -> Option<u64> {
         Event::Key(Key::Delete) => Some(packed(INPUT_KIND_DELETE, 0)),
         Event::Key(Key::Insert) => Some(packed(INPUT_KIND_INSERT, 0)),
         Event::Key(Key::Super) => Some(packed(INPUT_KIND_SUPER, 0)),
+        Event::Key(Key::Numpad0) => Some(packed(INPUT_KIND_NUMPAD0, 0)),
+        Event::Key(Key::Numpad1) => Some(packed(INPUT_KIND_NUMPAD1, 0)),
+        Event::Key(Key::Numpad2) => Some(packed(INPUT_KIND_NUMPAD2, 0)),
+        Event::Key(Key::Numpad3) => Some(packed(INPUT_KIND_NUMPAD3, 0)),
+        Event::Key(Key::Numpad4) => Some(packed(INPUT_KIND_NUMPAD4, 0)),
+        Event::Key(Key::Numpad5) => Some(packed(INPUT_KIND_NUMPAD5, 0)),
+        Event::Key(Key::Numpad6) => Some(packed(INPUT_KIND_NUMPAD6, 0)),
+        Event::Key(Key::Numpad7) => Some(packed(INPUT_KIND_NUMPAD7, 0)),
+        Event::Key(Key::Numpad8) => Some(packed(INPUT_KIND_NUMPAD8, 0)),
+        Event::Key(Key::Numpad9) => Some(packed(INPUT_KIND_NUMPAD9, 0)),
+        Event::Key(Key::NumpadEnter) => Some(packed(INPUT_KIND_NUMPAD_ENTER, 0)),
+        Event::Key(Key::NumpadAdd) => Some(packed(INPUT_KIND_NUMPAD_ADD, 0)),
+        Event::Key(Key::NumpadSubtract) => Some(packed(INPUT_KIND_NUMPAD_SUBTRACT, 0)),
+        Event::Key(Key::NumpadMultiply) => Some(packed(INPUT_KIND_NUMPAD_MULTIPLY, 0)),
+        Event::Key(Key::NumpadDivide) => Some(packed(INPUT_KIND_NUMPAD_DIVIDE, 0)),
+        Event::Key(Key::NumpadDecimal) => Some(packed(INPUT_KIND_NUMPAD_DECIMAL, 0)),
         // dx and dy as two's-complement u16 halves.
         Event::PointerMove { dx, dy } => Some(packed(
             INPUT_KIND_POINTER_MOVE,
@@ -4982,6 +5028,13 @@ fn sys_input_inject(kind: u64, value1: u64, value2: u64) -> u64 {
         INPUT_KIND_F2 => Some(crate::woven_input::Event::Key(crate::woven_input::Key::F2)),
         INPUT_KIND_F3 => Some(crate::woven_input::Event::Key(crate::woven_input::Key::F3)),
         INPUT_KIND_F4 => Some(crate::woven_input::Event::Key(crate::woven_input::Key::F4)),
+        INPUT_KIND_F5 => Some(crate::woven_input::Event::Key(crate::woven_input::Key::F5)),
+        INPUT_KIND_F6 => Some(crate::woven_input::Event::Key(crate::woven_input::Key::F6)),
+        INPUT_KIND_F7 => Some(crate::woven_input::Event::Key(crate::woven_input::Key::F7)),
+        INPUT_KIND_F8 => Some(crate::woven_input::Event::Key(crate::woven_input::Key::F8)),
+        INPUT_KIND_F9 => Some(crate::woven_input::Event::Key(crate::woven_input::Key::F9)),
+        INPUT_KIND_F10 => Some(crate::woven_input::Event::Key(crate::woven_input::Key::F10)),
+        INPUT_KIND_F11 => Some(crate::woven_input::Event::Key(crate::woven_input::Key::F11)),
         INPUT_KIND_ESCAPE => Some(crate::woven_input::Event::Key(
             crate::woven_input::Key::Escape,
         )),

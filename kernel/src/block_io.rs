@@ -301,6 +301,10 @@ pub fn set_root_owned(owned: bool) {
 /// keep the ATA primary master writable, because several gates write raw
 /// sectors on scratch disks that hold no file system.
 pub fn root_writable() -> bool {
+    #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
+    if root_device() == RootDevice::Usb {
+        return false;
+    }
     ROOT_OWNED.load(Ordering::Acquire)
         || (cfg!(feature = "qemu-test") && root_device() == RootDevice::Ata)
 }

@@ -16337,3 +16337,12 @@ kernel Clippy passed. Image and logs are in
 D:/WovenHat-OS-output/explorer-usb-read-20261204. Native controller,
 physical drive and G0 acceptance remain pending.
 The Stage 13.18 two-disk test with a USB hub passed at 1, 2 and 4 CPUs.
+
+## Read-only USB mounts and diagnostic sector access (2026-12-06)
+
+USB file mounts and ordinary USB root mounts now refuse writes. A
+USB storage attachment that cannot mount as FAT32 has a read-only report
+in Explorer. The diagnostic console can list attachment IDs and display a
+512-byte sector from an enumerated attachment with StorageIo authority.
+Files on NTFS, exFAT and other unsupported formats still require a
+filesystem driver. Native physical USB validation remains open.

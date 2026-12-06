@@ -5732,8 +5732,16 @@ remain open.
 The USB mount worker reconciles disk identities on enumeration events.
 Each compatible FAT32 disk exposes its first mountable volume at
 `/usb/<attachment-id>`. The worker checks the whole device and then the
-FAT32 candidates in the MBR and GPT. Reads use the attachment identity,
-and detach removes the namespace. FAT32 files larger than the VFS
-writable buffer remain disk-backed and can be read by byte range.
-WovenFiles provides directory navigation, a bounded text preview and
-controller and mount status when the USB drives view is empty.
+FAT32 candidates in the MBR and GPT. USB file mounts and the ordinary
+USB-backed system volume are read-only. FAT32 files remain disk-backed
+and can be read by byte range. WovenFiles provides directory navigation,
+a bounded text preview and controller and mount status when the USB
+drives view is empty.
+
+When an enumerated disk has no mountable volume, WovenFiles shows an
+attachment-specific `<id>-raw.txt` entry with its capacity and mount
+error. In the diagnostic console, `usblog` lists attachment IDs and
+`usbread <id> <decimal-sector>` displays one 512-byte sector. Raw reads
+require the existing StorageIo capability. The controller validates the
+attachment identity during I/O, and detach removes its published entries.
+The dedicated live-log writer continues to use its own WOVENLOG path.

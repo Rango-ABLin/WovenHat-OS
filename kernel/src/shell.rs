@@ -86,26 +86,7 @@ impl Shell {
             Key::Char(character) => self.push_character(character, console),
             Key::Backspace => self.backspace(console),
             Key::Enter => self.submit(console),
-            Key::Tab
-            | Key::WindowNext
-            | Key::WindowPrevious
-            | Key::Escape
-            | Key::F1
-            | Key::F2
-            | Key::F3
-            | Key::F4
-            | Key::F12
-            | Key::Super
-            | Key::ArrowUp
-            | Key::ArrowDown
-            | Key::ArrowLeft
-            | Key::ArrowRight
-            | Key::Home
-            | Key::End
-            | Key::PageUp
-            | Key::PageDown
-            | Key::Delete
-            | Key::Insert => {}
+            _ => {}
         }
     }
 
@@ -225,6 +206,12 @@ impl Shell {
             "devices" | "dev" => cmd_devices(console),
             #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
             "usblog" => cmd_usblog(console),
+            #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
+            "usbread" => {
+                if authorize(Capability::StorageIo, console) {
+                    cmd_usb_read(arg, console);
+                }
+            }
             "blockio" | "iostat" => {
                 if authorize(Capability::TaskInspect, console) {
                     cmd_block_io(console);
@@ -514,6 +501,8 @@ fn print_help(console: &mut Console) {
     console.println("test:    mmaptest (private/shared mappings, fork, msync), msynctest (disk)");
     console.println("nav:     cd [path]  pwd  echo <text>");
     console.println("live:    note <text> (kept in the USB stick's log)  savelog");
+    #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
+    console.println("USB:     usblog  usbread <attachment-id> <sector>");
     console.println("power:   poweroff|shutdown  reboot|restart");
     console.println("process: run <elf>  sh  init  spawn  user|ring3  kill <pid> [sig]");
     console
@@ -615,6 +604,48 @@ fn cmd_usblog(console: &mut Console) {
     } else {
         "livelog: inactive"
     });
+}
+
+#[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
+fn cmd_usb_read(args: &str, console: &mut Console) {
+    use crate::block::{BlockDevice, SECTOR_SIZE};
+
+    let mut fields = args.split_whitespace();
+    let (Some(id), Some(lba), None) = (fields.next(), fields.next(), fields.next()) else {
+        console.println("usage: usbread <attachment-id> <decimal-sector>");
+        return;
+    };
+    let (Ok(id), Ok(lba)) = (id.parse::<u64>(), lba.parse::<u64>()) else {
+        console.println("usbread: invalid attachment ID or sector");
+        return;
+    };
+    let mut disk = crate::xhci::UsbDisk(id);
+    let sectors = disk.sector_count();
+    if sectors == 0 {
+        console.println("usbread: attachment unavailable");
+        return;
+    }
+    if lba >= sectors {
+        console.println("usbread: sector out of range");
+        return;
+    }
+    let mut sector = [0; SECTOR_SIZE];
+    if disk.read_sector(lba, &mut sector).is_err() {
+        console.println("usbread: read failed");
+        return;
+    }
+
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    console.println("usbread: 512 bytes");
+    for row in sector.as_chunks::<16>().0 {
+        for &byte in row {
+            console.put_char(HEX[usize::from(byte >> 4)] as char);
+            console.put_char(HEX[usize::from(byte & 15)] as char);
+            console.put_char(' ');
+        }
+        console.newline();
+    }
+    crate::serial::write_line(format_args!("[USB RAW] read 512 bytes disk={id} lba={lba}"));
 }
 
 fn cmd_net(console: &mut Console) {
@@ -782,23 +813,8 @@ fn cmd_persist(arg: &str, console: &mut Console) {
         console.println("persist: /mnt is not mounted");
         return;
     }
-    let touches_usb = path.starts_with("/usb/");
-    if touches_usb {
-        let result = match vfs::stat(&path) {
-            Ok(stat) if stat.kind == vfs::NodeKind::Directory => storage::usb_persist_directory(&path),
-            Ok(_) => storage::usb_persist_path(&path),
-            Err(_) => {
-                console.println("persist: not found");
-                return;
-            }
-        };
-        match result {
-            Ok(()) => console.println("persist: written to USB"),
-            Err(storage::PersistError::NotSupported) => {
-                console.println("persist: path must be under /usb")
-            }
-            Err(_) => console.println("persist: write failed"),
-        }
+    if storage::usb_mount_path(&path) {
+        console.println("persist: USB mounts are read-only");
         return;
     }
     let result = match vfs::stat(&path) {
@@ -834,29 +850,7 @@ fn cmd_sync(console: &mut Console) {
         Err(storage::PersistError::NoDevice) => {}
         Err(_) => {}
     }
-    // Sync USB
-    let mut usb_ok = 0usize;
-    let mut usb_failed = false;
-    let mut paths = alloc::vec::Vec::new();
-    vfs::for_each_file_with_prefix("/usb/", |path| {
-        paths.push(alloc::string::String::from(path));
-    });
-    for path in paths {
-        if storage::usb_persist_path(&path).is_ok() {
-            usb_ok += 1;
-        } else {
-            usb_failed = true;
-        }
-    }
-    total += usb_ok;
-    if usb_failed {
-        console.println("sync: some USB files failed");
-    } else if usb_ok > 0 {
-        console.print("sync: persisted ");
-        print_u64(console, usb_ok as u64);
-        console.println(" file(s) under /usb");
-    }
-    if total > 0 && !usb_failed {
+    if total > 0 {
         console.print("sync: total ");
         print_u64(console, total as u64);
         console.println(" file(s) persisted");
@@ -1393,23 +1387,8 @@ fn cmd_write(arg: &str, console: &mut Console) {
         console.println("write: bad path");
         return;
     };
-    if path.starts_with("/usb/") {
-        match vfs::write_file(&path, text.as_bytes()) {
-            Ok(()) => {
-                if let Err(_err) = storage::usb_persist_path(&path) {
-                    console.println("write: disk persist failed");
-                } else {
-                    console.print("wrote ");
-                    print_u64(console, text.len() as u64);
-                    console.println(" bytes");
-                }
-            }
-            Err(vfs::Error::ReadOnly) => console.println("write: read-only"),
-            Err(vfs::Error::Full) => console.println("write: full or too large"),
-            Err(vfs::Error::NotFound) => console.println("write: parent missing"),
-            Err(vfs::Error::AlreadyExists) => console.println("write: path is a directory"),
-            Err(_) => console.println("write: failed"),
-        }
+    if storage::usb_mount_path(&path) {
+        console.println("write: USB mounts are read-only");
         return;
     }
     if touches_mnt(&path) && !storage::mnt_mounted() {
@@ -1453,31 +1432,8 @@ fn cmd_rename(args: &str, console: &mut Console) {
         return;
     };
 
-    if old.starts_with("/usb/") || new.starts_with("/usb/") {
-        if !old.starts_with("/usb/") || !new.starts_with("/usb/") {
-            console.println("rename: cross-mount not supported");
-            return;
-        }
-        // Extract disk IDs
-        let old_rest = &old[5..];
-        let new_rest = &new[5..];
-        let old_id = old_rest.split('/').next().unwrap_or("");
-        let new_id = new_rest.split('/').next().unwrap_or("");
-        if old_id != new_id {
-            console.println("rename: cross-disk not supported");
-            return;
-        }
-        match storage::usb_rename_path(&old, &new) {
-            Ok(()) => {}
-            Err(err) => {
-                print_rename_storage_error(err, console);
-                return;
-            }
-        }
-        match vfs::rename(&old, &new) {
-            Ok(()) => console.println("renamed"),
-            Err(err) => print_rename_vfs_error(err, console),
-        }
+    if storage::usb_mount_path(&old) || storage::usb_mount_path(&new) {
+        console.println("rename: USB mounts are read-only");
         return;
     }
     if touches_mnt(&old) || touches_mnt(&new) {
@@ -1533,15 +1489,8 @@ fn cmd_rm(path: &str, console: &mut Console) {
         return;
     }
 
-    if path.starts_with("/usb/") {
-        if let Err(err) = storage::usb_delete_path(&path) {
-            print_rm_storage_error(err, console);
-            return;
-        }
-        match vfs::remove(&path) {
-            Ok(()) => console.println("removed"),
-            Err(err) => print_rm_vfs_error(err, console),
-        }
+    if storage::usb_mount_path(&path) {
+        console.println("rm: USB mounts are read-only");
         return;
     }
     if is_mnt_child(&path) {
@@ -1583,22 +1532,8 @@ fn cmd_mkdir(path: &str, console: &mut Console) {
         console.println("mkdir: bad path");
         return;
     };
-    if path.starts_with("/usb/") {
-        if let Err(err) = vfs::mkdir(&path) {
-            match err {
-                vfs::Error::AlreadyExists => console.println("mkdir: exists"),
-                vfs::Error::NotFound => console.println("mkdir: parent missing"),
-                _ => console.println("mkdir: failed"),
-            }
-            return;
-        }
-        match storage::usb_persist_directory(&path) {
-            Ok(()) => console.println("ok"),
-            Err(_) => {
-                let _ = vfs::remove(&path);
-                console.println("mkdir: disk persist failed")
-            }
-        }
+    if storage::usb_mount_path(&path) {
+        console.println("mkdir: USB mounts are read-only");
         return;
     }
     if touches_mnt(&path) && !storage::mnt_mounted() {

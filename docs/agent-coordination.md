@@ -12608,3 +12608,6 @@ Native USB diagnostic image passed 4-CPU emulated USB boot. Dedicated stick cont
 ## Codex - Explorer external FAT32 reads
 Fixing USB FAT32 partition probing and large file reads. Reserving the QEMU verification lane.
 Explorer two-drive preview and detach passed on 1/2/4 CPUs. Stage 13.18 two disks with a hub passed on 1/2/4 CPUs. Four-CPU USB boot passed. Native hardware evidence is pending. QEMU verification lane released.
+
+## Codex - read-only external storage
+Restricting USB file mounts to reads and adding privileged raw-sector diagnostics. Reserving QEMU verification.

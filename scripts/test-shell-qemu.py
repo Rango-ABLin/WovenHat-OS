@@ -325,9 +325,13 @@ def main():
             disk.write(volume)
             disk.truncate(80000 * 512)
         data = data.ljust(8192, b' ')
+        raw_only = out / 'external-raw.img'
+        with raw_only.open('xb') as disk:
+            disk.truncate(2 * 1024 * 1024)
         boot_devices += ['-device', 'qemu-xhci,id=external-xhci',
                          '-drive', f'if=none,id=external,format=raw,readonly=on,file={external}',
-                         '-drive', f'if=none,id=external-second,format=raw,readonly=on,file={second}']
+                         '-drive', f'if=none,id=external-second,format=raw,readonly=on,file={second}',
+                         '-drive', f'if=none,id=external-raw,format=raw,readonly=on,file={raw_only}']
     command = [str(qemu), '-accel', accelerator, '-machine',
                'q35' if args.usb_boot or args.late_usb_storage else 'pc', '-m', args.memory, '-smp', str(args.cpus),
                '-display', 'none', '-serial', f'file:{serial}', '-no-reboot',
@@ -664,6 +668,16 @@ def main():
                                     raise RuntimeError(f'Files preview was not presented; evidence: {out}')
                                 time.sleep(0.2)
                             print(f'Files USB preview: disk {disk} matched the fixture bytes', flush=True)
+                        execute('device_add', {'driver': 'usb-storage', 'bus': 'external-xhci.0',
+                                               'drive': 'external-raw', 'id': 'external-stick-raw'})
+                        wait_usb_marker('[USB MOUNT] /usb/3 failed:')
+                        keypress('f12')
+                        wait_usb_marker('[SESSION] diagnostic console')
+                        for key in ('u', 's', 'b', 'r', 'e', 'a', 'd', 'spc', '3', 'spc', '0', 'ret'):
+                            keypress(key)
+                        wait_usb_marker('[USB RAW] read 512 bytes disk=3 lba=0')
+                        keypress('f12')
+                        wait_usb_marker('[SESSION] back to the desktop')
                     if not args.usb_boot_preflight:
                         execute('send-key', {'keys': [{'type': 'qcode', 'data': 'f12'}], 'hold-time': 40})
                         deadline = time.monotonic() + 30

@@ -137,6 +137,26 @@ impl Keyboard {
             0x3A => { self.caps_lock = !self.caps_lock; return None; }
             _ => {}
         }
+        // Numpad keys (non-extended scancodes)
+        if !extended {
+            match scancode {
+                0x47 => return Some(Key::Numpad7),
+                0x48 => return Some(Key::Numpad8),
+                0x49 => return Some(Key::Numpad9),
+                0x4A => return Some(Key::NumpadSubtract),
+                0x4B => return Some(Key::Numpad4),
+                0x4C => return Some(Key::Numpad5),
+                0x4D => return Some(Key::Numpad6),
+                0x4E => return Some(Key::NumpadAdd),
+                0x4F => return Some(Key::Numpad1),
+                0x50 => return Some(Key::Numpad2),
+                0x51 => return Some(Key::Numpad3),
+                0x52 => return Some(Key::Numpad0),
+                0x53 => return Some(Key::NumpadDecimal),
+                0x37 => return Some(Key::NumpadMultiply),
+                _ => {}
+            }
+        }
         // Extended keys
         if extended {
             return match scancode {
@@ -152,6 +172,8 @@ impl Keyboard {
                 0x53 => Some(Key::Delete),
                 0x5B => Some(Key::Super),
                 0x5C => Some(Key::Super),
+                0x1C => Some(Key::NumpadEnter),
+                0x35 => Some(Key::NumpadDivide),
                 _ => None,
             };
         }
@@ -166,6 +188,13 @@ impl Keyboard {
             0x3C => Some(Key::F2),
             0x3D => Some(Key::F3),
             0x3E => Some(Key::F4),
+            0x3F => Some(Key::F5),
+            0x40 => Some(Key::F6),
+            0x41 => Some(Key::F7),
+            0x42 => Some(Key::F8),
+            0x43 => Some(Key::F9),
+            0x44 => Some(Key::F10),
+            0x57 => Some(Key::F11),
             0x58 => Some(Key::F12),
             code => decode_scancode(code, self.shift, self.caps_lock).map(|character| {
                 if self.control && character.is_ascii_alphabetic() {
