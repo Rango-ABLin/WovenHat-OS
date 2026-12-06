@@ -292,16 +292,10 @@ pub fn storage_root(report: &Report) -> Option<(crate::block_io::RootDevice, &'s
             ("ahci0", Outcome::Ready(_)) => Some((crate::block_io::RootDevice::Ahci, driver.name)),
             _ => None,
         })
-        .or_else(|| {
-            report
-                .drivers
-                .iter()
-                .find(|driver| {
-                    driver.name == "xhci0" && matches!(driver.outcome, Outcome::Ready(_))
-                })
-                .filter(|_| crate::xhci::usb_disk_info().is_some())
-                .map(|driver| (crate::block_io::RootDevice::Usb, driver.name))
-        })
+    // USB is not used as a root device. USB drives are mounted as secondary
+    // storage at /usb/N by the USB mount worker. Using USB as root causes
+    // "no mountable FAT32 volume" errors because boot sticks are UEFI images,
+    // not FAT32 volumes.
 }
 
 /// Bind and initialize every known driver once. Call after PCI discovery.
