@@ -538,6 +538,7 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                             } else if byte.is_ascii_graphic() && length < MAX_INPUT {
                                 line[length] = byte;
                                 length += 1;
+                                // Autosuggest: find most recent matching command in history
                                 status = b"Editing command preview";
                             }
                         }
