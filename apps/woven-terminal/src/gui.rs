@@ -58,6 +58,56 @@ struct TerminalView<'a, 'b> {
     history_len: usize,
 }
 
+fn render_ansi_text(canvas: &mut Canvas<'_>, x: i32, y: i32, text: &str) {
+    use crate::ansi::{Action, Color, Parser};
+    let mut parser = Parser::new();
+    let mut cx = x;
+    let mut current_color = 0xE5E5E5u32; // Default white
+    let mut segment = [0u8; 256];
+    let mut seg_len = 0usize;
+
+    for byte in text.bytes() {
+        let action = parser.process(byte);
+        match action {
+            Action::Print(ch) => {
+                if seg_len < segment.len() {
+                    segment[seg_len] = ch as u8;
+                    seg_len += 1;
+                }
+            }
+            Action::Newline | Action::CarriageReturn => {
+                if seg_len > 0 {
+                    if let Ok(s) = core::str::from_utf8(&segment[..seg_len]) {
+                        canvas.draw_text_system(cx, y, s, current_color);
+                        cx += seg_len as i32 * 6; // Approx char width
+                    }
+                    seg_len = 0;
+                }
+            }
+            Action::Sgr(_, _) => {
+                // Flush current segment
+                if seg_len > 0 {
+                    if let Ok(s) = core::str::from_utf8(&segment[..seg_len]) {
+                        canvas.draw_text_system(cx, y, s, current_color);
+                        cx += seg_len as i32 * 6;
+                    }
+                    seg_len = 0;
+                }
+                // Update color from parser attributes
+                let attrs = parser.attributes();
+                current_color = attrs.foreground.to_rgb();
+            }
+            _ => {}
+        }
+    }
+    // Flush remaining
+    if seg_len > 0 {
+        if let Ok(s) = core::str::from_utf8(&segment[..seg_len]) {
+            canvas.draw_text_system(cx, y, s, current_color);
+        }
+    }
+}
+
 fn draw(
     canvas: &mut Canvas<'_>,
     pointer: Option<(u16, u16)>,
@@ -89,7 +139,8 @@ fn draw(
             .position(|byte| *byte == 0)
             .unwrap_or(MAX_INPUT);
         if let Ok(text) = core::str::from_utf8(&view.history[slot][..used]) {
-            canvas.draw_text_system(PANEL_X + 10, y, text, THEME.text);
+            // Render with ANSI color support
+            render_ansi_text(canvas, PANEL_X + 10, y, text);
         }
         let mark = if view.results[slot] == 0 {
             b"ok"
