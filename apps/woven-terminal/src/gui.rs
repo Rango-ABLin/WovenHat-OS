@@ -142,6 +142,9 @@ fn draw(
         let tab_color = if i == 0 { rgb(50, 54, 70) } else { rgb(25, 29, 45) };
         canvas.fill_rect(tab_x, tab_y, 56, 4, tab_color);
     }
+    // Split divider (visual indicator)
+    let split_x = PANEL_X + PANEL_WIDTH as i32 / 2;
+    canvas.fill_rect(split_x, PANEL_Y + 32, 1, PANEL_HEIGHT as usize - 32, rgb(40, 40, 60));
     let visible_rows = 8usize;
     let start = view.history_len.saturating_sub(visible_rows + view.scroll_offset);
     let end = view.history_len.saturating_sub(view.scroll_offset);
