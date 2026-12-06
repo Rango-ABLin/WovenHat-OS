@@ -962,8 +962,9 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                         }
                     }
                     (key::ARROW_UP, _) if tab.entry_count > 0 => {
-                        if tab.selected > 0 {
-                            let index = tab.selected - 1;
+                        let current = if tab.selected == usize::MAX { 0 } else { tab.selected };
+                        if current > 0 {
+                            let index = current - 1;
                             let mut name = [0; 255];
                             if let Ok((length, is_dir)) = libwoven::read_dir(tab.location(), index, &mut name) {
                                 tab.select_entry(index, &name[..length], is_dir);
@@ -971,8 +972,15 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                         }
                     }
                     (key::ARROW_DOWN, _) if tab.entry_count > 0 => {
-                        if tab.selected + 1 < tab.entry_count {
-                            let index = tab.selected + 1;
+                        let current = if tab.selected == usize::MAX { 0 } else { tab.selected };
+                        if current + 1 < tab.entry_count {
+                            let index = current + 1;
+                            let mut name = [0; 255];
+                            if let Ok((length, is_dir)) = libwoven::read_dir(tab.location(), index, &mut name) {
+                                tab.select_entry(index, &name[..length], is_dir);
+                            }
+                        } else if tab.selected == usize::MAX {
+                            let index = 0;
                             let mut name = [0; 255];
                             if let Ok((length, is_dir)) = libwoven::read_dir(tab.location(), index, &mut name) {
                                 tab.select_entry(index, &name[..length], is_dir);
