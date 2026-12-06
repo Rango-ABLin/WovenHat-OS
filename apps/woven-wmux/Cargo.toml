@@ -1,0 +1,13 @@
+[package]
+name = "woven-wmux"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+libwoven = { path = "../../libwoven" }
+
+[[bin]]
+name = "wovenhat-wmux"
+path = "src/main.rs"
+
+[workspace]
