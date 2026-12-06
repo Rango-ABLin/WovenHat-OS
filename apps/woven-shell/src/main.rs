@@ -5269,6 +5269,54 @@ impl Desktop {
                 }
                 empty
             }
+            InputEvent::Key(Key::ArrowUp) => {
+                if let Some(window) = self.focused().and_then(|slot| self.windows[slot]) {
+                    if window.keyboard_v2 {
+                        self.send_v2_key(window.owner, gui_protocol::key::ARROW_UP, None);
+                    }
+                }
+                empty
+            }
+            InputEvent::Key(Key::ArrowDown) => {
+                if let Some(window) = self.focused().and_then(|slot| self.windows[slot]) {
+                    if window.keyboard_v2 {
+                        self.send_v2_key(window.owner, gui_protocol::key::ARROW_DOWN, None);
+                    }
+                }
+                empty
+            }
+            InputEvent::Key(Key::ArrowLeft) => {
+                if let Some(window) = self.focused().and_then(|slot| self.windows[slot]) {
+                    if window.keyboard_v2 {
+                        self.send_v2_key(window.owner, gui_protocol::key::ARROW_LEFT, None);
+                    }
+                }
+                empty
+            }
+            InputEvent::Key(Key::ArrowRight) => {
+                if let Some(window) = self.focused().and_then(|slot| self.windows[slot]) {
+                    if window.keyboard_v2 {
+                        self.send_v2_key(window.owner, gui_protocol::key::ARROW_RIGHT, None);
+                    }
+                }
+                empty
+            }
+            InputEvent::Key(Key::Home) => {
+                if let Some(window) = self.focused().and_then(|slot| self.windows[slot]) {
+                    if window.keyboard_v2 {
+                        self.send_v2_key(window.owner, gui_protocol::key::HOME, None);
+                    }
+                }
+                empty
+            }
+            InputEvent::Key(Key::End) => {
+                if let Some(window) = self.focused().and_then(|slot| self.windows[slot]) {
+                    if window.keyboard_v2 {
+                        self.send_v2_key(window.owner, gui_protocol::key::END, None);
+                    }
+                }
+                empty
+            }
             InputEvent::Key(Key::Char(character)) if character.is_ascii() => {
                 if let Some(window) = self.focused().and_then(|slot| self.windows[slot]) {
                     if window.keyboard_v2 {

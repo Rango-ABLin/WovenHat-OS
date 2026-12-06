@@ -19,6 +19,15 @@ pub mod key {
     pub const ENTER: u8 = 1;
     pub const BACKSPACE: u8 = 2;
     pub const TAB: u8 = 3;
+    pub const ARROW_UP: u8 = 4;
+    pub const ARROW_DOWN: u8 = 5;
+    pub const ARROW_LEFT: u8 = 6;
+    pub const ARROW_RIGHT: u8 = 7;
+    pub const HOME: u8 = 8;
+    pub const END: u8 = 9;
+    pub const PAGE_UP: u8 = 10;
+    pub const PAGE_DOWN: u8 = 11;
+    pub const DELETE: u8 = 12;
 }
 
 /// Window-manager request actions and their bounds.
@@ -51,6 +60,15 @@ pub fn decode_key(message: &[u8]) -> Option<(u8, Option<u8>)> {
         key::ENTER => Some((key::ENTER, None)),
         key::BACKSPACE => Some((key::BACKSPACE, None)),
         key::TAB => Some((key::TAB, None)),
+        key::ARROW_UP => Some((key::ARROW_UP, None)),
+        key::ARROW_DOWN => Some((key::ARROW_DOWN, None)),
+        key::ARROW_LEFT => Some((key::ARROW_LEFT, None)),
+        key::ARROW_RIGHT => Some((key::ARROW_RIGHT, None)),
+        key::HOME => Some((key::HOME, None)),
+        key::END => Some((key::END, None)),
+        key::PAGE_UP => Some((key::PAGE_UP, None)),
+        key::PAGE_DOWN => Some((key::PAGE_DOWN, None)),
+        key::DELETE => Some((key::DELETE, None)),
         _ => None,
     }
 }

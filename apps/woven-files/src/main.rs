@@ -961,6 +961,24 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                             tab.select_entry(index, &name[..length], is_dir);
                         }
                     }
+                    (key::ARROW_UP, _) if tab.entry_count > 0 => {
+                        if tab.selected > 0 {
+                            let index = tab.selected - 1;
+                            let mut name = [0; 255];
+                            if let Ok((length, is_dir)) = libwoven::read_dir(tab.location(), index, &mut name) {
+                                tab.select_entry(index, &name[..length], is_dir);
+                            }
+                        }
+                    }
+                    (key::ARROW_DOWN, _) if tab.entry_count > 0 => {
+                        if tab.selected + 1 < tab.entry_count {
+                            let index = tab.selected + 1;
+                            let mut name = [0; 255];
+                            if let Ok((length, is_dir)) = libwoven::read_dir(tab.location(), index, &mut name) {
+                                tab.select_entry(index, &name[..length], is_dir);
+                            }
+                        }
+                    }
                     _ => {}
                 }
                 if let Some(key) = ascii {
