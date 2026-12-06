@@ -53,7 +53,8 @@ const MAX_INPUT: usize = 48;
 const MAX_ROWS: usize = 100;
 const ROW_HEIGHT: i32 = 14;
 const CHAR_WIDTH: i32 = 8;
-const FONT_SIZE: u16 = 14; // Configurable: 12, 14, 16, 18
+const FONT_SIZE: u16 = 14;
+const MAX_CLIPBOARD: usize = 4096; // Configurable: 12, 14, 16, 18
 const MOUSE_REPORTING: bool = false;
 const SCROLLBACK_LINES: usize = 8; // Lines visible at once
 const TAB_HEIGHT: i32 = 24;
@@ -328,6 +329,8 @@ pub fn run(shell: Option<&[u8]>) -> ! {
     let mut pointer_pressed = false;
     let mut mouse_col = 0i32;
     let mut mouse_row = 0i32;
+    let mut clipboard = [0u8; MAX_CLIPBOARD];
+    let mut clipboard_len = 0usize;
     loop {
         if libwoven::wait_any(libwoven::wait::MESSAGE, None).is_err() {
             fail(6)
@@ -463,6 +466,11 @@ pub fn run(shell: Option<&[u8]>) -> ! {
             if let Some((code, ascii)) = key {
                 match code {
                     gui_protocol::key::ENTER => {
+                        // Copy current line to clipboard before executing
+                        if length > 0 {
+                            clipboard_len = length.min(MAX_CLIPBOARD);
+                            clipboard[..clipboard_len].copy_from_slice(&line[..clipboard_len]);
+                        }
                         let command = parse(&line[..length]);
                         if command == Command::Quit {
                             drop(window);
@@ -482,6 +490,7 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                             b"Command failed; result shown in window title"
                         };
                         length = 0;
+                        scroll_offset = 0;
                     }
                     gui_protocol::key::BACKSPACE => {
                         length = length.saturating_sub(1);
@@ -509,12 +518,21 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                     }
                     gui_protocol::key::ASCII => {
                         if let Some(byte) = ascii {
-                            if byte.is_ascii_graphic() && length < MAX_INPUT {
+                            if byte == 0x16 {
+                                // Ctrl+V: paste from clipboard
+                                for i in 0..clipboard_len {
+                                    if length < MAX_INPUT - 1 {
+                                        line[length] = clipboard[i];
+                                        length += 1;
+                                    }
+                                }
+                                status = b"Pasted from clipboard";
+                            } else if byte.is_ascii_graphic() && length < MAX_INPUT {
                                 line[length] = byte;
                                 length += 1;
+                                status = b"Editing command preview";
                             }
                         }
-                        status = b"Editing command preview";
                     }
                     _ => {}
                 }
