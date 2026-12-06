@@ -538,14 +538,40 @@ pub fn read_bytes(buffer: &mut [u8]) -> usize {
     let mut count = 0;
     while count < buffer.len() {
         let Some(key) = poll_key() else { break };
-        let byte = match key {
-            Key::Char(character) if character.is_ascii() => character as u8,
-            Key::Enter => b'\n',
-            Key::Backspace => 8,
-            Key::Tab => b'\t',
+        // Convert special keys to ANSI escape sequences for terminal apps
+        let sequence: &[u8] = match key {
+            Key::Char(character) if character.is_ascii() => {
+                let byte = character as u8;
+                // Ctrl+C handling
+                let termios = crate::terminal::termios();
+                if byte == termios.control_chars[0] {
+                    if let Some(group) = crate::terminal::foreground_pid() {
+                        let _ = crate::task::kill_process(0u64.wrapping_sub(group), 2);
+                    }
+                    continue;
+                }
+                if count < buffer.len() {
+                    buffer[count] = byte;
+                    count += 1;
+                }
+                continue;
+            }
+            Key::Enter => b"\n",
+            Key::Backspace => &[8],
+            Key::Tab => b"\t",
+            Key::ArrowUp => b"\x1b[A",
+            Key::ArrowDown => b"\x1b[B",
+            Key::ArrowRight => b"\x1b[C",
+            Key::ArrowLeft => b"\x1b[D",
+            Key::Home => b"\x1b[H",
+            Key::End => b"\x1b[F",
+            Key::PageUp => b"\x1b[5~",
+            Key::PageDown => b"\x1b[6~",
+            Key::Delete => b"\x1b[3~",
+            Key::Insert => b"\x1b[2~",
+            Key::Escape => b"\x1b",
             Key::WindowNext
             | Key::WindowPrevious
-            | Key::Escape
             | Key::F1
             | Key::F2
             | Key::F3
@@ -559,16 +585,6 @@ pub fn read_bytes(buffer: &mut [u8]) -> usize {
             | Key::F11
             | Key::F12
             | Key::Super
-            | Key::ArrowUp
-            | Key::ArrowDown
-            | Key::ArrowLeft
-            | Key::ArrowRight
-            | Key::Home
-            | Key::End
-            | Key::PageUp
-            | Key::PageDown
-            | Key::Delete
-            | Key::Insert
             | Key::Numpad0
             | Key::Numpad1
             | Key::Numpad2
@@ -587,15 +603,13 @@ pub fn read_bytes(buffer: &mut [u8]) -> usize {
             | Key::NumpadDecimal
             | Key::Char(_) => continue,
         };
-        let termios = crate::terminal::termios();
-        if byte == termios.control_chars[0] {
-            if let Some(group) = crate::terminal::foreground_pid() {
-                let _ = crate::task::kill_process(0u64.wrapping_sub(group), 2);
-            }
-            continue;
+        // Copy the sequence to the buffer
+        if count + sequence.len() <= buffer.len() {
+            buffer[count..count + sequence.len()].copy_from_slice(sequence);
+            count += sequence.len();
+        } else {
+            break;
         }
-        buffer[count] = byte;
-        count += 1;
     }
     count
 }

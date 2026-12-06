@@ -13,6 +13,8 @@ use crate::block::{BlockDevice, SECTOR_SIZE};
 use crate::{config, vfs};
 
 const MAX_RECORD_SIZE: u32 = 16 * 1024;
+// The desktop and other USB attachments share the fixed VFS node table.
+const MAX_PUBLISHED_ENTRIES: usize = 8;
 
 pub(super) struct Reader<'a> {
     disk: &'a mut dyn BlockDevice,
@@ -212,7 +214,7 @@ pub(super) fn publish(ntfs: &Ntfs, reader: &mut Reader<'_>, path: &str) -> Optio
     publish_directory(ntfs, reader, &root, path, &mut directories, &mut count)?;
     // Breadth-first publication gives root entries priority over subtrees.
     let mut index = 0;
-    while index < directories.len() && count < config::MAX_VFS_NODES {
+    while index < directories.len() && count < MAX_PUBLISHED_ENTRIES {
         let (reference, path) = directories[index].clone();
         index += 1;
         if let Some(file) = open_entry(ntfs, reader, reference) {
@@ -232,7 +234,7 @@ fn publish_directory(
 ) -> Option<()> {
     let index = directory_index(directory, reader)?;
     let mut entries = index.entries();
-    while *count < config::MAX_VFS_NODES {
+    while *count < MAX_PUBLISHED_ENTRIES {
         let Some(entry) = reader.read_index(|reader| entries.next(reader)) else {
             break;
         };

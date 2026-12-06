@@ -2866,7 +2866,12 @@ fn directory_entry_from_sector(
         ((read_u16(sector, offset + 20) as u32) << 16) | read_u16(sector, offset + 26) as u32;
     let size = read_u32(sector, offset + 28);
     let attributes = sector[offset + 11];
-    if first_cluster < 2 && (size != 0 || attributes & DIRECTORY_ATTRIBUTE != 0) {
+    // FAT stores a zero parent cluster for a subdirectory of the root.
+    let root_parent = first_cluster == 0
+        && size == 0
+        && attributes & DIRECTORY_ATTRIBUTE != 0
+        && short_name == *b"..         ";
+    if !root_parent && first_cluster < 2 && (size != 0 || attributes & DIRECTORY_ATTRIBUTE != 0) {
         return Err(Error::CorruptDirectory);
     }
     Ok(DirectoryEntry {

@@ -75,11 +75,9 @@ impl Decoder {
         if flags & 0xc0 != 0 {
             return events;
         }
+        // No sensitivity multiplier - use raw PS/2 deltas for smooth, predictable movement
         let dx = i16::from(self.bytes[1]) - if flags & 0x10 != 0 { 256 } else { 0 };
         let dy = i16::from(self.bytes[2]) - if flags & 0x20 != 0 { 256 } else { 0 };
-        // Apply 1.5x sensitivity multiplier for responsive but smooth mouse speed
-        let dx = dx * 3 / 2;
-        let dy = dy * 3 / 2;
         let mut count = 0;
         if dx != 0 || dy != 0 {
             events[count] = Some(Event::PointerMove { dx, dy: -dy });
