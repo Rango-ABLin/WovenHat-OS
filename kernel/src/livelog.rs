@@ -203,6 +203,10 @@ fn deferred_worker() -> ! {
     serial::write_line(format_args!(
         "[LIVELOG] deferred worker active; probing for WOVENLOG"
     ));
+    // Limit retries to avoid spamming the serial log. After this many
+    // attempts, stop probing and report that no live-test stick is present.
+    const MAX_PROBE_ATTEMPTS: u32 = 3;
+    let mut attempts = 0u32;
     loop {
         match initialize() {
             Ok(boot) => {
@@ -213,9 +217,17 @@ fn deferred_worker() -> ! {
                 worker();
             }
             Err(error) => {
+                attempts = attempts.saturating_add(1);
+                if attempts >= MAX_PROBE_ATTEMPTS {
+                    serial::write_line(format_args!(
+                        "[LIVELOG] no live-test stick found after {} attempts; diagnostic logging disabled",
+                        attempts
+                    ));
+                    crate::task::exit_current_task();
+                }
                 serial::write_line(format_args!(
-                    "[LIVELOG] no live-test stick: {:?}; retrying",
-                    error
+                    "[LIVELOG] no live-test stick: {:?}; retrying ({}/{})",
+                    error, attempts, MAX_PROBE_ATTEMPTS
                 ));
                 crate::task::sleep_current(FLUSH_TICKS * 10);
             }
