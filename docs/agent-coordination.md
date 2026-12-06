@@ -1,3 +1,12 @@
+## OpenCode - G1.0 docs-only discovery/G0 verification (2026-12-06) - DONE (BOUNDED, NO CODE)
+
+Performed bounded repository discovery + G0 evidence verification only (no source,
+ABI, boot, harness, or QEMU/native run). Confirmed G0 rerun at `ec20ebd1` does
+**not** qualify G0/G1 entry (desktop WHPX rows failed; physical mouse/GPU timing
+and external sign-off remain open). "G1" is not defined in roadmap/stage-status/
+release-qualification/graphics gates except that stage-status note; no G1 code
+work started. Report: `docs/graphics/G1-repository-discovery-and-g0-verification-2026-12-06.md`.
+QEMU chain ownership not taken.
 ## OpenCode - WovenWeb global allocator repair (2026-11-27) - ACTIVE (CI REPAIR)
 
 CI run `46028455258` exposed a real latent defect after the missing WovenWeb
@@ -12626,3 +12635,4 @@ G0 rerun complete. Reconnect and injected recovery passed on 1/2/4 CPUs; desktop
 
 ## Codex - G0 failure remediation
 Restoring Explorer Refresh and qualifying the current UI. Reserving QEMU lane.
+
