@@ -1,0 +1,11 @@
+[package]
+name = "woven-app-template"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+libwoven = { path = "../../libwoven" }
+
+[[bin]]
+name = "wovenhat-app-template"
+path = "src/main.rs"
