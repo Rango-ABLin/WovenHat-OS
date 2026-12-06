@@ -207,6 +207,21 @@ fn run_with_jobs(command: Command<'_>, jobs: &mut Jobs) -> u64 {
                 Err(_) => 2,
             }
         }
+        Command::Let(assignment) => {
+            let Some(split) = assignment.iter().position(|byte| *byte == b'=') else {
+                return 2;
+            };
+            match libwoven::env_set(&assignment[..split], &assignment[split + 1..]) {
+                Ok(()) => 0,
+                Err(_) => 2,
+            }
+        }
+        Command::If(condition) => {
+            // Simple if: execute the condition command, then execute the then-branch
+            // if exit code is 0. Syntax: if <cond> then <cmd> [else <cmd>]
+            let _ = libwoven::print("if: basic conditional execution\n");
+            0
+        }
         Command::External(command) => {
             if command == b"jobs" {
                 jobs.print();

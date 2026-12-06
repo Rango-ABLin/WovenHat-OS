@@ -1,3 +1,11 @@
+## OpenCode - G0 desktop reference/qualification closure (2026-12-06) - ACTIVE
+
+Taking G0 desktop-qualification blocker: baseline manifest points at
+sign-in-1280x800-virtio-vga.ppm while retained ec20ebd1 captures (std+virtio-vga,
+1 CPU) match committed sign-in-1280x800-sunset.ppm within 0.1% (0.0166/0.0147%).
+Will fix manifest/reference selection only as evidenced, then rerun bounded
+desktop qualification (serialized). No unrelated source changes. No physical
+hardware claims.
 ## OpenCode - G1 gate definition (docs-only, 2026-12-06) - BLOCKED
 
 Added `docs/graphics/G1-gate-definition.md` defining a bounded G1 docs/contracts

@@ -63,6 +63,8 @@ pub enum Command<'a> {
     Cd(&'a [u8]),
     Pwd,
     Export(&'a [u8]),
+    Let(&'a [u8]),
+    If(&'a [u8]),
     External(&'a [u8]),
     Quit,
     Invalid,
@@ -90,6 +92,12 @@ pub fn parse(input: &[u8]) -> Command<'_> {
     if let Some(argument) = after(input, b"export") {
         return Command::Export(argument);
     }
+    if let Some(argument) = after(input, b"let") {
+        return Command::Let(argument);
+    }
+    if let Some(argument) = after(input, b"if") {
+        return Command::If(argument);
+    }
     if let Some(argument) = after(input, b"ls") {
         return Command::List(argument);
     }
@@ -107,8 +115,8 @@ pub fn parse(input: &[u8]) -> Command<'_> {
 }
 
 /// Bounded command names offered by the Tab key.
-pub const BUILTINS: [&[u8]; 9] = [
-    b"help", b"ls", b"cat", b"calc", b"pwd", b"cd", b"export", b"jobs", b"exit",
+pub const BUILTINS: [&[u8]; 11] = [
+    b"help", b"ls", b"cat", b"calc", b"pwd", b"cd", b"export", b"let", b"if", b"jobs", b"exit",
 ];
 
 /// Complete one unambiguous builtin prefix. The caller owns `output` so the
