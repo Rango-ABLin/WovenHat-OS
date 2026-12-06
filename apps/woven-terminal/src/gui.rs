@@ -47,8 +47,10 @@ fn stroke_rect(canvas: &mut Canvas<'_>, x: i32, y: i32, width: usize, height: us
 
 const MAX_INPUT: usize = 48;
 const MAX_ROWS: usize = 100;
+const ROW_HEIGHT: i32 = 14;
 const SCROLLBACK_LINES: usize = 8; // Lines visible at once
-const ROW_HEIGHT: i32 = 12;
+const TAB_HEIGHT: i32 = 24;
+const MAX_TABS: usize = 4;
 
 struct TerminalView<'a, 'b> {
     line: &'a [u8],
@@ -132,6 +134,14 @@ fn draw(
     )
     .draw(canvas, THEME);
     canvas.draw_text_system(PANEL_X + 10, PANEL_Y + 32, "Command history", THEME.accent);
+    // Tab bar
+    let tab_y = PANEL_Y + 28;
+    canvas.fill_rect(PANEL_X + 10, tab_y, PANEL_WIDTH - 20, 4, rgb(30, 34, 50));
+    for i in 0..4u32 {
+        let tab_x = PANEL_X + 10 + i as i32 * 60;
+        let tab_color = if i == 0 { rgb(50, 54, 70) } else { rgb(25, 29, 45) };
+        canvas.fill_rect(tab_x, tab_y, 56, 4, tab_color);
+    }
     let visible_rows = 8usize;
     let start = view.history_len.saturating_sub(visible_rows + view.scroll_offset);
     let end = view.history_len.saturating_sub(view.scroll_offset);
