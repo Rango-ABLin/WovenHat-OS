@@ -253,6 +253,15 @@ class Qmp:
         if events:
             self.command("input-send-event", {"events": events})
 
+    def move_mouse(self, dx: int, dy: int) -> None:
+        while dx or dy:
+            step_x = max(-120, min(120, dx))
+            step_y = max(-120, min(120, dy))
+            self.relative_mouse(step_x, step_y)
+            dx -= step_x
+            dy -= step_y
+            time.sleep(0.25)
+
     def click(self) -> None:
         self.command("input-send-event", {"events": [
             {"type": "btn", "data": {"down": True, "button": "left"}},
@@ -287,9 +296,10 @@ def wait_marker(
     phase: str,
     timings: dict[str, float],
     started: float,
+    minimum_count: int = 1,
 ) -> None:
     while time.monotonic() < deadline:
-        if marker in read_serial(serial):
+        if read_serial(serial).count(marker) >= minimum_count:
             timings[phase] = (time.monotonic() - started) * 1000.0
             return
         if process.poll() is not None:
@@ -620,6 +630,7 @@ def run_guest(args: argparse.Namespace, output: Path, qemu: Path, firmware: Path
     command = [
         str(qemu), "-accel", "whpx" if args.accelerator == "whpx" else "tcg,tb-size=128",
         "-machine", "pc", "-m", args.memory,
+        "-rtc", "base=2026-12-06T12:00:00,clock=vm",
         "-smp", str(args.cpus), "-serial", f"file:{serial}",
         "-no-reboot", "-qmp", f"tcp:127.0.0.1:{qmp_port},server=on,wait=off",
         "-drive", f"if=pflash,format=raw,readonly=on,file={firmware}",
@@ -772,12 +783,12 @@ def run_guest(args: argparse.Namespace, output: Path, qemu: Path, firmware: Path
             for key in ("f", "i", "l", "e", "s", "ret"):
                 qmp.key(key, 500)
                 time.sleep(0.5)
-            wait_marker(serial, "WovenFiles: window opened", launch_started + args.input_timeout,
+            wait_marker(serial, "WEX: window opened", launch_started + args.input_timeout,
                         process, "files_window_open_ms", timings, launch_started)
             # The compose step is a separate phase: give it its own input
             # budget rather than sharing the client's launch deadline.
             files_compose_started = time.monotonic()
-            wait_marker(serial, "woven-shell: window opened: Files",
+            wait_marker(serial, "woven-shell: window opened: WovenHat Explorer",
                         files_compose_started + args.input_timeout, process,
                         "files_window_composed_ms", timings, files_compose_started)
             time.sleep(2.0)
@@ -793,15 +804,9 @@ def run_guest(args: argparse.Namespace, output: Path, qemu: Path, firmware: Path
                 raise GateFailure("Files window did not materially change the presented desktop")
 
             pointer_started = time.monotonic()
-            # QMP reports PS/2 motion in the guest's logical compositor
-            # coordinates.  The 1280x800 framebuffer is presented at 2x, so
-            # do not use screenshot-pixel deltas here.  The shell starts at
-            # the logical 640x400 centre; move to (424,316), the centre of
-            # WovenFiles' Refresh button (`BUTTON_X=344`, `BUTTON_Y=266`,
-            # 80x20) at client origin (40,40).  The previous target at
-            # (260,246) was a stale smaller layout and never activated the
-            # current 440x300 WovenFiles app.
-            qmp.relative_mouse(104, 116)
+            # Explorer's client starts at (40,40). Refresh is centered at
+            # client (652,72), and the pointer starts at (640,400).
+            qmp.move_mouse(52, -288)
             time.sleep(0.3)
             time.sleep(0.5)
             qmp.click()
@@ -824,7 +829,10 @@ def run_guest(args: argparse.Namespace, output: Path, qemu: Path, firmware: Path
             qmp.command("input-send-event", {"events": [
                 {"type": "btn", "data": {"down": True, "button": "left"}},
             ]})
-            time.sleep(0.3)
+            wait_marker(serial, "WovenFiles: refresh pressed",
+                        cancel_started + args.input_timeout, process,
+                        "files_refresh_armed_ms", timings, cancel_started,
+                        minimum_count=2)
             qmp.key("f3", 90)
             wait_marker(serial, "WovenFiles: pointer cancelled",
                         cancel_started + args.input_timeout, process,
@@ -861,22 +869,17 @@ def run_guest(args: argparse.Namespace, output: Path, qemu: Path, firmware: Path
             _, _, after_keyboard = capture_until_changed(
                 qmp, keyboard_frame, before_keyboard,
                 time.monotonic() + args.frame_timeout, timings, "keyboard_refresh", 20,
-                # The refresh count starts at client-local (258,271).
-                # Client origin is (40,40), and scanout is 2x logical.
-                region_changed(before_keyboard, 596, 622, 160, 30, 20)
+                region_changed(before_keyboard, 865, 518, 55, 22, 20)
             )
             screenshots.append(keyboard_frame.name)
             if changed_pixels(before_keyboard, after_keyboard) < 20:
                 raise GateFailure("keyboard refresh did not change the client framebuffer")
 
             close_files_started = time.monotonic()
-            # The Files window opens at (40,40), with a 440px client and a
-            # ten-pixel close box at the right of its 14px title bar.  The
-            # pointer is at the refresh control (424,316) after the click.
-            # Files close box: global (40 + 440 - 12, 40 - 14 + 2).
-            qmp.relative_mouse(44, -288)
+            # Move from Refresh (692,112) to the 900px Explorer close box.
+            qmp.move_mouse(236, -84)
             qmp.click()
-            wait_marker(serial, "woven-shell: window closed: Files", close_files_started + args.input_timeout,
+            wait_marker(serial, "woven-shell: window closed: WovenHat Explorer", close_files_started + args.input_timeout,
                         process, "files_window_close_ms", timings, close_files_started)
 
             settings_started = time.monotonic()
@@ -906,7 +909,9 @@ def run_guest(args: argparse.Namespace, output: Path, qemu: Path, firmware: Path
             _, _, after_settings_key = capture_until_changed(
                 qmp, settings_after, before_settings_key,
                 time.monotonic() + args.frame_timeout, timings, "settings_keyboard_refresh", 20,
-                region_changed(before_settings_key, 560, 480, 300, 100, 20)
+                # Settings paints its refresh count at client (22,196).
+                # The cascade places its client origin at (64,64).
+                region_changed(before_settings_key, 136, 260, 40, 18, 20)
             )
             screenshots.append(settings_after.name)
             if changed_pixels(before_settings_key, after_settings_key) < 20:
@@ -914,15 +919,13 @@ def run_guest(args: argparse.Namespace, output: Path, qemu: Path, firmware: Path
             # The shell cascades each newly opened window by (24,24), even
             # after the earlier window closes. Settings opens at (64,64).
             # WovenSettings is 360px wide; its close box is global
-            # (64 + 360 - 12, 64 - 14 + 2) = (412,52).  After closing
-            # WovenFiles the pointer is at (468,28); restore that point.
-            qmp.relative_mouse(-56, 24)
+            # (64 + 360 - 12, 64 - 14 + 2) = (412,52).
+            qmp.move_mouse(-516, 24)
             qmp.click()
             settings_close_started = time.monotonic()
             wait_marker(serial, "woven-shell: window closed: Settings",
                         settings_close_started + args.input_timeout, process,
                         "settings_window_close_ms", timings, settings_close_started)
-            qmp.relative_mouse(56, -24)
 
             terminal_started = time.monotonic()
             for key in ("f1", "t", "e", "r", "m", "i", "n", "a", "l", "ret"):
@@ -945,9 +948,8 @@ def run_guest(args: argparse.Namespace, output: Path, qemu: Path, firmware: Path
             keyboard_started = time.monotonic()
             # Put focus unambiguously in the terminal client before sending
             # the keyboard event; the shell routes keys to its focused window.
-            # After the Settings close and pointer restore, the pointer is at
-            # (468,28); move into the terminal body at (100,100).
-            qmp.relative_mouse(-368, 72)
+            # Move from the Settings close box to the terminal body.
+            qmp.move_mouse(-312, 48)
             qmp.click()
             time.sleep(0.3)
             qmp.key("h", 100)

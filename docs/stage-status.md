@@ -16392,3 +16392,18 @@ regressions. A separate image built from the same source passed 4-CPU USB
 boot and sign-in. Workspace tests and warning-denying host, kernel,
 hardware-demo and Stage 13.18 Clippy passed. Images and evidence are under
 D:/WovenHat-OS-output/ntfs-20261206.
+
+## G0 acceptance rerun at ec20ebd1 — 2026-12-06
+
+Workspace tests, host and default kernel Clippy with warnings denied, and
+13 desktop harness tests passed. QEMU USB tablet reconnect and injected
+VirtIO GPU recovery each passed on 1/2/4 CPUs. The six WHPX desktop
+rows failed: the sign-in captures differed from the approved reference
+at 100% of pixels (0.1% tolerance). Older Explorer readiness markers
+caused early timeouts in four rows. After correcting those markers, both
+4-CPU rows reached the Explorer input test and timed out on the Refresh
+interaction. Baselines and thresholds were preserved.
+
+Evidence: D:/WovenHat-OS-output/g0-acceptance-ec20ebd1-20261206.
+Physical same-port mouse recovery, native GPU and panel timing, and
+external sign-off remain open. This run does not qualify G0 or G1 entry.

@@ -88,6 +88,7 @@ def button(name: str, down: bool) -> list[dict]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reconnect", action="store_true")
+    parser.add_argument("--hub", action="store_true", help="attach the tablet through a USB hub")
     parser.add_argument("--cpus", type=int, choices=(1, 2, 4), default=1)
     parser.add_argument("--qemu", default=shutil.which("qemu-system-x86_64") or r"C:\Program Files\qemu\qemu-system-x86_64.exe")
     parser.add_argument("--firmware", type=Path)
@@ -98,6 +99,9 @@ def main() -> int:
     if not qemu.is_file() or not firmware.is_file():
         parser.error("QEMU and firmware files must exist")
     mode = "reconnect" if args.reconnect else "mixed"
+    if args.hub:
+        mode += "-hub"
+    tablet_port = "1.1" if args.hub else "1"
     out = ROOT / "audit-artifacts" / f"pointer-{mode}-{args.cpus}cpu-{time.time_ns()}"
     out.mkdir(parents=True)
     build = subprocess.run(
@@ -118,7 +122,9 @@ def main() -> int:
         "-drive", f"if=pflash,format=raw,readonly=on,file={firmware}",
         "-drive", f"if=none,id=boot,format=raw,readonly=on,file={build.stdout.strip()}",
         "-device", "virtio-blk-pci,drive=boot,bootindex=1",
-        "-device", "qemu-xhci,id=xhci", "-device", "usb-tablet,bus=xhci.0,id=tablet0",
+        "-device", "qemu-xhci,id=xhci",
+        *(["-device", "usb-hub,bus=xhci.0,port=1,id=hub"] if args.hub else []),
+        "-device", f"usb-tablet,bus=xhci.0,id=tablet0,port={tablet_port}",
     ]
     # qemu-xhci numbers its four SuperSpeed ports first. The USB 2.0
     # companion of QMP bus port 1 is guest root port 5.
@@ -178,9 +184,10 @@ def main() -> int:
                 raise RuntimeError("relative motion leaked while the tablet was present")
 
             if args.reconnect:
-                before_disconnect = count("[USB] disconnected on port 5")
+                disconnect = "[USB] hub hotplug change" if args.hub else "[USB] disconnected on port 5"
+                before_disconnect = count(disconnect)
                 qmp.command("device_del", id="tablet0")
-                wait_marker("[USB] disconnected on port 5", "guest unplug", before_disconnect + 1)
+                wait_marker(disconnect, "guest unplug", before_disconnect + 1)
                 while not any(event["event"] == "DEVICE_DELETED"
                               and event.get("data", {}).get("device") == "tablet0"
                               for event in notifications):
@@ -194,10 +201,11 @@ def main() -> int:
                 qmp.events(relative(32, -16))
                 wait_marker(resumed_relative, "PS/2 resumed", before_relative + 1)
 
-                before_reconnect = count("[USB] re-enumerated on port 5")
+                reconnect = "[USB] hub hotplug change" if args.hub else "[USB] re-enumerated on port 5"
+                before_reconnect = count(reconnect)
                 qmp.command("device_add", driver="usb-tablet", bus="xhci.0",
-                            id="tablet0", port="1")
-                wait_marker("[USB] re-enumerated on port 5", "guest replug", before_reconnect + 1)
+                            id="tablet0", port=tablet_port)
+                wait_marker(reconnect, "guest replug", before_reconnect + 1)
                 resumed = "[PTR] absolute x=23000 y=12000 "
                 before_absolute = count(resumed)
                 qmp.events(absolute(23000, 12000))

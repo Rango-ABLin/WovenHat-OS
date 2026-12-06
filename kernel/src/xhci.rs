@@ -55,7 +55,7 @@ const USB_REQUEST_GET_DESCRIPTOR: u8 = 6;
 const USBSTS_CNR: u32 = 1 << 11;
 /// PORTSC Port Power and state bits safe to preserve on an ordinary write.
 const PORTSC_PP: u32 = 1 << 9;
-const PORTSC_PRESERVE: u32 = (0x1f << 5) | (3 << 14) | (7 << 25);
+const PORTSC_PRESERVE: u32 = PORTSC_PP | (0xf << 5) | (3 << 14) | (7 << 25);
 const PORTSC_CONNECTED: u32 = 1;
 const PORTSC_ENABLED: u32 = 1 << 1;
 const PORTSC_RESET: u32 = 1 << 4;
@@ -271,6 +271,7 @@ struct HubDevice {
     ep0_ring: Option<Ring>,
     output_context: Option<DmaPage>,
     ports: u8,
+    stalled_status: Option<DmaPage>,
 }
 
 /// The protocol of a hub interface in a configuration descriptor (0 a
@@ -1581,6 +1582,7 @@ impl XhciController {
             ep0_ring: self.ep0_ring.take(),
             output_context: self.output_context.take(),
             ports,
+            stalled_status: None,
         };
         for hub_port in 1..=ports {
             let _ = self.hub_request(&mut hub, |c| {
@@ -1867,13 +1869,14 @@ impl XhciController {
 
     /// Handle a root-port connection change, returning the retired input indices.
     #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
-    pub fn poll_hub_hotplug(&mut self) -> bool {
+    fn poll_hub_hotplug(&mut self, input_changed: &mut [bool; MAX_INPUTS]) {
         // Hub hotplug: poll downstream ports of each enumerated hub.
         // This is a best-effort implementation; full hub hotplug requires
         // per-port slot management that mirrors enumerate_hub.
         let mut changed = false;
+        let mut retired_absolute = false;
         for hub_index in 0..self.hubs.len() {
-            if self.hubs[hub_index].is_none() {
+            if self.hubs[hub_index].as_ref().is_none_or(|hub| hub.stalled_status.is_some()) {
                 continue;
             }
             let ports = self.hubs[hub_index].as_ref().unwrap().ports;
@@ -1891,6 +1894,11 @@ impl XhciController {
                             let r = self.control_in(0xa3, USB_REQUEST_GET_STATUS, 0, u16::from(hub_port), &mut sp, 4);
                             let ps = if r.is_ok() { u16::from_le_bytes([sp.bytes()[0], sp.bytes()[1]]) } else { 0 };
                             let ch = if r.is_ok() { u16::from_le_bytes([sp.bytes()[2], sp.bytes()[3]]) } else { 0 };
+                            if r.is_ok() {
+                                sp.release();
+                            } else {
+                                self.hubs[hub_index].as_mut().unwrap().stalled_status = Some(sp);
+                            }
                             (ps, ch)
                         }
                         None => (0u16, 0u16),
@@ -1901,8 +1909,12 @@ impl XhciController {
                     (self.slot_id, self.ep0_ring, self.output_context) = saved;
                     (ps, ch)
                 };
+                if self.hubs[hub_index].as_ref().unwrap().stalled_status.is_some() {
+                    crate::serial::write_line(format_args!("[USB] hub status transfer stalled on port {hub_port}"));
+                    break;
+                }
                 // Clear change bits if any.
-                if change & 0x1f != 0 {
+                if change & 1 != 0 {
                     let hub = self.hubs[hub_index].as_mut().unwrap();
                     let saved = (self.slot_id, self.ep0_ring.take(), self.output_context.take());
                     self.slot_id = hub.slot_id;
@@ -1921,7 +1933,8 @@ impl XhciController {
                 let child_route = hub.route | (u32::from(hub_port) << (4 * u32::from(depth)));
                 let route_mask = (1 << (4 * (u32::from(depth) + 1))) - 1;
                 let has_dev = self.inputs.iter().flatten().any(|d| d.port == root_port && (d.route & route_mask) == child_route)
-                    || self.storage.iter().flatten().any(|d| d.port == root_port && (d.route & route_mask) == child_route);
+                    || self.storage.iter().flatten().any(|d| d.port == root_port && (d.route & route_mask) == child_route)
+                    || self.hubs.iter().flatten().any(|d| d.root_port == root_port && (d.route & route_mask) == child_route);
                 if connected && !has_dev {
                     // Enumerate this downstream port.
                     let (hub_slot_id, hub_speed, hub_tt) = {
@@ -1939,7 +1952,13 @@ impl XhciController {
                     let saved = (saved_slot, saved_ep0, saved_out);
                     let _ = self.control_no_data(0x23, USB_REQUEST_SET_FEATURE, HUB_PORT_POWER, u16::from(hub_port));
                     hold_ticks(1);
-                    if let Ok(Some(ps)) = self.reset_hub_port(hub_port) {
+                    let speed = self.reset_hub_port(hub_port);
+                    // Preserve the parent's control endpoint before attaching a
+                    // child. Child setup uses these same scratch fields.
+                    let hub = self.hubs[hub_index].as_mut().unwrap();
+                    hub.ep0_ring = self.ep0_ring.take();
+                    hub.output_context = self.output_context.take();
+                    if let Ok(Some(ps)) = speed {
                         self.dev_speed = ps;
                         self.dev_route = child_route;
                         self.dev_tt = if hub_speed == 3 && ps < 3 { (hub_slot_id, hub_port) } else { hub_tt };
@@ -1949,15 +1968,20 @@ impl XhciController {
                             self.slot_id = slot;
                             let parent_port = core::mem::replace(&mut self.connected_port, root_port);
                             let mut count = self.inputs.iter().flatten().count();
+                            let occupied = core::array::from_fn::<_, MAX_INPUTS, _>(|i| self.inputs[i].is_some());
+                            let before_storage = self.storage.iter().flatten().count();
+                            let before_hubs = self.hubs.iter().flatten().count();
                             self.attach_current(root_port, depth + 1, &mut count);
+                            let mut added = before_storage != self.storage.iter().flatten().count()
+                                || before_hubs != self.hubs.iter().flatten().count();
+                            for (index, device) in self.inputs.iter().enumerate() {
+                                let attached = !occupied[index] && device.is_some();
+                                input_changed[index] |= attached;
+                                added |= attached;
+                            }
+                            changed |= added;
                             self.connected_port = parent_port;
                         }
-                    }
-                    // Restore.
-                    {
-                        let hub = self.hubs[hub_index].as_mut().unwrap();
-                        hub.ep0_ring = self.ep0_ring.take();
-                        hub.output_context = self.output_context.take();
                     }
                     self.dev_speed = 0;
                     self.dev_route = 0;
@@ -1965,37 +1989,59 @@ impl XhciController {
                     self.slot_id = saved.0;
                     self.ep0_ring = saved.1;
                     self.output_context = saved.2;
-                    changed = true;
                 } else if !connected && has_dev && change & 1 != 0 {
                     // Retire devices with matching route.
-                    let mut retire: [Option<u8>; 4] = [None; 4];
-                    let mut rc = 0;
-                    for d in self.inputs.iter().flatten() {
-                        if d.port == root_port && (d.route & route_mask) == child_route && rc < 4 {
-                            retire[rc] = Some(d.slot_id); rc += 1;
+                    for (index, input_changed) in input_changed.iter_mut().enumerate() {
+                        if !self.inputs[index].as_ref().is_some_and(|device| {
+                            device.port == root_port && (device.route & route_mask) == child_route
+                        }) {
+                            continue;
                         }
-                    }
-                    for sid in retire.iter().flatten().copied() { let _ = self.disable_slot(sid); }
-                    for slot in self.inputs.iter_mut() {
-                        if let Some(d) = slot.as_ref() {
-                            if d.port == root_port && (d.route & route_mask) == child_route {
-                                let d = slot.take().unwrap();
-                                d.ring.release(); d.buffer.release();
-                                if let Some(p) = d._output_context { p.release(); }
-                                if let Some(r) = d._ep0_ring { r.release(); }
-                                changed = true;
-                            }
+                        let device = self.inputs[index].take().unwrap();
+                        *input_changed = true;
+                        retired_absolute |= is_absolute_pointer(device.layout);
+                        changed = true;
+                        // A failed Disable Slot leaves the old DMA pages reserved.
+                        if self.disable_slot(device.slot_id).is_ok() {
+                            device.ring.release();
+                            device.buffer.release();
+                            if let Some(page) = device._output_context { page.release(); }
+                            if let Some(ring) = device._ep0_ring { ring.release(); }
                         }
                     }
                     changed |= self.retire_storage(|d| d.port == root_port && (d.route & route_mask) == child_route);
+                    for index in (0..self.hubs.len()).rev() {
+                        if !self.hubs[index].as_ref().is_some_and(|d| {
+                            d.root_port == root_port && (d.route & route_mask) == child_route
+                        }) {
+                            continue;
+                        }
+                        let device = self.hubs[index].take().unwrap();
+                        changed = true;
+                        if self.disable_slot(device.slot_id).is_ok() {
+                            if let Some(page) = device.output_context { page.release(); }
+                            if let Some(ring) = device.ep0_ring { ring.release(); }
+                            if let Some(page) = device.stalled_status { page.release(); }
+                        }
+                    }
                 }
             }
         }
+        if retired_absolute && !self.inputs.iter().flatten().any(|d| is_absolute_pointer(d.layout)) {
+            let _ = crate::woven_input::retire_absolute_pointer_source();
+        }
+        let mut retained = 0;
+        for index in 0..self.stashed_len {
+            if !input_changed[self.stashed[index].1] {
+                self.stashed[retained] = self.stashed[index];
+                retained += 1;
+            }
+        }
+        self.stashed_len = retained;
         if changed {
             USB_HOTPLUG_GENERATION.fetch_add(1, Ordering::Relaxed);
             crate::serial::write_line(format_args!("[USB] hub hotplug change"));
         }
-        changed
     }
 
     #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
@@ -2006,20 +2052,21 @@ impl XhciController {
     ) -> [bool; MAX_INPUTS] {
         const CONNECT_STATUS_CHANGE: u32 = 1 << 17;
         const CHANGE_BITS: u32 = 0x7f << 17;
-        const PRESERVED_BITS: u32 = (1 << 9) | (3 << 14) | (7 << 25);
-
         let mut removed = [false; MAX_INPUTS];
         let portsc = self.op_base + 0x400 + (u64::from(port - 1) * 0x10);
         let Ok(status) = mmio_read32(portsc) else {
             return removed;
         };
         // In particular, do not write back PED (write-one-to-disable).
-        let _ = mmio_write32(portsc, status & (PRESERVED_BITS | CHANGE_BITS));
+        let _ = mmio_write32(portsc, status & (PORTSC_PRESERVE | CHANGE_BITS));
         if status & CONNECT_STATUS_CHANGE == 0 {
             return removed;
         }
 
-        if status & 1 == 0 {
+        let connected = status & PORTSC_CONNECTED != 0;
+        // A quick unplug/replug may leave CSC set with CCS already high.
+        // A disabled port cannot still serve the slot from the old attachment.
+        if !connected || status & PORTSC_ENABLED == 0 {
             let mut lost_absolute = false;
             for (index, was_removed) in removed.iter_mut().enumerate() {
                 if self.inputs[index]
@@ -2068,13 +2115,18 @@ impl XhciController {
                     if let Some(ring) = hub.ep0_ring {
                         ring.release();
                     }
+                    if let Some(page) = hub.stalled_status {
+                        page.release();
+                    }
                 }
             }
             if storage_removed || removed.iter().any(|&removed| removed) {
                 USB_HOTPLUG_GENERATION.fetch_add(1, Ordering::Release);
                 crate::serial::write_line(format_args!("[USB] disconnected on port {port}"));
             }
-            return removed;
+            if !connected {
+                return removed;
+            }
         }
 
         let already = self.inputs.iter().flatten().any(|d| d.port == port)
@@ -3016,6 +3068,7 @@ fn input_worker() -> ! {
                 .map(crate::hid::Decoder::new);
         }
     }
+    let mut hub_poll_deadline = crate::timer::ticks();
     loop {
         if INPUT_STOP.load(Ordering::Acquire) != 0 {
             INPUT_TASK.store(0, Ordering::Release);
@@ -3025,8 +3078,14 @@ fn input_worker() -> ! {
         #[cfg(not(feature = "qemu-test"))]
         let generation = usb_hotplug_generation();
         let mut reports = [(HidKind::Other, 0usize, [0u8; MAX_REPORT]); REPORTS_PER_PASS];
-        let count = CONTROLLER.lock().as_mut().map_or(0, |controller| {
+        let now = crate::timer::ticks();
+        let (count, has_hubs) = CONTROLLER.lock().as_mut().map_or((0, false), |controller| {
             let mut changed = [false; MAX_INPUTS];
+            let has_hubs = controller.hubs.iter().any(Option::is_some);
+            if has_hubs && now >= hub_poll_deadline {
+                controller.poll_hub_hotplug(&mut changed);
+                hub_poll_deadline = now.saturating_add(50);
+            }
             let count = controller.service_inputs(&mut reports, &mut changed);
             for (index, changed) in changed.into_iter().enumerate() {
                 if changed {
@@ -3038,15 +3097,9 @@ fn input_worker() -> ! {
                         .map(crate::hid::Decoder::new);
                 }
             }
-            count
+            (count, has_hubs || controller.hubs.iter().any(Option::is_some))
         });
         INPUT_PASSES.fetch_add(1, Ordering::Relaxed);
-        // Periodically poll hub downstream ports for guest-visible hotplug.
-        static HUB_POLL_COUNTER: AtomicU32 = AtomicU32::new(0);
-        let counter = HUB_POLL_COUNTER.fetch_add(1, Ordering::Relaxed);
-        if counter.is_multiple_of(50) {
-            let _ = CONTROLLER.lock().as_mut().map(|c| c.poll_hub_hotplug());
-        }
         #[cfg(not(feature = "qemu-test"))]
         if usb_hotplug_generation() != generation {
             crate::storage::notify_usb_mounts();
@@ -3086,7 +3139,11 @@ fn input_worker() -> ! {
         }
         // A full pass may have left events behind; drain again first.
         if count < REPORTS_PER_PASS {
-            crate::task::wait_for_event();
+            if has_hubs {
+                crate::task::wait_for_event_until(hub_poll_deadline);
+            } else {
+                crate::task::wait_for_event();
+            }
         }
     }
 }

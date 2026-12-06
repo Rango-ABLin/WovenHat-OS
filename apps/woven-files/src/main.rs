@@ -5,9 +5,8 @@ use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use libwoven::icons::KitIcon;
-use libwoven::layout::Frame;
-use libwoven::ui::{Button, TextField, Theme};
-use libwoven::{rgb, Args, Canvas, GraphicsSurface, InputEvent, Key};
+use libwoven::ui::Theme;
+use libwoven::{rgb, Args, Canvas, GraphicsSurface};
 
 #[panic_handler]
 fn panic(_: &PanicInfo) -> ! {
@@ -73,6 +72,15 @@ fn fail(code: u64) -> ! {
 // ---- Tab state ----
 const SIDEBAR_WIDTH: i32 = 190;
 const CONTENT_TOP: i32 = 88;
+const TOOLBAR_Y: i32 = 58;
+const REFRESH_X: i32 = 620;
+const TOOLBAR_BUTTON_WIDTH: i32 = 64;
+const TOOLBAR_BUTTON_HEIGHT: i32 = 22;
+
+fn refresh_hit(x: i32, y: i32) -> bool {
+    (REFRESH_X..REFRESH_X + TOOLBAR_BUTTON_WIDTH).contains(&x)
+        && (TOOLBAR_Y + 3..TOOLBAR_Y + 3 + TOOLBAR_BUTTON_HEIGHT).contains(&y)
+}
 const QUICK_LINK_TOP: i32 = CONTENT_TOP + 26;
 const QUICK_LINK_STRIDE: i32 = 22;
 const PLACES_TOP: i32 = QUICK_LINK_TOP + 5 * QUICK_LINK_STRIDE + 24;
@@ -92,6 +100,7 @@ struct Tab {
     filter: [u8; 64],
     filter_len: usize,
     entry_count: usize,
+    refresh_count: u64,
     sort_mode: u8,
     view_mode: u8,
     history: [[u8; MAX_PATH]; 16],
@@ -113,7 +122,7 @@ impl Tab {
             path: [0; MAX_PATH], length: 0, first: 0, selected: 0,
             selected_is_dir: false, selected_name: [0; MAX_NAME], selected_name_len: 0,
             preview: [0; MAX_PREVIEW], preview_len: 0, filter: [0; 64], filter_len: 0,
-            entry_count: 0, sort_mode: 0, view_mode: 0,
+            entry_count: 0, refresh_count: 0, sort_mode: 0, view_mode: 0,
             history: [[0; MAX_PATH]; 16], history_len: [0; 16], history_pos: 0, history_count: 0,
         }
     }
@@ -175,6 +184,14 @@ impl Tab {
         let mut name = [0u8; 255]; let mut count = 0usize; let mut index = 0usize;
         while libwoven::read_dir(self.location(), index, &mut name).is_ok() { count += 1; index += 1; }
         self.entry_count = count;
+    }
+    fn refresh(&mut self) {
+        self.first = 0;
+        self.selected = usize::MAX;
+        self.selected_name_len = 0;
+        self.preview_len = 0;
+        self.count_entries();
+        self.refresh_count = self.refresh_count.saturating_add(1);
     }
     fn read_preview(&mut self, path: &str) -> bool {
         self.preview_len = 0;
@@ -533,15 +550,15 @@ fn draw_wex(canvas: &mut Canvas<'_>, size: (i32, i32), pointer: Option<(u16, u16
     canvas.draw_text_system(ntx + 8, tab_y + 8, "+", TEXT);
 
     // Toolbar
-    let toolbar_y = 58;
+    let toolbar_y = TOOLBAR_Y;
     canvas.fill_rect(0, toolbar_y, w as usize, 30, TOOLBAR_BG);
     canvas.fill_rect(0, toolbar_y + 29, w as usize, 1, BORDER);
     let btn_y = toolbar_y + 3;
-    let btn_h = 22usize;
-    let buttons = [("New", 8i32), ("Delete", 76), ("Rename", 144), ("Copy", 212), ("Move", 280), ("Trash", 348), ("Up", 416), ("Back", 484), ("Fwd", 552), ("Refresh", 620), ("Grid", 688), ("Sort", 756)];
+    let btn_h = TOOLBAR_BUTTON_HEIGHT as usize;
+    let buttons = [("New", 8i32), ("Delete", 76), ("Rename", 144), ("Copy", 212), ("Move", 280), ("Trash", 348), ("Up", 416), ("Back", 484), ("Fwd", 552), ("Refresh", REFRESH_X), ("Grid", 688), ("Sort", 756)];
     for (label, x) in &buttons {
-        canvas.fill_rect(*x, btn_y, 64, btn_h, HOVER_COLOR);
-        stroke_rect(canvas, *x, btn_y, 64, btn_h, BORDER);
+        canvas.fill_rect(*x, btn_y, TOOLBAR_BUTTON_WIDTH as usize, btn_h, HOVER_COLOR);
+        stroke_rect(canvas, *x, btn_y, TOOLBAR_BUTTON_WIDTH as usize, btn_h, BORDER);
         canvas.draw_text_system(*x + 4, btn_y + 6, label, TEXT);
     }
 
@@ -711,6 +728,11 @@ fn draw_wex(canvas: &mut Canvas<'_>, size: (i32, i32), pointer: Option<(u16, u16
     let mut buf = [0u8; 16];
     let count_str = libwoven::format_u64(tab.entry_count as u64, &mut buf);
     canvas.draw_text_system(w - 210, status_y + 10, core::str::from_utf8(count_str).unwrap_or("?"), TEXT);
+    if tab.refresh_count > 0 {
+        canvas.draw_text_system(w - 155, status_y + 10, "Refresh:", TEXT_DIM);
+        let refreshes = libwoven::format_u64(tab.refresh_count, &mut buf);
+        canvas.draw_text_system(w - 70, status_y + 10, core::str::from_utf8(refreshes).unwrap_or("?"), TEXT);
+    }
     canvas.draw_text_system(w / 2 - 80, status_y + 10, tab.location(), TEXT_DIM);
 
     // Preview pane
@@ -935,6 +957,7 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
     let _ = libwoven::print("WEX: window opened\n");
 
     let mut message = [0u8; 64];
+    let mut refresh_pressed = false;
     loop {
         match libwoven::wait_any(libwoven::wait::MESSAGE, None) {
             Ok(_) => {}
@@ -945,6 +968,9 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
             if message.get(..length.min(4)) == Some(&b"WCLS"[..]) { break; }
             if message.get(..length) == Some(&b"WCAN"[..]) {
                 pointer_pressed = false;
+                if core::mem::take(&mut refresh_pressed) {
+                    let _ = libwoven::print("WovenFiles: pointer cancelled\n");
+                }
                 let _ = render_wex!(&window, &mut scratch, pointer, pointer_pressed, status, &tabs[active_tab], tab_count, active_tab, tab_names, dual_pane, filter, filter_len);
                 continue;
             }
@@ -968,6 +994,10 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                 let tab = &mut tabs[active_tab];
                 match (code, ascii) {
                     (key::ASCII, Some(b'b' | b'B')) => tab.open("/usb"),
+                    (key::ENTER, _) if tab.selected_name_len == 0 => {
+                        tab.refresh();
+                        let _ = libwoven::print("WovenFiles: keyboard refreshed\n");
+                    }
                     (key::ENTER, _) => tab.activate(),
                     (key::TAB, _) if tab.entry_count > 0 => {
                         let index = if tab.selected >= tab.entry_count - 1 { 0 } else { tab.selected + 1 };
@@ -1011,7 +1041,10 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                         b'd' | b'D' => delete_selected(&mut tabs[active_tab], &mut status),
                         b'c' | b'C' => copy_selected(&mut tabs[active_tab], &mut status),
                         b'm' | b'M' => move_selected(&mut tabs[active_tab], &mut status),
-                        b't' | b'r' | b'T' | b'R' => { tabs[active_tab].count_entries(); }
+                        b't' | b'r' | b'T' | b'R' => {
+                            tabs[active_tab].refresh();
+                            let _ = libwoven::print("WovenFiles: keyboard refreshed\n");
+                        }
                         b'w' | b'W' => { if tab_count > 1 { tab_count -= 1; if active_tab >= tab_count { active_tab = tab_count - 1; } } }
                         b'p' | b'P' => { dual_pane = !dual_pane; }
                         b'v' | b'V' => { tabs[active_tab].view_mode = if tabs[active_tab].view_mode == 0 { 1 } else { 0 }; }
@@ -1032,7 +1065,15 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                 pointer = Some((x, y));
                 pointer_pressed = message[5] == 1;
                 let (x, y) = (i32::from(x), i32::from(y));
+                if !pointer_pressed && core::mem::take(&mut refresh_pressed) && refresh_hit(x, y) {
+                    tabs[active_tab].refresh();
+                    let _ = libwoven::print("WovenFiles: pointer refreshed\n");
+                }
                 if pointer_pressed {
+                    refresh_pressed = refresh_hit(x, y);
+                    if refresh_pressed {
+                        let _ = libwoven::print("WovenFiles: refresh pressed\n");
+                    }
                     let tab = &mut tabs[active_tab];
                     if (8..SIDEBAR_WIDTH - 8).contains(&x) {
                         let target = [

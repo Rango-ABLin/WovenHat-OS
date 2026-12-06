@@ -609,12 +609,11 @@ def main():
                                                  'hold-time': 40})
                             time.sleep(0.15)
 
-                        def click():
-                            for down in (True, False):
-                                execute('input-send-event', {'events': [
-                                    {'type': 'btn', 'data': {'button': 'left', 'down': down}},
-                                ]})
-                                time.sleep(0.2)
+                        def left_button(down):
+                            execute('input-send-event', {'events': [
+                                {'type': 'btn', 'data': {'button': 'left', 'down': down}},
+                            ]})
+                            time.sleep(0.2)
 
                         def click_at(x, y):
                             execute('input-send-event', {'events': [
@@ -624,7 +623,8 @@ def main():
                                  'value': round(y * 32767 / (frame_height - 1))}},
                             ]})
                             time.sleep(0.35)
-                            click()
+                            left_button(True)
+                            left_button(False)
 
                         def preview_marker(payload):
                             checksum = 0x811c9dc5
@@ -639,6 +639,23 @@ def main():
                             time.sleep(0.35)
                         wait_usb_marker('woven-shell: window opened: WovenHat Explorer')
                         time.sleep(1)
+                        refresh_marker = 'WovenFiles: pointer refreshed'
+                        click_at(692, 122)
+                        wait_usb_marker(refresh_marker)
+                        pressed_marker = 'WovenFiles: refresh pressed'
+                        presses = serial.read_text(errors='replace').count(pressed_marker)
+                        left_button(True)
+                        wait_usb_marker(pressed_marker, presses)
+                        keypress('f3')
+                        wait_usb_marker('WovenFiles: pointer cancelled')
+                        left_button(False)
+                        for _ in range(3):
+                            keypress('f3')
+                        wait_usb_marker('woven-shell: workspace 1')
+                        keypress('r')
+                        wait_usb_marker('WovenFiles: keyboard refreshed')
+                        if serial.read_text(errors='replace').count(refresh_marker) != 1:
+                            raise RuntimeError(f'Cancelled Refresh changed the directory; evidence: {out}')
                         # The first window starts at (40, 40). The sidebar link
                         # is at client y=136, and directory rows start at y=114.
                         rendered_text = []

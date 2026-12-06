@@ -12619,3 +12619,10 @@ NTFS read-only preview and detach passed in QEMU on 1/2/4 CPUs. FAT32 regression
 
 ## Codex - NTFS compressed files
 Adding read-only LZNT1 compression-unit decoding and preserving fail-closed handling for encrypted streams.
+
+## Codex - G0 acceptance rerun at ec20ebd1
+Reserving the QEMU lane for the desktop, pointer reconnect and GPU recovery matrices.
+G0 rerun complete. Reconnect and injected recovery passed on 1/2/4 CPUs; desktop matrix failed. Evidence recorded in stage-status. QEMU lane released.
+
+## Codex - G0 failure remediation
+Restoring Explorer Refresh and qualifying the current UI. Reserving QEMU lane.
