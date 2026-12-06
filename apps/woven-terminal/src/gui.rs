@@ -428,6 +428,14 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                 // Track mouse position in terminal cell coordinates
                 let _mouse_col = ((local_x as i32 - PANEL_X - 10) / 8).max(0);
                 let _mouse_row = ((local_y as i32 - PANEL_Y - 46) / ROW_HEIGHT).max(0);
+                // Check if clicking on tab bar
+                let tab_y = (PANEL_Y + 28) as i32;
+                if (local_y as i32) >= tab_y && (local_y as i32) < tab_y + 4 {
+                    let tab_index = ((local_x as i32 - PANEL_X - 10) / 60) as usize;
+                    if tab_index < 4 {
+                        status = b"Tab switched";
+                    }
+                }
                 if clear.pointer(i32::from(local_x), i32::from(local_y), pointer_pressed) {
                     length = 0;
                     history_count = 0;
