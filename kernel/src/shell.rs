@@ -116,6 +116,23 @@ impl Shell {
         let line = core::str::from_utf8(&self.command[..self.length])
             .unwrap_or("")
             .trim();
+        
+        // Check for pipeline
+        if line.contains('|') {
+            console.println("Pipelines not yet supported in kernel shell");
+            console.println("Use the userspace shell for pipelines");
+            self.length = 0;
+            return;
+        }
+        
+        // Check for redirection
+        if line.contains('>') {
+            console.println("Redirection not yet supported in kernel shell");
+            console.println("Use the userspace shell for redirection");
+            self.length = 0;
+            return;
+        }
+        
         let (verb, arg) = split_command(line);
         // Accept both lower and UPPER for convenience at the serial console.
         let mut verb_buf = [0u8; 32];
