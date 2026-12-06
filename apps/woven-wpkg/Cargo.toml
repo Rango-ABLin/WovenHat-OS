@@ -1,0 +1,13 @@
+[package]
+name = "woven-wpkg"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+libwoven = { path = "../../libwoven" }
+
+[[bin]]
+name = "wovenhat-wpkg"
+path = "src/main.rs"
+
+[workspace]
