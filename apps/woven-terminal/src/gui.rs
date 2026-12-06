@@ -48,6 +48,8 @@ fn stroke_rect(canvas: &mut Canvas<'_>, x: i32, y: i32, width: usize, height: us
 const MAX_INPUT: usize = 48;
 const MAX_ROWS: usize = 100;
 const ROW_HEIGHT: i32 = 14;
+const CHAR_WIDTH: i32 = 8;
+const MOUSE_REPORTING: bool = false;
 const SCROLLBACK_LINES: usize = 8; // Lines visible at once
 const TAB_HEIGHT: i32 = 24;
 const MAX_TABS: usize = 4;
@@ -319,6 +321,8 @@ pub fn run(shell: Option<&[u8]>) -> ! {
     let mut status: &[u8] = b"Ready for a bounded command preview";
     let mut pointer = None;
     let mut pointer_pressed = false;
+    let mut mouse_col = 0i32;
+    let mut mouse_row = 0i32;
     loop {
         if libwoven::wait_any(libwoven::wait::MESSAGE, None).is_err() {
             fail(6)
@@ -413,6 +417,9 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                 let local_y = u16::from_le_bytes([message[8], message[9]]);
                 pointer_pressed = message[5] != 0;
                 pointer = Some((local_x, local_y));
+                // Track mouse position in terminal cell coordinates
+                let _mouse_col = ((local_x as i32 - PANEL_X - 10) / 8).max(0);
+                let _mouse_row = ((local_y as i32 - PANEL_Y - 46) / ROW_HEIGHT).max(0);
                 if clear.pointer(i32::from(local_x), i32::from(local_y), pointer_pressed) {
                     length = 0;
                     history_count = 0;
