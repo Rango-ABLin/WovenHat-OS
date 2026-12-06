@@ -1,4 +1,9 @@
-## OpenCode - G1.0 docs-only discovery/G0 verification (2026-12-06) - DONE (BOUNDED, NO CODE)
+## OpenCode - G1 gate definition (docs-only, 2026-12-06) - BLOCKED
+
+Added `docs/graphics/G1-gate-definition.md` defining a bounded G1 docs/contracts
+slice (architecture/ABI/security inventory only). Status remains BLOCKED / NOT
+ACCEPTED because stage-status G0 rerun does not qualify G0 or G1 entry and G1 is
+not an authorized roadmap gate. No code/ABI/harness changes. No QEMU chain.## OpenCode - G1.0 docs-only discovery/G0 verification (2026-12-06) - DONE (BOUNDED, NO CODE)
 
 Performed bounded repository discovery + G0 evidence verification only (no source,
 ABI, boot, harness, or QEMU/native run). Confirmed G0 rerun at `ec20ebd1` does
@@ -12635,4 +12640,3 @@ G0 rerun complete. Reconnect and injected recovery passed on 1/2/4 CPUs; desktop
 
 ## Codex - G0 failure remediation
 Restoring Explorer Refresh and qualifying the current UI. Reserving QEMU lane.
-

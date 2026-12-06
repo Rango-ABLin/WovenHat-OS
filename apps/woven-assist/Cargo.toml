@@ -1,0 +1,13 @@
+[package]
+name = "woven-assist"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+libwoven = { path = "../../libwoven" }
+
+[[bin]]
+name = "wovenhat-assist"
+path = "src/main.rs"
+
+[workspace]
