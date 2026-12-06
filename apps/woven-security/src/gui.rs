@@ -1,8 +1,8 @@
 use libwoven::ui::Theme;
 use libwoven::{rgb, Canvas, GraphicsSurface};
 
-const WIDTH: u32 = 360;
-const HEIGHT: u32 = 200;
+const WIDTH: u32 = 640;
+const HEIGHT: u32 = 480;
 const BACKGROUND: u32 = rgb(14, 18, 30);
 const POINTER_MARKER: u32 = rgb(255, 80, 80);
 const THEME: Theme = Theme::DARK;
@@ -15,8 +15,8 @@ const PANEL_Y: i32 = 12;
 const PANEL_WIDTH: usize = 336;
 const PANEL_HEIGHT: usize = 176;
 const MAX_EVENTS: u64 = 16;
-const MAX_SURFACE_WIDTH: usize = 480;
-const MAX_SURFACE_HEIGHT: usize = 320;
+const MAX_SURFACE_WIDTH: usize = 1280;
+const MAX_SURFACE_HEIGHT: usize = 800;
 const MAX_ADMIN_ROWS: usize = 16;
 const MODE_AUTH_NAME: u8 = 1;
 const MODE_AUTH_PIN: u8 = 2;

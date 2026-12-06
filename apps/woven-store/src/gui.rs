@@ -2,8 +2,8 @@ use libwoven::layout::Frame;
 use libwoven::ui::{Button, Label, TextField, Theme};
 use libwoven::{Canvas, GraphicsSurface, InputEvent, Key, rgb};
 
-const WIDTH: u32 = 360;
-const HEIGHT: u32 = 220;
+const WIDTH: u32 = 640;
+const HEIGHT: u32 = 480;
 const BACKGROUND: u32 = rgb(14, 18, 30);
 const POINTER_MARKER: u32 = rgb(255, 80, 80);
 const THEME: Theme = Theme::DARK;
@@ -22,8 +22,8 @@ const ACTION_Y: i32 = 190;
 const ACTION_WIDTH: usize = 74;
 const MAX_PATH: usize = 240;
 const MAX_ENTRIES: usize = 128;
-const MAX_SURFACE_WIDTH: usize = 480;
-const MAX_SURFACE_HEIGHT: usize = 320;
+const MAX_SURFACE_WIDTH: usize = 1280;
+const MAX_SURFACE_HEIGHT: usize = 800;
 
 struct PixelBuffer(core::cell::UnsafeCell<[u32; MAX_SURFACE_WIDTH * MAX_SURFACE_HEIGHT]>);
 

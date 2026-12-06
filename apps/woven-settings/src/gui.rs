@@ -27,8 +27,8 @@ impl ThemeMode {
     }
 }
 
-const WIDTH: u32 = 360;
-const HEIGHT: u32 = 240;
+const WIDTH: u32 = 640;
+const HEIGHT: u32 = 480;
 const BACKGROUND: u32 = rgb(14, 18, 30);
 const POINTER_MARKER: u32 = rgb(255, 80, 80);
 const BUTTON_X: i32 = 250;
@@ -40,8 +40,8 @@ const PANEL_Y: i32 = 12;
 const PANEL_WIDTH: usize = 336;
 const PANEL_HEIGHT: usize = 216;
 // Keep the static render target below the current Ring-3 image/stack window.
-const MAX_SURFACE_WIDTH: usize = 480;
-const MAX_SURFACE_HEIGHT: usize = 320;
+const MAX_SURFACE_WIDTH: usize = 1280;
+const MAX_SURFACE_HEIGHT: usize = 800;
 const SETTINGS_PATH: &str = "/etc/wovenhat/settings.json";
 const SETTINGS_SOURCE_PATH: &str = "/mnt/etc/wovenhat/settings.json";
 
