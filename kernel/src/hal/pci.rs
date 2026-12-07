@@ -3132,8 +3132,8 @@ pub fn get_vram_recommendation(info: &GraphicsDeviceInfo) -> u32 {
 /// Print graphics device summary (returns string reference)
 /// \returns string with graphics device information
 pub fn print_graphics_device_summary() -> &'static str {
-    let devices = enumerate_graphics_devices();
-    if let ([_, 0]) = devices {
+    let _devices = enumerate_graphics_devices();
+    let (_devices, count) = enumerate_graphics_devices(); if count == 0 {
         return "No graphics devices detected";
     }
     "Graphics device summary printed"

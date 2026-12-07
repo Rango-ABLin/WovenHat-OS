@@ -2338,7 +2338,7 @@ impl Desktop {
             canvas.draw_text_system(
                 search.x,
                 grid_top + 28,
-                "Try searching files with a longer query, or type '>' for commands",
+                "Try '>files <query>' for file search, or type '>' for commands",
                 theme_muted(),
             );
         }
