@@ -75,6 +75,30 @@ hardware, native GPU/panel timing evidence, and external sign-off remain open.
 Do not claim G0/G1 fully closed without those.
 
 Remaining (external/hardware):
+## Dynamic graphics driver registration from userspace/modules (2026-12-07)
+
+Bounded G1 increment: dynamic descriptor registration from userspace processes/modules.
+- New syscalls: GraphicsDriverRegister (163), GraphicsDeviceRegister (164), 
+  GraphicsDriverUnregister (165), GraphicsDeviceUnregister (166), GraphicsDriverBind (167).
+- All mutating operations require DisplayIo capability.
+- Fixed-capacity in-kernel registry: MAX_DRIVERS=16, MAX_DEVICES=16, MAX_NAME=32.
+- Driver/device records carry owner_pid (0=kernel builtin) and optional module_handle 
+  (runtime module tag, validated via dynamic-module liveness).
+- register_driver_userspace/register_device_userspace APIs with validation (name, kind, 
+  duplicates, ownership, busy/active checks).
+- release_owner(pid) cleanup on process exit; release_runtime_module(pid, module_handle) 
+  for module cleanup.
+- libwoven wrappers and wh graphics CLI commands (register-driver, register-device, bind, 
+  unregister-driver, unregister-device).
+- Build/checks passed: cargo check/clippy/kernel, cargo test/libwoven graphics_status_tests, 
+  cargo check/apps/woven-wh.
+- No QEMU runtime acceptance run for new syscalls yet (only build/layout checks).
+- Unrelated dirty files left untouched (apps/woven-terminal/*, scripts/, apps/woven-wmux/, 
+  apps/woven-doctor/).
+
+This work extends the bounded G1 graphics-status slice previously implemented and does not
+claim full G0/G1 closure. External G0 blockers remain open (physical same-port mouse recovery, 
+native GPU/panel timing, independent security review, HSM signing custody/external sign-off).
 - Physical same-port mouse recovery on real hardware
 - Native GPU/panel timing / physical presentation evidence
 - Independent security review (needs external reviewer)

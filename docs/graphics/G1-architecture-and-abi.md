@@ -47,6 +47,46 @@ The generic graphics failure result is `u64::MAX`. Invalid or stale handles, mis
 
 ## Limits, teardown and G2 prerequisites
 
+## Dynamic driver registration from userspace/modules (G1 bounded increment, 2026-12-07)
+
+New sysccles (all DisplayIo-gated for mutating operations; read-only snapshots capability-free):
+
+| Number | Call | Arguments and result |
+|---|---|---|
+| 163 | GraphicsDriverRegister | `name_ptr, name_len, packed(kind:u16|reserved:u16|caps:u32), module_handle_or_0 -> driver_id or ERROR` |
+| 164 | GraphicsDeviceRegister | `name_ptr, name_len, packed(kind:u16|reserved:u16|width:u16|height:u16) -> device_id or ERROR` |
+| 165 | GraphicsDriverUnregister | `driver_id -> 0 or ERROR` |
+| 166 | GraphicsDeviceUnregister | `device_id -> 0 or ERROR` |
+| 167 | GraphicsDriverBind | `driver_id, device_id -> 0 or ERROR` |
+
+Ownership and authority model:
+
+- All mutating registration operations require the `DisplayIo` capability (same authority boundary as display operations).
+- Driver records carry `owner_pid` (`0 = kernel builtin`, otherwise userspace PID) and optional `module_handle` (runtime module tag, validated against the dynamic-module liveness check for current process).
+- Device records similarly carry `owner_pid` and `driver_id` linking to an registered driver.
+- `release_owner(pid)` on process exit drops all userspace-owned drivers/devices and cleans dangling bindings.
+- `release_runtime_module(owner_pid, module_handle)` removes all drivers/devices whose `module_handle` matches, for module cleanup.
+
+Registry limits (fixed-capacity, no allocation in query paths):
+
+- `MAX_DRIVERS = 16`, `MAX_DEVICES = 16`, `MAX_NAME = 32`.
+- Driver/kind space: `DriverKind::Framebuffer=1`, `VirtioGpu2d=2`, `SoftwareRenderer=3`, `Userspace=100`.
+- Device/kind space: `DeviceKind::Framebuffer=1`, `VirtioGpuPci=2`, `SoftwareHeadless=3`, `Userspace=100`.
+- Registration validates: non-empty name (≤32 printable ASCII bytes), unique name per-owner, kind within allowed set, no binding to Active device, owner match for unregistration.
+
+Security and resource-limit inventory:
+
+- No DMA/MMIO/ioctl/device-node exposure in the registration ABI; records are pure metadata with bounded fixed-size arrays.
+- Invalid-name rejection (empty/interior-NUL), kind rejection, name-exists rejection, no-space rejection, not-found, not-owner, busy/active protection.
+- Module-handle liveness validated via `dynamic_module_live_current(index, generation)`; stale/foreign module handles rejected.
+- Process-exit cleanup wired through `release_owner(pid)` in task.rs runtime-unwind path.
+
+G2 prerequisites note:
+
+- Before G2, dynamic driver registration must be reviewed for DMA/GPU VM interaction paths if backend enablement is added.
+- Module-handle validation integrity must be preserved across generation wrap and process migration.
+- Independent review and signing-key custody for any third-party driver modules remains a G0/G1 external blocker.
+- Track any new capability or authority requirements in the release qualification record.
 - The registry admits 16 surfaces system-wide and four per owner. Dimensions are capped at 2560×1200. Each owner has room for two maximum-size surfaces in its pixel budget, and the system budget is four times that allowance. Allocation may fail below these ceilings.
 - The 64-bit surface token carries an 8-bit slot, 24-bit generation and 32-bit owner field. Free and reuse advance the generation. The field widths are finite, so compatibility and lifetime review should cover generation wrap before extending this scheme to longer-lived or cross-device resources.
 - [Process teardown](../../kernel/src/task.rs) releases owned surfaces. The compositor lease is released on process exit. Shared access depends on the live slot and its current grant. A handle copied into another process confers only the access explicitly granted by the registry.

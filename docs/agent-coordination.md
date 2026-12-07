@@ -12711,3 +12711,23 @@ Implemented a small compatibility-preserving G1 slice (not full G1): read-only G
 Codex is implementing remaining Terminal shell and desktop gaps in the Terminal app.
 
 Codex reserved the QEMU lane for the Terminal shell update. Evidence: D:/WovenHat-OS-output/terminal-shell-20261207-100659.
+\## OpenCode - Dynamic graphics driver registration from userspace/modules (2026-12-07) - BOUNDED G1 INCREMENT
+
+Completed the bounded G1 increment for dynamic graphics driver registration from userspace/modules.
+- Extended kernel graphics_devices.rs registry with owner-tracked driver/device records, module_handle support,
+  register/unregister/bind APIs with validation.
+- Added new DisplayIo-gated syscalls: GraphicsDriverRegister (163), GraphicsDeviceRegister (164), 
+  GraphicsDriverUnregister (165), GraphicsDeviceUnregister (166), GraphicsDriverBind (167).
+- Updated libwoven/src/lib.rs with syscall IDs, GraphicsDriverRegisterRequest struct, and wrappers:
+  graphics_driver_register/, graphics_driver_register_module/, graphics_device_register/, 
+  graphics_driver_bind/, graphics_driver_unregister/, graphics_device_unregister().
+- Updated apps/woven-wh/src/main.rs with wh graphics CLI commands: register-driver, register-device, 
+  bind, unregister-driver, unregister-device.
+- Verified checks: cargo check/clippy kernel (stage10-6-test, stage10-5-test, stage20-14-test), 
+  cargo test libwoven graphics_status_tests (2 passed), cargo check apps/woven-wh.
+- Stage status and coordination records carry forward the deferred qualification work.
+- No QEMU runtime acceptance run for the new syscalls yet (only build/layout checks).
+- Full G1.0-G1.18 remains unimplemented/unqualified; external G0 blockers remain open.
+
+This entry records a bounded G1 increment completed under in-session user authorization. It does not
+claim full G0/G1 closure and carries forward the deferred acceptance requirements.

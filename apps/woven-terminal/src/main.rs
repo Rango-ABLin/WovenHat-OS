@@ -19,6 +19,16 @@ const MAX_CAT_CHUNKS: usize = 16;
 
 fn main(args: Args) -> ! {
     if args.get(1) == Some(b"--gui") {
+        // check for --cwd
+        let mut cwd: Option<&[u8]> = None;
+        let mut i = 2usize;
+        while i < 8 {
+            if args.get(i) == Some(b"--cwd") { cwd = args.get(i + 1); i += 2; continue; }
+            i += 1;
+        }
+        if let Some(c) = cwd {
+            if let Ok(p) = core::str::from_utf8(c) { let _ = libwoven::chdir(p); }
+        }
         gui::run(args.get(2));
     }
     if args.get(1) == Some(b"--interactive") {

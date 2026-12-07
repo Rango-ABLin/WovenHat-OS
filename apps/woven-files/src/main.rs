@@ -76,7 +76,7 @@ const QUICK_LINK_STRIDE: i32 = 22;
 const PLACES_TOP: i32 = QUICK_LINK_TOP + 5 * QUICK_LINK_STRIDE + 24;
 const LIST_TOP: i32 = CONTENT_TOP + 26;
 const ROW_HEIGHT: i32 = 20;
-const GRID_CELL: i32 = 72;
+const TERM_BTN_Y: i32 = 172;
 
 #[derive(Clone, Copy)]
 struct Entry {
@@ -733,6 +733,13 @@ fn draw_wex(canvas: &mut Canvas<'_>, size: (i32, i32), pointer: Option<(u16, u16
     }
 
     sy += 6;
+    // Terminal button
+    canvas.fill_rect(8, TERM_BTN_Y, (sidebar_w - 16) as usize, 22, HOVER_COLOR);
+    stroke_rect(canvas, 8, TERM_BTN_Y, (sidebar_w - 16) as usize, 22, ACCENT);
+    KitIcon::Terminal.draw(canvas, 12, TERM_BTN_Y + 3, 16);
+    canvas.draw_text_system(30, TERM_BTN_Y + 6, "Open Terminal", TEXT);
+
+    sy += 6;
     canvas.draw_text_system(12, sy, "PLACES", ACCENT);
     sy += 18;
     let places2 = ["/mnt", "/usb", "/tmp"];
@@ -1289,6 +1296,31 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                         }
                     } else if (8..SIDEBAR_WIDTH - 8).contains(&xi) {
                         let tab = if dual_pane { if active_pane == 0 { &mut left_pane } else { &mut right_pane } } else { &mut tabs[active_tab] };
+                        if (TERM_BTN_Y..TERM_BTN_Y + 22).contains(&yi) {
+                            let mut cmd_buf = [0u8; 128];
+                            let loc = tab.location();
+                            let prefix = b"woven-terminal --gui ";
+                            let mut len = prefix.len();
+                            cmd_buf[..prefix.len()].copy_from_slice(prefix);
+                            let mut digits = [0u8; 20];
+                            let pid_str = libwoven::format_u64(shell.0, &mut digits);
+                            let pid_len = pid_str.len().min(cmd_buf.len() - len);
+                            cmd_buf[len..len + pid_len].copy_from_slice(&pid_str[..pid_len]);
+                            len += pid_len;
+                            let cwd_prefix = b" --cwd ";
+                            if len + cwd_prefix.len() + loc.len() <= cmd_buf.len() {
+                                cmd_buf[len..len + cwd_prefix.len()].copy_from_slice(cwd_prefix);
+                                len += cwd_prefix.len();
+                                let loc_bytes = loc.as_bytes();
+                                let loc_len = loc_bytes.len().min(cmd_buf.len() - len);
+                                cmd_buf[len..len + loc_len].copy_from_slice(&loc_bytes[..loc_len]);
+                                len += loc_len;
+                            }
+                            if let Ok(cmd) = core::str::from_utf8(&cmd_buf[..len]) {
+                                let _ = libwoven::spawn(cmd);
+                                status = "Terminal opened";
+                            }
+                        } else {
                         let target = [
                             (QUICK_LINK_TOP, 20, "/mnt"),
                             (QUICK_LINK_TOP + QUICK_LINK_STRIDE, 20, "/usb"),
@@ -1297,6 +1329,7 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                         ].into_iter().find(|&(top, height, _)| (top..top + height).contains(&yi));
                         if let Some((_, _, path)) = target {
                             tab.open(path);
+                        }
                         }
                     } else {
                         // list click -> determine pane and row
