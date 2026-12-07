@@ -111,6 +111,11 @@ struct Tab {
     sel_set: [u64; 8],
     anchor: usize,
     has_anchor: bool,
+    // thumbnail
+    thumb: [u32; 64 * 64],
+    thumb_w: u32,
+    thumb_h: u32,
+    thumb_valid: bool,
 }
 
 struct TabStorage(core::cell::UnsafeCell<[Tab; MAX_TABS]>);
@@ -127,6 +132,7 @@ impl Tab {
             entry_count: 0, refresh_count: 0, sort_mode: 0, view_mode: 0,
             history: [[0; MAX_PATH]; 16], history_len: [0; 16], history_pos: 0, history_count: 0,
             sel_set: [0; 8], anchor: 0, has_anchor: false,
+            thumb: [0; 64 * 64], thumb_w: 0, thumb_h: 0, thumb_valid: false,
         }
     }
     fn location(&self) -> &str { core::str::from_utf8(&self.path[..self.length]).unwrap_or("/mnt") }
@@ -151,6 +157,7 @@ impl Tab {
         self.first = 0; self.selected = usize::MAX; self.selected_name_len = 0;
         self.preview_len = 0; self.filter_len = 0;
         self.clear_sel(); self.has_anchor = false;
+        self.thumb_valid = false;
         self.count_entries();
     }
     fn go_back(&mut self) {
@@ -213,6 +220,38 @@ impl Tab {
         self.preview_len = length.min(MAX_PREVIEW);
         true
     }
+    fn is_image_name(name: &[u8]) -> bool {
+        let Some(dot) = name.iter().rposition(|&b| b == b'.') else { return false; };
+        let ext = &name[dot + 1..];
+        ext.eq_ignore_ascii_case(b"png") || ext.eq_ignore_ascii_case(b"jpg") || ext.eq_ignore_ascii_case(b"jpeg")
+            || ext.eq_ignore_ascii_case(b"bmp") || ext.eq_ignore_ascii_case(b"gif")
+    }
+    fn load_thumb(&mut self, path: &str) {
+        self.thumb_valid = false;
+        self.thumb_w = 0; self.thumb_h = 0;
+        if !Self::is_image_name(path.as_bytes()) { return; }
+        let Ok(file) = libwoven::open(path) else { return; };
+        let mut file_buf = [0u8; 131072];
+        let n = match libwoven::read_all(file, &mut file_buf) { Ok(n) => n, Err(_) => { let _ = libwoven::close(file); return; } };
+        let _ = libwoven::close(file);
+        let bytes = &file_buf[..n];
+        let meta = match libwoven::media::parse_image_header(bytes) { Ok(m) => m, Err(_) => return, };
+        let w = meta.width as usize;
+        let h = meta.height as usize;
+        if w == 0 || h == 0 || w > 64 || h > 64 { return; }
+        if w * h > 64 * 64 { return; }
+        let out = &mut self.thumb[..w * h];
+        let res = match meta.format {
+            libwoven::media::ImageFormat::Png => libwoven::codecs::decode_png_rgba(bytes, out),
+            libwoven::media::ImageFormat::Jpeg => libwoven::codecs::decode_jpeg_rgba(bytes, out),
+            _ => return,
+        };
+        if res.is_ok() {
+            self.thumb_w = w as u32;
+            self.thumb_h = h as u32;
+            self.thumb_valid = true;
+        }
+    }
     fn select_entry(&mut self, index: usize, name: &[u8], is_dir: bool) {
         self.selected = index; self.selected_is_dir = is_dir;
         let len = name.len().min(MAX_NAME);
@@ -226,7 +265,7 @@ impl Tab {
         full[fl..fl + name_len].copy_from_slice(&name[..name_len]);
         fl += name_len;
         if let Ok(p) = core::str::from_utf8(&full[..fl]) {
-            if !is_dir { self.read_preview(p); } else { self.preview_len = 0; }
+            if !is_dir { self.read_preview(p); self.load_thumb(p); } else { self.preview_len = 0; self.thumb_valid = false; }
         }
     }
     fn selected_name_str(&self) -> &str { core::str::from_utf8(&self.selected_name[..self.selected_name_len]).unwrap_or("") }
@@ -803,8 +842,30 @@ fn draw_wex(canvas: &mut Canvas<'_>, size: (i32, i32), pointer: Option<(u16, u16
         canvas.draw_text_system(w - 180, status_y + 10, clip_label, ACCENT);
     }
 
-    // Preview pane
-    if active_tab_ref.preview_len > 0 {
+    // Preview pane (thumbnail for images)
+    let active_tab_ref = if view.dual_pane { view.left_pane } else { &view.tabs[view.active_tab] };
+    if active_tab_ref.thumb_valid {
+        let preview_y = status_y - 72;
+        let tw = active_tab_ref.thumb_w as usize;
+        let th = active_tab_ref.thumb_h as usize;
+        let scale = if tw > 0 && th > 0 { (64 / tw.max(th)).max(1) } else { 1 };
+        let dw = tw * scale;
+        let dh = th * scale;
+        // background
+        canvas.fill_rect(content_x, preview_y, dw + 8, dh + 8, PANEL_BG);
+        stroke_rect(canvas, content_x, preview_y, dw + 8, dh + 8, BORDER);
+        canvas.draw_text_system(content_x + 4, preview_y + 4, "Thumb:", ACCENT);
+        for y in 0..th {
+            for x in 0..tw {
+                let px = active_tab_ref.thumb[y * tw + x];
+                for sy in 0..scale {
+                    for sx in 0..scale {
+                        canvas.fill_rect(content_x + 4 + (x * scale + sx) as i32, preview_y + 16 + (y * scale + sy) as i32, 1, 1, px);
+                    }
+                }
+            }
+        }
+    } else if active_tab_ref.preview_len > 0 {
         let preview_y = status_y - 52;
         let pw = (content_w as i32).min(500);
         canvas.fill_rect(content_x, preview_y, pw as usize, 44, PANEL_BG);
@@ -1082,7 +1143,7 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                     if active_pane == 0 { &mut left_pane } else { &mut right_pane }
                 } else { &mut tabs[active_tab] };
                 match (code, ascii) {
-                    (key::ASCII, Some(b'b' | b'B')) => tab.open("/usb"),
+                    (key::ASCII, Some(b'b')) => tab.open("/usb"),
                     (key::ENTER, _) if !search_mode && tab.selected_name_len == 0 => {
                         tab.refresh();
                         let _ = libwoven::print("WovenFiles: keyboard refreshed\n");
@@ -1140,6 +1201,7 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                         match key {
                             b'/' => { search_mode = true; filter_len = 0; }
                             b'u' | b'U' => tab.up(),
+                            b'B' => batch_rename(tab, &mut status, b"renamed_"),
                             b'n' | b'N' => create_folder(tab, &mut status),
                             b'd' | b'D' => delete_recursive(tab, &mut status),
                             b'c' | b'C' => copy_selected(tab, &mut status),
