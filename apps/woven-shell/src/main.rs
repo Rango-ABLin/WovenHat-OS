@@ -915,6 +915,10 @@ struct Desktop {
     /// app grid follows on the next frame so a cold paint cannot stall input.
     query: [u8; MAX_QUERY],
     search_generation: u64,
+    // WeaveLaunch: search history
+    search_history: [[u8; MAX_QUERY]; 8],
+    search_history_lens: [usize; 8],
+    search_history_count: usize,
     query_length: usize,
     /// Bounded hit list from the semantic search service, mapped to catalog
     /// indices. Empty means the service was unavailable or the query is empty.
@@ -1008,6 +1012,9 @@ impl Desktop {
         launcher_open: false,
         query: [0; MAX_QUERY],
         search_generation: 0,
+        search_history: [[0; MAX_QUERY]; 8],
+        search_history_lens: [0; 8],
+        search_history_count: 0,
         query_length: 0,
         semantic_indices: [0; MAX_APPS],
         semantic_count: 0,
@@ -1507,6 +1514,36 @@ impl Desktop {
             }
             Key::Escape => return before.union(self.toggle_launcher()),
             Key::Enter => {
+                // Record search history
+                if self.query_length > 0 && self.query[0] != b'>' {
+                    let q = &self.query[..self.query_length];
+                    // Check if already in history
+                    let mut found = false;
+                    for i in 0..self.search_history_count {
+                        if self.search_history_lens[i] == self.query_length
+                            && self.search_history[i][..self.query_length] == *q
+                        {
+                            found = true;
+                            break;
+                        }
+                    }
+                    if !found {
+                        if self.search_history_count < 8 {
+                            self.search_history[self.search_history_count][..self.query_length]
+                                .copy_from_slice(q);
+                            self.search_history_lens[self.search_history_count] = self.query_length;
+                            self.search_history_count += 1;
+                        } else {
+                            // Shift
+                            for i in 0..7 {
+                                self.search_history[i] = self.search_history[i + 1];
+                                self.search_history_lens[i] = self.search_history_lens[i + 1];
+                            }
+                            self.search_history[7][..self.query_length].copy_from_slice(q);
+                            self.search_history_lens[7] = self.query_length;
+                        }
+                    }
+                }
                 // Command palette mode: query starts with '>'
                 if self.query_length > 1 && self.query[0] == b'>' {
                     let cmd = core::str::from_utf8(&self.query[1..self.query_length]).unwrap_or("").trim();
@@ -2318,6 +2355,20 @@ impl Desktop {
             canvas.draw_text_system(search.x, y, "Last file:", theme_muted());
             if let Ok(path) = core::str::from_utf8(&self.recent_file[..self.recent_file_len]) {
                 canvas.draw_text_system(search.x + 70, y, path, theme_text());
+            }
+        }
+        // Show recent searches when query is empty
+        if self.query_length == 0 && self.search_history_count > 0 {
+            let y = panel.y + panel.height - 24;
+            canvas.draw_text_system(search.x, y, "Recent searches:", theme_muted());
+            let mut x = search.x + 120;
+            for i in 0..self.search_history_count.min(4) {
+                let len = self.search_history_lens[i];
+                if let Ok(q) = core::str::from_utf8(&self.search_history[i][..len]) {
+                    canvas.draw_text_system(x, y, q, theme_text());
+                    x += (len as i32 + 2) * 8;
+                    if x > panel.x + panel.width - 40 { break; }
+                }
             }
         }
 
