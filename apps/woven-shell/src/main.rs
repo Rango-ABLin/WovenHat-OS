@@ -1552,6 +1552,61 @@ impl Desktop {
                 if self.selected < count {
                     return before.union(self.launch(found[self.selected]));
                 }
+                // File search fallback: search /mnt and /usb for matching files
+                {
+                    let query_bytes = &self.query[..self.query_length];
+                    let mut search_dirs = ["/mnt", "/usb"];
+                    for dir in &mut search_dirs {
+                        let mut name_buf = [0u8; 255];
+                        let mut idx = 0usize;
+                        while idx < 64 {
+                            match libwoven::read_dir(dir, idx, &mut name_buf) {
+                                Ok((len, is_dir)) => {
+                                    if !is_dir {
+                                        let name = &name_buf[..len];
+                                        // check if name contains query (case-insensitive)
+                                        let mut matches = false;
+                                        if name.len() >= query_bytes.len() && query_bytes.len() > 0 {
+                                            for i in 0..=name.len() - query_bytes.len() {
+                                                if name[i..i + query_bytes.len()].eq_ignore_ascii_case(query_bytes) {
+                                                    matches = true;
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                        if matches {
+                                            // spawn WEX at this file's directory
+                                            let mut path_buf = [0u8; 256];
+                                            let mut plen = 0;
+                                            for &b in dir.as_bytes() { if plen < path_buf.len() { path_buf[plen] = b; plen += 1; } }
+                                            if plen < path_buf.len() && path_buf[plen-1] != b'/' { path_buf[plen] = b'/'; plen += 1; }
+                                            for &b in name { if plen < path_buf.len() { path_buf[plen] = b; plen += 1; } }
+                                            if let Ok(path) = core::str::from_utf8(&path_buf[..plen]) {
+                                                let mut buf = [0u8; 128];
+                                                let prefix = b"woven-files --gui ";
+                                                let mut l = prefix.len();
+                                                buf[..prefix.len()].copy_from_slice(prefix);
+                                                let mut digits = [0u8; 20];
+                                                let pid_str = libwoven::format_u64(libwoven::current_pid().0, &mut digits);
+                                                let pid_len = pid_str.len().min(buf.len() - l);
+                                                buf[l..l + pid_len].copy_from_slice(&pid_str[..pid_len]);
+                                                l += pid_len;
+                                                if let Ok(spawn_cmd) = core::str::from_utf8(&buf[..l]) {
+                                                    let _ = libwoven::spawn(spawn_cmd);
+                                                }
+                                                self.query_length = 0;
+                                                self.semantic_count = 0;
+                                                return before.union(self.toggle_launcher());
+                                            }
+                                        }
+                                    }
+                                    idx += 1;
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                    }
+                }
             }
             Key::F1 => return self.toggle_launcher(),
             // Keys outside launcher navigation and search are ignored here.
