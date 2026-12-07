@@ -16,8 +16,10 @@ const TEST_VALUE: u64 = 0x574F_5645_4E48_4154;
 #[cfg(feature = "qemu-test")]
 const TEST_TABLE_FAILURE_ADDRESS: u64 = 0x5555_0000_0000;
 
-/// Maximum number of physical frames currently participating in COW sharing.
-const MAX_COW_FRAMES: usize = 1024;
+/// Global bound for frames participating in copy-on-write sharing. A desktop
+/// Terminal image alone can exceed 1024 frames once its canvas, code and
+/// stack are included.
+const MAX_COW_FRAMES: usize = 4096;
 const MAX_MMIO_MAPPINGS: usize = 256;
 const MMIO_FIXED_VIRTUAL_BASE: u64 = 0xffff_fe00_0000_0000;
 // The fixed alias above can represent only a bounded low physical range. Use

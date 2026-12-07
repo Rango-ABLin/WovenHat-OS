@@ -2,9 +2,9 @@
 
 WovenTerminal is a separate Ring-3 console application. The desktop Terminal
 window accepts commands up to 128 bytes, including spaces, and displays
-built-in output, shell diagnostics, and foreground child stdout and stderr
+built-in output, shell diagnostics, and foreground and background child stdout and stderr
 in a bounded transcript. Child redirections take precedence over transcript
-capture. Background jobs keep their inherited or redirected descriptors.
+capture.
 Left/Right, Home/End, and Backspace edit the command line. Up/Down recalls
 commands, and Page Up/Page Down scrolls the transcript. It provides bounded
 `help`, `ls PATH`, `cat PATH`, `calc EXPR`, and `exit` commands through the
@@ -28,8 +28,9 @@ configuration selects the pinned `x86_64-unknown-none` target and static ELF
 link contract. Signed packaging and the 1/2/4-CPU Ring-3 acceptance matrix
 are run by `scripts/test-terminal-qemu.py`.
 
-The desktop currently waits for foreground commands while collecting their
-output. The text transcript handles ANSI foreground colors, screen and
+Top-level external commands, pipelines, and the desktop `sleep` builtin
+keep the window event loop active. Compound shell scripts still run
+synchronously. The text transcript handles ANSI foreground colors, screen and
 line clearing, carriage return, and backspace. Paste uses a session-local
 buffer. Full-screen terminal emulation and a shared
 desktop clipboard require additional integration. The file-open ABI supports

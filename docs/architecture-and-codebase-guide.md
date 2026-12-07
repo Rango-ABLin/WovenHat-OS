@@ -1,5 +1,11 @@
 # WovenHat OS Architecture & Codebase Guide
 
+WovenTerminal's desktop event loop owns its foreground and background job
+table. A pipe readiness ioctl reports queued bytes and writer closure on
+an owned read descriptor. The GUI is the sole reader of its capture pipes.
+It checks them on timer wakeups while jobs exist and reads only queued
+bytes. Blocking pipe reads remain available to other callers.
+
 ## WovenHat Icon Kit v1
 
 The desktop and WovenHat Explorer share the supplied transparent icon

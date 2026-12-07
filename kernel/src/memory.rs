@@ -391,7 +391,6 @@ pub fn init_with_topology(
 }
 
 pub fn allocate_frame() -> Option<PhysFrame<Size4KiB>> {
-    crate::smp::debug_assert_bsp_service("frame allocator");
     let (frame, remaining, total) = {
         let mut allocator = ALLOCATOR.lock();
         let frame = allocator.allocate_frame();

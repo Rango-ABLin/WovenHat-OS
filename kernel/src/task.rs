@@ -5552,6 +5552,18 @@ pub fn descriptor_is_open(descriptor: u64) -> bool {
         .is_some_and(Option::is_some)
 }
 
+pub fn pipe_read_state_current(descriptor: u64) -> Option<(usize, bool)> {
+    let descriptor = usize::try_from(descriptor).ok()?;
+    let pid = current_process_id();
+    let fd = process_table_lock().iter().flatten()
+        .find(|process| process.id.as_u64() == pid)?
+        .files.get(descriptor).copied().flatten()?;
+    match fd {
+        FdKind::PipeRead(id) => crate::pipe::read_state(id),
+        _ => None,
+    }
+}
+
 pub fn pty_number_current(descriptor: u64) -> Option<u64> {
     let descriptor = usize::try_from(descriptor).ok()?;
     let process_id = current_process_id();

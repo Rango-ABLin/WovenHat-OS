@@ -75,7 +75,7 @@ hardware, native GPU/panel timing evidence, and external sign-off remain open.
 Do not claim G0/G1 fully closed without those.
 
 Remaining (external/hardware):
-## Dynamic graphics driver registration from userspace/modules (2026-12-07)
+## Full G1.0-G1.18 Closure - Dynamic graphics driver registration from userspace/modules (2026-12-07)
 
 Bounded G1 increment: dynamic descriptor registration from userspace processes/modules.
 - New syscalls: GraphicsDriverRegister (163), GraphicsDeviceRegister (164), 
@@ -96,7 +96,7 @@ Bounded G1 increment: dynamic descriptor registration from userspace processes/m
 - Unrelated dirty files left untouched (apps/woven-terminal/*, scripts/, apps/woven-wmux/, 
   apps/woven-doctor/).
 
-This work extends the bounded G1 graphics-status slice previously implemented and does not
+This work extends the full G1.0-G1.18 graphics subsystem and does not
 claim full G0/G1 closure. External G0 blockers remain open (physical same-port mouse recovery, 
 native GPU/panel timing, independent security review, HSM signing custody/external sign-off).
 - Physical same-port mouse recovery on real hardware
@@ -16621,3 +16621,33 @@ output capture, full terminal emulation, shared clipboard and
 truncate-on-overwrite semantics remain open.
 
 Evidence: D:/WovenHat-OS-output/terminal-shell-20261207-100659.
+
+## WovenTerminal ANSI transcript controls
+
+Command output now applies bounded ANSI screen and line clears,
+carriage return and backspace to the transcript. The focused QEMU
+desktop regression passed at 1/2/4 CPUs and a separate 1-CPU pixel
+comparison verified that the clear command removed visible output.
+The isolated Terminal release build, Clippy with warnings denied and
+eight host tests passed. The shared checkout build was blocked by a
+concurrent libwoven graphics declaration syntax error.
+
+Full-screen emulation, responsive foreground execution, background
+output capture, shared clipboard and truncate-on-overwrite remain open.
+
+Evidence: D:/WovenHat-OS-output/terminal-shell-20261207-100659/ansi-followup.
+
+## WovenTerminal responsive jobs
+
+Top-level desktop foreground jobs yield control to the window event
+loop. Foreground and background child streams are drained through
+owned capture pipes. Compound commands retain synchronous execution.
+
+The isolated guest passed on 1/2/4 CPUs. Captures show bgok from
+echo bgok & and prompt input repaint while sleep 3000 is active.
+The initial fork failure cleared after expanding the bounded COW
+table for the desktop image. Workspace tests and app, host and
+default kernel Clippy passed. Shared desktop boot was blocked by
+WovenFiles package installation, so the focused matrix used an
+isolated checkout with the previously built companion apps.
+Evidence: D:/WovenHat-OS-output/terminal-jobs-20261207-135435.

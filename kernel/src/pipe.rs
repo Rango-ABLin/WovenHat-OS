@@ -245,6 +245,13 @@ pub fn write(id: PipeId, buf: &[u8]) -> Result<usize, Error> {
 }
 
 /// Blocking read: waits for data or EOF (all writers closed).
+/// Return the queued byte count and whether all writers have closed.
+pub fn read_state(id: PipeId) -> Option<(usize, bool)> {
+    let table = TABLE.lock();
+    let pipe = table.get(id).ok()?;
+    Some((pipe.len, pipe.writers == 0))
+}
+
 pub fn read(id: PipeId, buf: &mut [u8]) -> Result<usize, Error> {
     if buf.is_empty() {
         return Ok(0);
@@ -349,6 +356,7 @@ pub fn self_test() -> bool {
     let Ok(id) = create() else {
         return false;
     };
+    let initially_empty = read_state(id) == Some((0, false));
     let payload = b"blocking-pipe-test";
     if write(id, payload) != Ok(payload.len()) {
         close_writer(id);
@@ -356,14 +364,16 @@ pub fn self_test() -> bool {
         return false;
     }
     let mut buf = [0u8; 32];
+    let queued = read_state(id) == Some((payload.len(), false));
     let ok = read(id, &mut buf) == Ok(payload.len()) && &buf[..payload.len()] == payload;
     close_writer(id);
     // EOF after writers closed
-    let eof = read(id, &mut buf) == Ok(0);
+    let eof = read_state(id) == Some((0, true)) && read(id, &mut buf) == Ok(0);
     close_reader(id);
     let reuse_safe = match create() {
         Ok(reused) => {
             let stale_rejected = reused != id
+                && read_state(id).is_none()
                 && clone_reader(id) == Err(Error::Invalid)
                 && clone_writer(id) == Err(Error::Invalid)
                 && read(id, &mut buf) == Err(Error::Invalid)
@@ -380,7 +390,7 @@ pub fn self_test() -> bool {
         }
         Err(_) => false,
     };
-    waiter_bound && ok && eof && reuse_safe
+    waiter_bound && initially_empty && queued && ok && eof && reuse_safe
 }
 
 #[allow(dead_code)]

@@ -142,6 +142,7 @@ pub mod terminal {
     pub const TCSETS: u64 = 0x5402;
     pub const TIOCGPGRP: u64 = 0x540f;
     pub const TIOCSPGRP: u64 = 0x5410;
+    pub const PIPE_READ_STATE: u64 = 0x8008_57a0;
     pub const TIOCGPTN: u64 = 0x8004_5430;
 
     #[repr(C)]
@@ -16807,6 +16808,16 @@ pub fn set_foreground_process_group(group: u64) -> Result<(), Error> {
         )
     })
     .map(|_| ())
+}
+
+/// Sample the queued byte count and writer-closed state of an owned pipe reader.
+pub fn pipe_read_state(descriptor: u64) -> Result<(usize, bool), Error> {
+    let mut state = 0u64;
+    // SAFETY: the ioctl writes exactly eight bytes to this live local.
+    check(unsafe {
+        syscall::ioctl(descriptor, terminal::PIPE_READ_STATE, (&mut state as *mut u64) as u64)
+    })?;
+    Ok(((state & !(1 << 63)) as usize, state >> 63 != 0))
 }
 
 /// Return the bounded PTY number for a master or slave descriptor.

@@ -1485,6 +1485,14 @@ fn sys_sync() -> u64 {
 }
 
 fn sys_ioctl(fd: u64, request: u64, argument: u64) -> u64 {
+    if request == libwoven::terminal::PIPE_READ_STATE {
+        let Some((available, eof)) = crate::task::pipe_read_state_current(fd) else {
+            return SYSCALL_ERROR;
+        };
+        let state = (available as u64) | ((eof as u64) << 63);
+        return crate::paging::copy_to_current_user(argument, &state.to_le_bytes())
+            .map_or(SYSCALL_ERROR, |_| 0);
+    }
     if request == crate::terminal::TIOCGPTN {
         let Some(number) = crate::task::pty_number_current(fd) else {
             return SYSCALL_ERROR;

@@ -325,9 +325,51 @@ pub fn run(shell: Option<&[u8]>) -> ! {
     let mut pointer = None;
     let mut clipboard = [0u8; MAX_CLIPBOARD];
     let mut clipboard_len = 0usize;
+    let mut job_column = 0usize;
     loop {
-        if libwoven::wait_any(libwoven::wait::MESSAGE, None).is_err() {
+        let deadline = jobs.pending().then(|| libwoven::ticks().saturating_add(1));
+        if libwoven::wait_any(libwoven::wait::MESSAGE, deadline).is_err() {
             fail(6)
+        }
+        let was_running = jobs.foreground_pending();
+        let mut changed = false;
+        let foreground_status = jobs.poll(&mut |bytes| {
+            for &byte in bytes {
+                if byte == b'\r' {
+                    continue;
+                }
+                if job_column == 0 {
+                    history[history_count % MAX_ROWS].fill(0);
+                    history_count += 1;
+                }
+                changed = true;
+                if byte == b'\n' {
+                    job_column = 0;
+                    continue;
+                }
+                let row = (history_count - 1) % MAX_ROWS;
+                history[row][job_column] = match byte {
+                    b' '..=b'~' => byte,
+                    b'\t' => b' ',
+                    _ => b'?',
+                };
+                job_column = (job_column + 1) % MAX_INPUT;
+            }
+        });
+        if was_running && !jobs.foreground_pending() {
+            status = if foreground_status.is_some_and(|status| status != 0) {
+                b"Foreground command failed"
+            } else {
+                b"Foreground command finished"
+            };
+            changed = true;
+        }
+        if changed {
+            scroll_offset = 0;
+            if !render_terminal!(&window, pointer, &line[..length], cursor, status, &clear,
+                &history, history_count, scroll_offset) {
+                fail(9)
+            }
         }
         if let Ok((message_length, sender)) = libwoven::message_receive(&mut message) {
             if sender != shell {
@@ -420,6 +462,7 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                     cursor = 0;
                     recall = None;
                     history_count = 0;
+                    job_column = 0;
                     scroll_offset = 0;
                     status = b"Input and history cleared by pointer control";
                     let _ = libwoven::print("WovenTerminal: pointer cleared\n");
@@ -456,9 +499,10 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                 let mut presented_output = false;
                 match code {
                     gui_protocol::key::ENTER => {
-                        if length == 0 {
+                        if jobs.foreground_pending() || length == 0 {
                             continue;
                         }
+                        job_column = 0;
                         let slot = command_count % commands.len();
                         commands[slot].fill(0);
                         commands[slot][..length].copy_from_slice(&line[..length]);
@@ -471,6 +515,7 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                         }
                         let command = parse(&line[..length]);
                         if command == Command::Quit {
+                            jobs.shutdown();
                             drop(window);
                             libwoven::exit(0)
                         }
@@ -556,7 +601,9 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                         }
                         presented_output = result == 0 && history_count > first_output_row;
                         request_title(shell, result, &line[..used]);
-                        status = if result == 0 {
+                        status = if jobs.foreground_pending() {
+                            b"Foreground command running"
+                        } else if result == 0 {
                             b"Command executed; result shown in window title"
                         } else {
                             b"Command failed; result shown in window title"
@@ -620,7 +667,9 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                     }
                     gui_protocol::key::ASCII => {
                         if let Some(byte) = ascii {
-                            if byte == 0x16 {
+                            if byte == 0x03 {
+                                jobs.interrupt();
+                            } else if byte == 0x16 {
                                 // Ctrl+V: paste from clipboard
                                 let count = clipboard_len.min(MAX_INPUT - length);
                                 line.copy_within(cursor..length, cursor + count);
@@ -661,6 +710,7 @@ pub fn run(shell: Option<&[u8]>) -> ! {
             }
         }
     }
+    jobs.shutdown();
     drop(window);
     libwoven::exit(0)
 }

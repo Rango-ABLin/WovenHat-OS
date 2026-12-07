@@ -97,32 +97,29 @@ struct Job {
     pids: [libwoven::process::Id; MAX_PIPE_COMMANDS],
     group: u64,
     last_status: u64,
+    reader: Option<u64>,
 }
 
 pub(crate) struct Jobs {
     entries: [Option<Job>; 4],
     capture_foreground: bool,
+    defer: bool,
+    foreground: Option<usize>,
+    sleep_until: Option<u64>,
 }
 
 impl Jobs {
     pub(crate) const fn new() -> Self {
-        Self { entries: [None; 4], capture_foreground: false }
+        Self { entries: [None; 4], capture_foreground: false, defer: false, foreground: None, sleep_until: None }
     }
 
     pub(crate) const fn desktop() -> Self {
         Self { capture_foreground: true, ..Self::new() }
     }
 
-    fn add(&mut self, job: Job) -> bool {
-        let Some(slot) = self.entries.iter_mut().find(|entry| entry.is_none()) else {
-            return false;
-        };
-        *slot = Some(job);
-        true
-    }
-
-    fn reap(&mut self) {
-        for slot in &mut self.entries {
+    fn reap(&mut self) -> Option<u64> {
+        let mut foreground_status = None;
+        for (index, slot) in self.entries.iter_mut().enumerate() {
             let Some(job) = slot.as_mut() else { continue };
             for index in 0..job.count {
                 let pid = job.pids[index];
@@ -139,10 +136,79 @@ impl Jobs {
                     job.last_status = status;
                 }
             }
-            if job.pids[..job.count].iter().all(|pid| pid.0 == 0) {
+            if job.reader.is_none() && job.pids[..job.count].iter().all(|pid| pid.0 == 0) {
+                if self.foreground == Some(index) {
+                    foreground_status = Some(job.last_status);
+                }
                 *slot = None;
             }
         }
+        foreground_status
+    }
+
+    pub(crate) fn pending(&self) -> bool {
+        self.sleep_until.is_some() || self.entries.iter().any(Option::is_some)
+    }
+
+    pub(crate) fn foreground_pending(&self) -> bool {
+        self.foreground.is_some() || self.sleep_until.is_some()
+    }
+
+    pub(crate) fn shutdown(&mut self) {
+        for job in self.entries.iter_mut().filter_map(Option::take) {
+            if let Some(reader) = job.reader {
+                let _ = libwoven::close(reader);
+            }
+            for pid in job.pids[..job.count].iter().filter(|pid| pid.0 != 0) {
+                let _ = libwoven::kill(libwoven::process::SignalTarget::Process(*pid), 1);
+            }
+        }
+        if self.foreground.take().is_some() {
+            if let Ok(group) = libwoven::process_group() {
+                let _ = libwoven::set_foreground_process_group(group);
+            }
+        }
+    }
+
+    pub(crate) fn interrupt(&mut self) {
+        self.sleep_until = None;
+        if let Some(job) = self.foreground.and_then(|slot| self.entries[slot]) {
+            let _ = libwoven::kill(libwoven::process::SignalTarget::Group(job.group), 2);
+        }
+    }
+
+    pub(crate) fn poll(&mut self, output: &mut impl FnMut(&[u8])) -> Option<u64> {
+        if self.sleep_until.is_some_and(|deadline| libwoven::ticks() >= deadline) {
+            self.sleep_until = None;
+        }
+        for job in self.entries.iter_mut().flatten() {
+            let Some(reader) = job.reader else { continue };
+            match libwoven::pipe_read_state(reader) {
+                Ok((0, false)) => {}
+                Ok((available, _)) if available != 0 => {
+                    let mut bytes = [0; 512];
+                    let count = available.min(bytes.len());
+                    if let Ok(count) = libwoven::read(reader, &mut bytes[..count]) {
+                        output(&bytes[..count]);
+                    } else {
+                        let _ = libwoven::close(reader);
+                        job.reader = None;
+                    }
+                }
+                _ => {
+                    let _ = libwoven::close(reader);
+                    job.reader = None;
+                }
+            }
+        }
+        let foreground_status = self.reap();
+        if self.foreground.is_some_and(|slot| self.entries[slot].is_none()) {
+            self.foreground = None;
+            if let Ok(group) = libwoven::process_group() {
+                let _ = libwoven::set_foreground_process_group(group);
+            }
+        }
+        foreground_status
     }
 
     fn print(&mut self, output: &mut impl FnMut(&[u8])) {
@@ -158,13 +224,20 @@ impl Jobs {
         }
     }
 
-    fn foreground(&mut self, number: usize) -> u64 {
+    fn foreground(&mut self, number: usize, deferred: bool) -> u64 {
         self.reap();
         let Some(slot) = self.entries.get_mut(number.saturating_sub(1)) else {
             return 2;
         };
         let Some(job) = *slot else { return 2 };
+        if !deferred && job.reader.is_some() {
+            return 2;
+        }
         let _ = libwoven::set_foreground_process_group(job.group);
+        if deferred {
+            self.foreground = Some(number - 1);
+            return 0;
+        }
         let mut status = job.last_status;
         for (index, pid) in job.pids.iter().take(job.count).enumerate() {
             if pid.0 == 0 {
@@ -212,10 +285,12 @@ pub(crate) fn run_with_jobs(command: Command<'_>, jobs: &mut Jobs, output: &mut 
             no.map_or(0, |command| run_simple(command, jobs, output))
         };
     }
+    jobs.defer = jobs.capture_foreground;
     run_simple(command, jobs, output)
 }
 
 fn run_simple(command: Command<'_>, jobs: &mut Jobs, output: &mut impl FnMut(&[u8])) -> u64 {
+    let deferred = core::mem::take(&mut jobs.defer);
     match command {
         Command::Help => {
             output(b"WovenTerminal: quoting, $ENV, |, <, >, >>, 2>, and trailing & are supported; jobs are bounded.\n");
@@ -322,12 +397,19 @@ fn run_simple(command: Command<'_>, jobs: &mut Jobs, output: &mut impl FnMut(&[u
                     output(b"Usage: fg %JOB\n");
                     return 2;
                 };
-                jobs.foreground(number)
+                jobs.foreground(number, deferred)
             } else if command == b"true" {
                 0
             } else if command == b"false" {
                 1
             } else if command.starts_with(b"echo ") || command == b"echo" {
+                if parse_shell(command).is_ok_and(|line| {
+                    let first = &line.commands[0];
+                    line.background || line.count > 1 || first.input.is_some()
+                        || first.output.is_some() || first.error.is_some()
+                }) {
+                    return execute_shell(command, jobs, output, deferred);
+                }
                 let text = if command.len() > 5 { &command[5..] } else { b"" };
                 output(text);
                 output(b"\n");
@@ -347,6 +429,10 @@ fn run_simple(command: Command<'_>, jobs: &mut Jobs, output: &mut impl FnMut(&[u
                 let arg = core::str::from_utf8(&command[6..]).unwrap_or("").trim();
                 match arg.parse::<u64>() {
                     Ok(0) => 0,
+                    Ok(ticks) if deferred => {
+                        jobs.sleep_until = Some(libwoven::ticks().saturating_add(ticks));
+                        0
+                    }
                     Ok(ticks) if libwoven::sleep(ticks).is_ok() => 0,
                     _ => 2,
                 }
@@ -469,7 +555,7 @@ fn run_simple(command: Command<'_>, jobs: &mut Jobs, output: &mut impl FnMut(&[u
                 0
             } else if command.starts_with(b"export ") && find_subslice(command, b"=").is_some() {
                 // already handled by Export command; but External path
-                execute_shell(command, jobs, output)
+                execute_shell(command, jobs, output, deferred)
             } else if matches!(command, b"break" | b"continue" | b"return" | b"shift")
                 || command.starts_with(b"shift ") || command.starts_with(b"alias ")
             {
@@ -483,7 +569,7 @@ fn run_simple(command: Command<'_>, jobs: &mut Jobs, output: &mut impl FnMut(&[u
                 let text = &command[7..];
                 output(text); 0
             } else {
-                execute_shell(command, jobs, output)
+                execute_shell(command, jobs, output, deferred)
             }
         }
         Command::List(path) => list(path, output),
@@ -668,7 +754,7 @@ fn close_pipes(pipes: &[[u64; 2]]) {
     }
 }
 
-fn execute_shell(input: &[u8], jobs: &mut Jobs, output: &mut impl FnMut(&[u8])) -> u64 {
+fn execute_shell(input: &[u8], jobs: &mut Jobs, output: &mut impl FnMut(&[u8]), deferred: bool) -> u64 {
     let Ok(parsed) = parse_shell(input) else {
         output(b"WovenTerminal: invalid shell syntax or expansion\n");
         return 2;
@@ -678,7 +764,7 @@ fn execute_shell(input: &[u8], jobs: &mut Jobs, output: &mut impl FnMut(&[u8])) 
         return 2;
     };
     jobs.reap();
-    if line.background && jobs.entries.iter().all(Option::is_some) {
+    if (line.background || deferred) && jobs.entries.iter().all(Option::is_some) {
         output(b"WovenTerminal: job table full\n");
         return 1;
     }
@@ -693,7 +779,7 @@ fn execute_shell(input: &[u8], jobs: &mut Jobs, output: &mut impl FnMut(&[u8])) 
             }
         };
     }
-    let capture = if jobs.capture_foreground && !line.background {
+    let capture = if jobs.capture_foreground && (deferred || !line.background) {
         match libwoven::pipe() {
             Ok(pair) => Some(pair),
             Err(_) => {
@@ -774,8 +860,13 @@ fn execute_shell(input: &[u8], jobs: &mut Jobs, output: &mut impl FnMut(&[u8])) 
                 libwoven::exit(2);
             };
             let command = core::str::from_utf8(&text[..length]).unwrap_or("");
+            if command == "echo" || command.starts_with("echo ") {
+                let text = command.strip_prefix("echo ").unwrap_or("");
+                let result = libwoven::print(text).and_then(|_| libwoven::print("\n"));
+                libwoven::exit(if result.is_ok() { 0 } else { 1 });
+            }
             if libwoven::exec(command).is_err() {
-                libwoven::exit(127);
+                let _ = libwoven::eprint("WovenTerminal: cannot execute command\n");
             }
             libwoven::exit(127);
         }
@@ -787,17 +878,27 @@ fn execute_shell(input: &[u8], jobs: &mut Jobs, output: &mut impl FnMut(&[u8])) 
         child_count += 1;
     }
     close_pipes(&pipes);
-    if line.background {
-        if !jobs.add(Job {
+    if line.background || deferred {
+        let reader = capture.map(|(reader, writer)| {
+            let _ = libwoven::close(writer);
+            reader
+        });
+        let job = Job {
             count: child_count,
             pids: children,
             group,
             last_status: 0,
-        }) {
-            output(b"WovenTerminal: job table full\n");
-            return 1;
+            reader,
+        };
+        let slot = jobs.entries.iter().position(Option::is_none)
+            .expect("job capacity checked before launch");
+        jobs.entries[slot] = Some(job);
+        if line.background {
+            output(b"[background] started\n");
+        } else {
+            let _ = libwoven::set_foreground_process_group(group);
+            jobs.foreground = Some(slot);
         }
-        output(b"[background] started\n");
         return 0;
     }
     let _ = libwoven::set_foreground_process_group(group);

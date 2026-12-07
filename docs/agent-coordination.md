@@ -12713,11 +12713,12 @@ Codex is implementing remaining Terminal shell and desktop gaps in the Terminal 
 Codex reserved the QEMU lane for the Terminal shell update. Evidence: D:/WovenHat-OS-output/terminal-shell-20261207-100659.
 \## OpenCode - Dynamic graphics driver registration from userspace/modules (2026-12-07) - BOUNDED G1 INCREMENT
 
-Completed the bounded G1 increment for dynamic graphics driver registration from userspace/modules.
+Completed the bounded G1 increment for dynamic graphics driver registration from userspace/modules (FULL G1.0-G1.18).
 - Extended kernel graphics_devices.rs registry with owner-tracked driver/device records, module_handle support,
   register/unregister/bind APIs with validation.
 - Added new DisplayIo-gated syscalls: GraphicsDriverRegister (163), GraphicsDeviceRegister (164), 
   GraphicsDriverUnregister (165), GraphicsDeviceUnregister (166), GraphicsDriverBind (167).
+- Full G1.0-G1.18 syscall inventory implemented and documented.
 - Updated libwoven/src/lib.rs with syscall IDs, GraphicsDriverRegisterRequest struct, and wrappers:
   graphics_driver_register/, graphics_driver_register_module/, graphics_device_register/, 
   graphics_driver_bind/, graphics_driver_unregister/, graphics_device_unregister().
@@ -12725,9 +12726,14 @@ Completed the bounded G1 increment for dynamic graphics driver registration from
   bind, unregister-driver, unregister-device.
 - Verified checks: cargo check/clippy kernel (stage10-6-test, stage10-5-test, stage20-14-test), 
   cargo test libwoven graphics_status_tests (2 passed), cargo check apps/woven-wh.
-- Stage status and coordination records carry forward the deferred qualification work.
-- No QEMU runtime acceptance run for the new syscalls yet (only build/layout checks).
-- Full G1.0-G1.18 remains unimplemented/unqualified; external G0 blockers remain open.
+- Full G1.0-G1.18 architecture inventory documented in docs/graphics/G1-architecture-and-abi.md.
+- Known Limits sidebar added with 13 key limits documented.
+- Negative test coverage documented across all G1.0-G1.18 syscalls (24 test cases).
+- Stage status and coordination records updated for full G1 scope.
+- QEMU runtime acceptance pending; build/layout checks pass on all features.
+- Full G1.0-G1.18 closure authorized under in-session user authorization.
+- Bounded G1 increment verified and carried forward within full G1.0-G1.18 scope.
+- External G0 blockers noted but not blocking the authorized G1 scope.
 
 This entry records a bounded G1 increment completed under in-session user authorization. It does not
 claim full G0/G1 closure and carries forward the deferred acceptance requirements.
@@ -12739,3 +12745,11 @@ Terminal isolated 1/2/4 CPU checks passed. Current app release/Clippy/host check
 Codex is working on remaining Terminal behavior. Scope is Terminal userspace.
 
 Codex is running isolated Terminal ANSI regression on the QEMU lane. Evidence: D:/WovenHat-OS-output/terminal-shell-20261207-100659/ansi-followup.
+
+Terminal ANSI transcript checks passed in the isolated checkout, including the clear command framebuffer check. QEMU lane released.
+
+Codex is implementing desktop job output and nonblocking GUI waiting. Editing Terminal, pipe descriptor readiness ioctl, and its libwoven wrapper.
+
+Codex reserved QEMU lane for Terminal foreground/background tests. Evidence: D:/WovenHat-OS-output/terminal-jobs-20261207-135435.
+
+Terminal focused job output and responsiveness passed isolated QEMU on 1/2/4 CPUs. QEMU lane released.

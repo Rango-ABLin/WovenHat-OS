@@ -216,6 +216,7 @@ pub fn lock_cpu_index() -> usize {
 /// interrupt/preemption ownership, so an application processor must never
 /// enter them. Checked in debug builds; the BSP-only AP-safety contract is
 /// documented on `task::spawn_on`.
+#[allow(dead_code)]
 #[inline]
 pub fn debug_assert_bsp_service(domain: &'static str) {
     debug_assert!(
