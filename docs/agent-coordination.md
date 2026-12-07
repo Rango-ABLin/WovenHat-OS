@@ -12671,3 +12671,13 @@ remain open. QEMU lane released.
 Verified the accepted de5a6ba2 image hash and archived the WOVENLOG baseline. Identified the 525 MB boot stick ending 0484 and the 4 GB log stick ending 7092. Preparing native acceptance; no QEMU lane needed.
 
 Native boot stick ending 0484 flashed and raw read-back SHA-256 matched the de5a6ba2 image. Dedicated WOVENLOG stick ending 7092 preserved. Awaiting native boot evidence.
+
+Archived native BOOT0010 and verified the Explorer test-file hash. Native boot, USB enumeration, dedicated logging and Explorer read passed on this run. Same-port mouse motion/click recovery remains unconfirmed.
+
+Operator confirmed same-port mouse movement and clicks after reconnect in the BOOT0010 native session. Recorded the observed pass in stage status.
+
+Codex reserved the QEMU lane for the 1/2/4-CPU VirtIO recovery regression. Evidence: D:/WovenHat-OS-output/g0-recovery-20261207-090940.
+
+Codex recovery regression passed at c5be736b on 1/2/4 CPUs. Recovery Clippy and signer adapter tests passed. Native GPU/DMA/panel and external gates remain open. QEMU lane released.
+
+Codex working on G0 simulated DMA and presentation evidence in the existing recovery gate. Reserving the QEMU lane for validation.

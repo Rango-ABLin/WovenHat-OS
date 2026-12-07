@@ -1101,7 +1101,49 @@ pub fn recovery_self_test() -> bool {
         });
     deactivate_display();
     reset();
-    recovered && fell_back
+    recovered && fell_back && simulated_gpu_removal_self_test()
+}
+
+#[cfg(feature = "stage20-14-recovery-test")]
+fn simulated_gpu_removal_self_test() -> bool {
+    init(DEFAULT_WIDTH, DEFAULT_HEIGHT);
+    if attach_gpu_outputs().is_err() || activate_display().is_err() {
+        return false;
+    }
+    let before = frame_telemetry();
+    let frames_before = crate::memory::stats().allocated_frames;
+    // Keep the emulated PCI function alive so absence cannot imply that DMA
+    // stopped. The normal removal path must leave its frames reserved.
+    crate::virtio_gpu::simulate_absent_device(true);
+    LAST_GPU_HOTPLUG_CHECK.store(0, Ordering::Release);
+    let detached = poll_gpu_hotplug();
+    let retained = crate::memory::stats().allocated_frames == frames_before;
+    let fallback = present().is_ok_and(|pixels| pixels > 0);
+    let removed = frame_telemetry();
+    crate::virtio_gpu::simulate_absent_device(false);
+
+    LAST_GPU_HOTPLUG_CHECK.store(0, Ordering::Release);
+    let attached = poll_gpu_hotplug();
+    let readded = frame_telemetry();
+    let passed = detached
+        && retained
+        && fallback
+        && removed.presentation_path == 0
+        && removed.capabilities & FRAME_CAPABILITY_GPU_ATTACHED == 0
+        && removed.gpu_generation == before.gpu_generation
+        && attached
+        && readded.capabilities & FRAME_CAPABILITY_GPU_ATTACHED != 0
+        && readded.gpu_generation != before.gpu_generation
+        && [before, removed, readded].iter().all(|frame| {
+            frame.physical_present_ticks == 0
+                && frame.capabilities & FRAME_CAPABILITY_PHYSICAL_PRESENT == 0
+        });
+    crate::serial::write_line(format_args!(
+        "[S20.14R] simulated removal: detached={detached} DMA_retained={retained} fallback={fallback} reattached={attached} pass={passed}"
+    ));
+    deactivate_display();
+    reset();
+    passed
 }
 
 /// Stage 20.14S acceptance: exercise the production compositor through a

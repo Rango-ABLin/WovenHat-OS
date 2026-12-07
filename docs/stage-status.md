@@ -16464,3 +16464,49 @@ The native same-port mouse motion and click result, native GPU recovery,
 DMA quiescence on unacknowledged removal, physical panel presentation
 timing, independent security review, and signing key custody remain open.
 G1 implementation remains blocked.
+
+## G0 native BOOT0010 evidence
+
+The new log on the dedicated 4 GB WOVENLOG stick records a native 12-CPU
+desktop boot at 1600x900, two enumerated USB disks and a read-only mount
+of the log stick at /usb/2. Explorer preview FNV-1a 2452315104 matches
+WH-TEST.TXT on the log stick. The boot stick was enumerated and its
+filesystem mount reported UnsupportedGeometry.
+
+The guest recorded re-enumeration on ports 1 and 5 and 3124 aggregate USB
+reports. The log does not identify a disconnect/reconnect pair on one
+port with subsequent motion and clicks from that mouse. Framebuffer
+fallback was active and physical presentation timing unavailable.
+The embedded build tag is unlabeled. Media provenance is the preceding
+verified raw flash of the de5a6ba2 image. G0 remains partial.
+
+Evidence: D:/WovenHat-OS-output/g0-frozen-20261207-084428/BOOT0010.TXT.
+
+### Native same-port mouse test confirmed
+
+The operator confirmed that both pointer movement and clicks returned
+after unplugging the mouse and reconnecting it to the same USB port,
+before trying another port. This closes the functional mouse reconnect
+check for the BOOT0010 test setup. The guest log corroborates USB
+re-enumeration during the session, and the operator observation supplies
+the same-port and functional details.
+
+Native GPU recovery, DMA quiescence after unacknowledged removal,
+physical panel presentation timing, independent security review,
+and signing-key custody remain open. G0 remains partial.
+
+## G0 remaining gate preflight and recovery retest
+
+At c5be736b the software VirtIO presentation recovery and framebuffer
+fallback tests passed on QEMU at 1/2/4 CPUs. Recovery-feature kernel
+Clippy with warnings denied and both hardware signer adapter tests
+passed. Evidence: D:/WovenHat-OS-output/g0-recovery-20261207-090940.
+
+The current host exposes Intel UHD 630 and native BOOT0010 recorded
+framebuffer fallback. No native backend calls the physical presentation
+timestamp hook in this checkout. Source retains DMA pages after missing
+VirtIO reset or xHCI Disable Slot acknowledgement. The recovery self-test
+exercises a presentation fault, not unacknowledged physical removal.
+Hardware DMA quiescence and reclamation, native GPU recovery and panel
+timing, independent signed review and witnessed signing custody remain
+open. The native BOOT0010 results were from the earlier de5a6ba2 image.

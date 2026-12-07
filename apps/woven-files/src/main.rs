@@ -71,8 +71,8 @@ fn fail(code: u64) -> ! {
 
 // ---- Tab state ----
 const SIDEBAR_WIDTH: i32 = 190;
-const CONTENT_TOP: i32 = 88;
-const TOOLBAR_Y: i32 = 58;
+const CONTENT_TOP: i32 = 56;
+const TOOLBAR_Y: i32 = 24;
 const REFRESH_X: i32 = 620;
 const TOOLBAR_BUTTON_WIDTH: i32 = 64;
 const TOOLBAR_BUTTON_HEIGHT: i32 = 22;
@@ -518,16 +518,9 @@ fn draw_wex(canvas: &mut Canvas<'_>, size: (i32, i32), pointer: Option<(u16, u16
 
     canvas.fill_rect(0, 0, w as usize, h as usize, BG);
 
-    // Title bar
-    canvas.fill_rect(0, 0, w as usize, 32, TOOLBAR_BG);
-    canvas.fill_rect(0, 31, w as usize, 1, ACCENT);
-
-    KitIcon::WovenHat.draw(canvas, 8, 6, 22);
-    canvas.draw_text_system(34, 8, "WovenHat Explorer", TEXT);
-    canvas.draw_text_system(34, 22, "WEX", TEXT_DIM);
-
-    // Tab bar
-    let tab_y = 34;
+    // Title bar (removed - OS provides window chrome)
+    // Tab bar starts at top
+    let tab_y = 0;
     canvas.fill_rect(0, tab_y, w as usize, 24, TAB_BG);
     canvas.fill_rect(0, tab_y + 23, w as usize, 1, BORDER);
     let tab_w = 130;

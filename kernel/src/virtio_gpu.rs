@@ -8,6 +8,17 @@
 
 use crate::virtio_pci::{DmaPages, Error as TransportError, Queue, Transport};
 
+#[cfg(feature = "stage20-14-recovery-test")]
+use core::sync::atomic::{AtomicBool, Ordering};
+
+#[cfg(feature = "stage20-14-recovery-test")]
+static SIMULATE_ABSENT_DEVICE: AtomicBool = AtomicBool::new(false);
+
+#[cfg(feature = "stage20-14-recovery-test")]
+pub(crate) fn simulate_absent_device(absent: bool) {
+    SIMULATE_ABSENT_DEVICE.store(absent, Ordering::Release);
+}
+
 const VENDOR_VIRTIO: u16 = 0x1af4;
 const DEVICE_GPU: u16 = 0x1050;
 
@@ -345,6 +356,10 @@ impl Gpu {
     /// removal signal without tearing down the PCI topology (which would make
     /// a same-slot re-add invisible).
     pub fn device_present() -> bool {
+        #[cfg(feature = "stage20-14-recovery-test")]
+        if SIMULATE_ABSENT_DEVICE.load(Ordering::Acquire) {
+            return false;
+        }
         (0..crate::hal::pci::topology::MAX_FUNCTIONS)
             .filter_map(crate::hal::pci::device)
             .find(|device| device.vendor_id == VENDOR_VIRTIO && device.device_id == DEVICE_GPU)
