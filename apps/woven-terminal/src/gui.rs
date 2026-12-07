@@ -1,3 +1,4 @@
+use libwoven::desktop_services::{self, CLIPBOARD_SERVICE, MAX_MESSAGE_BYTES};
 use libwoven::gui_protocol;
 use libwoven::layout::Frame;
 use libwoven::ui::{Button, Theme};
@@ -29,6 +30,14 @@ static CANVAS_PIXELS: PixelBuffer = PixelBuffer(core::cell::UnsafeCell::new(
     [0; MAX_SURFACE_WIDTH * MAX_SURFACE_HEIGHT],
 ));
 
+struct ScreenStorage(core::cell::UnsafeCell<crate::screen::Screen>);
+
+// SAFETY: the one GUI entry owns the screen for the lifetime of the process.
+unsafe impl Sync for ScreenStorage {}
+
+static ALTERNATE_SCREEN: ScreenStorage =
+    ScreenStorage(core::cell::UnsafeCell::new(crate::screen::Screen::new()));
+
 fn fail(code: u64) -> ! {
     let _ = libwoven::print("WovenTerminal: failure\n");
     libwoven::exit(code)
@@ -37,7 +46,19 @@ fn fail(code: u64) -> ! {
 const MAX_INPUT: usize = 128;
 const MAX_ROWS: usize = 100;
 const ROW_HEIGHT: i32 = 14;
-const MAX_CLIPBOARD: usize = 4096; // Configurable: 12, 14, 16, 18
+const COPY_X: u16 = 100;
+const PASTE_X: u16 = 170;
+const CLIPBOARD_BUTTON_WIDTH: u16 = 64;
+
+fn clipboard_request(endpoint: u64, operation: u8, input: &[u8]) -> Option<u64> {
+    let mut nonce = [0; 8];
+    libwoven::secure_random(&mut nonce).ok()?;
+    let id = u64::from_le_bytes(nonce);
+    let mut request = [0; MAX_MESSAGE_BYTES];
+    let count = desktop_services::encode_clipboard_request(operation, id, input, &mut request).ok()?;
+    libwoven::ipc_message_send(endpoint, &request[..count]).ok()?;
+    Some(id)
+}
 
 struct TerminalView<'a, 'b> {
     line: &'a [u8],
@@ -46,6 +67,7 @@ struct TerminalView<'a, 'b> {
     clear: &'a Button<'b>,
     history: &'a [[u8; MAX_INPUT]; MAX_ROWS],
     history_len: usize,
+    screen: &'a crate::screen::Screen,
     scroll_offset: usize,
 }
 
@@ -118,9 +140,15 @@ fn draw(
     // Background - Midnight Mint
     canvas.fill_rect(0, 0, width as usize, height as usize, BACKGROUND);
 
+    if view.screen.draw(canvas) {
+        return;
+    }
+
     // Tab bar (no redundant title bar - OS provides window chrome)
     canvas.fill_rect(0, 0, width as usize, 46, rgb(23, 27, 33));
     canvas.draw_text_system(26, 14, "Home", rgb(224, 230, 233));
+    canvas.draw_text_system(i32::from(COPY_X) + 6, 14, "Copy", ACCENT);
+    canvas.draw_text_system(i32::from(PASTE_X) + 6, 14, "Paste", ACCENT);
     canvas.fill_rect(0, 46, width as usize, 1, rgb(40, 40, 60));
 
     // Status bar
@@ -219,7 +247,7 @@ fn render(
 }
 
 macro_rules! render_terminal {
-    ($window:expr, $pointer:expr, $line:expr, $cursor:expr, $status:expr, $clear:expr, $history:expr, $count:expr, $scroll:expr) => {{
+    ($window:expr, $pointer:expr, $line:expr, $cursor:expr, $status:expr, $clear:expr, $history:expr, $count:expr, $scroll:expr, $screen:expr) => {{
         let view = TerminalView {
             line: $line,
             cursor: $cursor,
@@ -228,6 +256,7 @@ macro_rules! render_terminal {
             history: $history,
             history_len: $count,
             scroll_offset: $scroll,
+            screen: $screen,
         };
         render($window, $pointer, &view)
     }};
@@ -280,6 +309,9 @@ pub fn run(shell: Option<&[u8]>) -> ! {
     let mut history = [[0u8; MAX_INPUT]; MAX_ROWS];
     let mut history_count = 0usize;
     let mut jobs = crate::Jobs::desktop();
+    // SAFETY: run is entered once, and child execution never enters the GUI.
+    let screen = unsafe { &mut *ALTERNATE_SCREEN.0.get() };
+    screen.resize(WIDTH as usize, HEIGHT as usize);
     let line = [0u8; MAX_INPUT];
     let status: &[u8] = b"Ready for a bounded command preview";
     let mut scroll_offset = 0usize;
@@ -292,7 +324,7 @@ pub fn run(shell: Option<&[u8]>) -> ! {
         &clear,
         &history,
         history_count,
-        scroll_offset
+        scroll_offset, &screen
     ) {
         fail(3)
     }
@@ -313,7 +345,7 @@ pub fn run(shell: Option<&[u8]>) -> ! {
         fail(5)
     }
     let _ = libwoven::print("WovenTerminal: window opened\n");
-    let mut message = [0u8; 64];
+    let mut message = [0u8; MAX_MESSAGE_BYTES];
     let mut line = [0u8; MAX_INPUT];
     let mut cursor = 0;
     let mut commands = [[0u8; MAX_INPUT]; 16];
@@ -323,8 +355,9 @@ pub fn run(shell: Option<&[u8]>) -> ! {
     let mut length = 0usize;
     let mut status: &[u8] = b"Ready for a bounded command preview";
     let mut pointer = None;
-    let mut clipboard = [0u8; MAX_CLIPBOARD];
-    let mut clipboard_len = 0usize;
+    let mut clipboard_endpoint = None;
+    let mut clipboard_pending = None;
+    let mut clipboard_press = None;
     let mut job_column = 0usize;
     loop {
         let deadline = jobs.pending().then(|| libwoven::ticks().saturating_add(1));
@@ -333,9 +366,14 @@ pub fn run(shell: Option<&[u8]>) -> ! {
         }
         let was_running = jobs.foreground_pending();
         let mut changed = false;
-        let foreground_status = jobs.poll(&mut |bytes| {
+        let foreground_status = jobs.poll(&mut |foreground, bytes| {
             for &byte in bytes {
-                if byte == b'\r' {
+                let control = foreground && (screen.control_pending() || byte == 0x1b);
+                if foreground && screen.feed(byte) {
+                    changed = true;
+                    continue;
+                }
+                if control || byte == b'\r' {
                     continue;
                 }
                 if job_column == 0 {
@@ -357,6 +395,7 @@ pub fn run(shell: Option<&[u8]>) -> ! {
             }
         });
         if was_running && !jobs.foreground_pending() {
+            screen.leave();
             status = if foreground_status.is_some_and(|status| status != 0) {
                 b"Foreground command failed"
             } else {
@@ -367,12 +406,35 @@ pub fn run(shell: Option<&[u8]>) -> ! {
         if changed {
             scroll_offset = 0;
             if !render_terminal!(&window, pointer, &line[..length], cursor, status, &clear,
-                &history, history_count, scroll_offset) {
+                &history, history_count, scroll_offset, &screen) {
                 fail(9)
             }
         }
         if let Ok((message_length, sender)) = libwoven::message_receive(&mut message) {
             if sender != shell {
+                if let Some((request, operation)) = clipboard_pending {
+                    if let Ok(text) = desktop_services::clipboard_response(&message[..message_length], request) {
+                        clipboard_pending = None;
+                        if operation == 2 {
+                            for byte in text.iter().copied().filter(|byte| (b' '..=b'~').contains(byte)) {
+                                if length == MAX_INPUT {
+                                    break;
+                                }
+                                line.copy_within(cursor..length, cursor + 1);
+                                line[cursor] = byte;
+                                cursor += 1;
+                                length += 1;
+                            }
+                            status = b"Pasted from desktop clipboard";
+                        } else {
+                            status = b"Copied to desktop clipboard";
+                        }
+                        if !render_terminal!(&window, pointer, &line[..length], cursor, status,
+                            &clear, &history, history_count, scroll_offset, &screen) {
+                            fail(9)
+                        }
+                    }
+                }
                 continue;
             }
             if message.get(..message_length.min(4)) == Some(&b"WCLS"[..]) {
@@ -380,6 +442,7 @@ pub fn run(shell: Option<&[u8]>) -> ! {
             }
             if message.get(..message_length) == Some(&b"WCAN"[..]) {
                 clear.cancel_pointer();
+                clipboard_press = None;
                 if !render_terminal!(
                     &window,
                     pointer,
@@ -389,7 +452,7 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                     &clear,
                     &history,
                     history_count,
-                    scroll_offset
+                    scroll_offset, &screen
                 ) {
                     fail(9)
                 }
@@ -414,9 +477,10 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                             &clear,
                             &history,
                             history_count,
-                            scroll_offset
+                            scroll_offset, &screen
                         ) {
                             let previous = core::mem::replace(&mut window, resized);
+                            screen.resize(window.width() as usize, window.height() as usize);
                             drop(previous);
                             let _ = libwoven::print("WovenTerminal: window resized\n");
                         } else {
@@ -445,7 +509,7 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                     &clear,
                     &history,
                     history_count,
-                    scroll_offset
+                    scroll_offset, &screen
                 ) {
                     fail(9)
                 }
@@ -457,6 +521,36 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                 let local_y = u16::from_le_bytes([message[8], message[9]]);
                 let pointer_pressed = message[5] != 0;
                 pointer = Some((local_x, local_y));
+                let clipboard_control = if (6..38).contains(&local_y) {
+                    if (COPY_X..COPY_X + CLIPBOARD_BUTTON_WIDTH).contains(&local_x) {
+                        Some(1)
+                    } else if (PASTE_X..PASTE_X + CLIPBOARD_BUTTON_WIDTH).contains(&local_x) {
+                        Some(2)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if screen.active() {
+                    continue;
+                }
+                if pointer_pressed {
+                    clipboard_press = clipboard_control;
+                } else if let Some(operation) = clipboard_press.take().filter(|id| Some(*id) == clipboard_control) {
+                    if clipboard_endpoint.is_none() {
+                        clipboard_endpoint = libwoven::ipc_service_discover(CLIPBOARD_SERVICE).ok();
+                    }
+                    let input = if operation == 1 { &line[..length] } else { &[] };
+                    clipboard_pending = clipboard_endpoint
+                        .and_then(|endpoint| clipboard_request(endpoint, operation, input))
+                        .map(|request| (request, operation));
+                    status = if clipboard_pending.is_some() {
+                        b"Waiting for desktop clipboard"
+                    } else {
+                        b"Clipboard unavailable"
+                    };
+                }
                 if clear.pointer(i32::from(local_x), i32::from(local_y), pointer_pressed) {
                     length = 0;
                     cursor = 0;
@@ -476,7 +570,7 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                     &clear,
                     &history,
                     history_count,
-                    scroll_offset
+                    scroll_offset, &screen
                 ) {
                     fail(9)
                 }
@@ -496,6 +590,32 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                 None
             };
             if let Some((code, ascii)) = key {
+                if screen.active() && jobs.foreground_pending() {
+                    use gui_protocol::key;
+                    let ascii = [ascii.unwrap_or(0)];
+                    let input: &[u8] = match code {
+                        key::ASCII if ascii[0] == 3 => {
+                            jobs.interrupt();
+                            continue;
+                        }
+                        key::ASCII if ascii[0] != 0 => &ascii,
+                        key::ENTER => b"\r",
+                        key::BACKSPACE => b"\x7f",
+                        key::TAB => b"\t",
+                        key::ARROW_UP => b"\x1b[A",
+                        key::ARROW_DOWN => b"\x1b[B",
+                        key::ARROW_RIGHT => b"\x1b[C",
+                        key::ARROW_LEFT => b"\x1b[D",
+                        key::HOME => b"\x1b[H",
+                        key::END => b"\x1b[F",
+                        key::PAGE_UP => b"\x1b[5~",
+                        key::PAGE_DOWN => b"\x1b[6~",
+                        key::DELETE => b"\x1b[3~",
+                        _ => continue,
+                    };
+                    jobs.send_input(input);
+                    continue;
+                }
                 let mut presented_output = false;
                 match code {
                     gui_protocol::key::ENTER => {
@@ -508,11 +628,6 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                         commands[slot][..length].copy_from_slice(&line[..length]);
                         command_count += 1;
                         recall = None;
-                        // Copy current line to clipboard before executing
-                        if length > 0 {
-                            clipboard_len = length.min(MAX_CLIPBOARD);
-                            clipboard[..clipboard_len].copy_from_slice(&line[..clipboard_len]);
-                        }
                         let command = parse(&line[..length]);
                         if command == Command::Quit {
                             jobs.shutdown();
@@ -534,6 +649,9 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                         let mut append = |bytes: &[u8]| {
                             use crate::ansi::Action;
                             for &byte in bytes {
+                                if screen.feed(byte) {
+                                    continue;
+                                }
                                 if byte == 0x1b {
                                     sequence_len = 1;
                                     sequence[0] = byte;
@@ -670,13 +788,17 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                             if byte == 0x03 {
                                 jobs.interrupt();
                             } else if byte == 0x16 {
-                                // Ctrl+V: paste from clipboard
-                                let count = clipboard_len.min(MAX_INPUT - length);
-                                line.copy_within(cursor..length, cursor + count);
-                                line[cursor..cursor + count].copy_from_slice(&clipboard[..count]);
-                                cursor += count;
-                                length += count;
-                                status = b"Pasted from clipboard";
+                                if clipboard_endpoint.is_none() {
+                                    clipboard_endpoint = libwoven::ipc_service_discover(CLIPBOARD_SERVICE).ok();
+                                }
+                                clipboard_pending = clipboard_endpoint
+                                    .and_then(|endpoint| clipboard_request(endpoint, 2, &[]))
+                                    .map(|request| (request, 2));
+                                status = if clipboard_pending.is_some() {
+                                    b"Waiting for desktop clipboard"
+                                } else {
+                                    b"Clipboard unavailable"
+                                };
                             } else if (b' '..=b'~').contains(&byte) && length < MAX_INPUT {
                                 line.copy_within(cursor..length, cursor + 1);
                                 line[cursor] = byte;
@@ -699,7 +821,7 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                     &clear,
                     &history,
                     history_count,
-                    scroll_offset
+                    scroll_offset, &screen
                 ) {
                     fail(9)
                 }

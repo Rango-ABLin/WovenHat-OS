@@ -898,6 +898,9 @@ struct Desktop {
     semantic_count: usize,
     selected: usize,
     children: [Option<Child>; MAX_CHILDREN],
+    // WeaveLaunch: recent activity
+    recent_apps: [usize; 8],
+    recent_count: usize,
 }
 
 impl Desktop {
@@ -982,6 +985,8 @@ impl Desktop {
         semantic_count: 0,
         selected: 0,
         children: [None; MAX_CHILDREN],
+        recent_apps: [0; 8],
+        recent_count: 0,
     };
 
     fn screen(&self) -> Area {
@@ -1355,6 +1360,17 @@ impl Desktop {
             },
             _ => false,
         };
+        if started {
+            if !self.recent_apps[..self.recent_count].contains(&index) {
+                if self.recent_count < 8 {
+                    self.recent_apps[self.recent_count] = index;
+                    self.recent_count += 1;
+                } else {
+                    for i in 0..7 { self.recent_apps[i] = self.recent_apps[i + 1]; }
+                    self.recent_apps[7] = index;
+                }
+            }
+        }
         if !started {
             let mut message = [0u8; 64];
             let prefix = b"Could not start ";

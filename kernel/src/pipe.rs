@@ -252,6 +252,12 @@ pub fn read_state(id: PipeId) -> Option<(usize, bool)> {
     Some((pipe.len, pipe.writers == 0))
 }
 
+pub fn write_state(id: PipeId) -> Option<(usize, bool)> {
+    let table = TABLE.lock();
+    let pipe = table.get(id).ok()?;
+    Some((PIPE_BUFFER - pipe.len, pipe.readers == 0))
+}
+
 pub fn read(id: PipeId, buf: &mut [u8]) -> Result<usize, Error> {
     if buf.is_empty() {
         return Ok(0);

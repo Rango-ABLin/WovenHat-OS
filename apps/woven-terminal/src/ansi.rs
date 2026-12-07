@@ -223,6 +223,9 @@ impl Parser {
         let param0 = if self.param_count > 0 { self.params[0] } else { 0 };
         // Private mode set/reset (DECSET/DECRST)
         if self.intermediate == b'?' {
+            if matches!(param0, 47 | 1047 | 1049) && matches!(final_byte, b'h' | b'l') {
+                return Action::AlternateScreen(final_byte == b'h');
+            }
             if param0 == 2004 {
                 match final_byte {
                     b'h' => {
@@ -262,6 +265,8 @@ impl Parser {
                 if self.param_count >= 2 { self.params[1] } else { 1 },
                 param0.max(1),
             ),
+            b's' => Action::SaveCursor,
+            b'u' => Action::RestoreCursor,
             b'J' => Action::ClearScreen(param0),
             b'K' => Action::ClearLine(param0),
             b'S' => Action::ScrollUp(param0.max(1)),
@@ -272,6 +277,10 @@ impl Parser {
 
     pub fn attributes(&self) -> &Attributes {
         &self.attrs
+    }
+
+    pub fn control_pending(&self) -> bool {
+        !matches!(self.state, State::Normal)
     }
 
     fn set_colors(&mut self) {
@@ -324,6 +333,7 @@ pub enum Action {
     CursorLeft(u16),
     CursorRight(u16),
     CursorHome(u16, u16), // (col, row)
+    AlternateScreen(bool),
     ClearScreen(u16),
     ClearLine(u16),
     ScrollUp(u16),

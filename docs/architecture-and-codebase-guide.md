@@ -6,6 +6,12 @@ an owned read descriptor. The GUI is the sole reader of its capture pipes.
 It checks them on timer wakeups while jobs exist and reads only queued
 bytes. Blocking pipe reads remain available to other callers.
 
+The Terminal alternate screen maintains a bounded cell grid outside the
+userspace stack. It draws foreground output and routes supported input
+bytes back through the job's private stdin pipe. Desktop clipboard replies
+are matched to the request in the normal GUI mailbox loop. OpenAccess bit
+8 requests truncation under the existing write-authority boundary.
+
 ## WovenHat Icon Kit v1
 
 The desktop and WovenHat Explorer share the supplied transparent icon

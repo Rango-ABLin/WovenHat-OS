@@ -502,7 +502,7 @@ fn encode_payload_request(
     Ok(total)
 }
 
-fn encode_clipboard_request(
+pub fn encode_clipboard_request(
     operation: u8,
     id: u64,
     payload: &[u8],
@@ -512,6 +512,17 @@ fn encode_clipboard_request(
         return Err(Error::InvalidResponse);
     }
     encode_payload_request(*b"WCB1", operation, id, payload, output)
+}
+
+/// Decode an asynchronous clipboard response for the matching request.
+pub fn clipboard_response(bytes: &[u8], request: u64) -> Result<&[u8], Error> {
+    let reply = decode_clipboard_response(bytes, None)?;
+    if bytes[8..16] != request.to_le_bytes() || reply.status != STATUS_OK {
+        return Err(Error::InvalidResponse);
+    }
+    let payload = &bytes[28..];
+    core::str::from_utf8(payload).map_err(|_| Error::InvalidResponse)?;
+    Ok(payload)
 }
 
 fn decode_clipboard_response(

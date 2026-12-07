@@ -11,6 +11,7 @@ use wovenhat_terminal::{
 
 mod ansi;
 mod gui;
+mod screen;
 
 libwoven::entry!(main);
 
@@ -98,6 +99,7 @@ struct Job {
     group: u64,
     last_status: u64,
     reader: Option<u64>,
+    input: Option<u64>,
 }
 
 pub(crate) struct Jobs {
@@ -137,6 +139,9 @@ impl Jobs {
                 }
             }
             if job.reader.is_none() && job.pids[..job.count].iter().all(|pid| pid.0 == 0) {
+                if let Some(input) = job.input.take() {
+                    let _ = libwoven::close(input);
+                }
                 if self.foreground == Some(index) {
                     foreground_status = Some(job.last_status);
                 }
@@ -159,6 +164,9 @@ impl Jobs {
             if let Some(reader) = job.reader {
                 let _ = libwoven::close(reader);
             }
+            if let Some(input) = job.input {
+                let _ = libwoven::close(input);
+            }
             for pid in job.pids[..job.count].iter().filter(|pid| pid.0 != 0) {
                 let _ = libwoven::kill(libwoven::process::SignalTarget::Process(*pid), 1);
             }
@@ -170,6 +178,18 @@ impl Jobs {
         }
     }
 
+    pub(crate) fn send_input(&self, bytes: &[u8]) {
+        let Some(input) = self.foreground.and_then(|slot| self.entries[slot])
+            .and_then(|job| job.input)
+        else {
+            return;
+        };
+        if matches!(libwoven::pipe_write_state(input), Ok((free, false)) if free >= bytes.len()) {
+            // FileWrite reports a closed pipe without raising SIGPIPE in the GUI.
+            let _ = libwoven::write_file(input, bytes);
+        }
+    }
+
     pub(crate) fn interrupt(&mut self) {
         self.sleep_until = None;
         if let Some(job) = self.foreground.and_then(|slot| self.entries[slot]) {
@@ -177,11 +197,12 @@ impl Jobs {
         }
     }
 
-    pub(crate) fn poll(&mut self, output: &mut impl FnMut(&[u8])) -> Option<u64> {
+    pub(crate) fn poll(&mut self, output: &mut impl FnMut(bool, &[u8])) -> Option<u64> {
         if self.sleep_until.is_some_and(|deadline| libwoven::ticks() >= deadline) {
             self.sleep_until = None;
         }
-        for job in self.entries.iter_mut().flatten() {
+        for (index, job) in self.entries.iter_mut().enumerate() {
+            let Some(job) = job else { continue };
             let Some(reader) = job.reader else { continue };
             match libwoven::pipe_read_state(reader) {
                 Ok((0, false)) => {}
@@ -189,7 +210,7 @@ impl Jobs {
                     let mut bytes = [0; 512];
                     let count = available.min(bytes.len());
                     if let Ok(count) = libwoven::read(reader, &mut bytes[..count]) {
-                        output(&bytes[..count]);
+                        output(self.foreground == Some(index), &bytes[..count]);
                     } else {
                         let _ = libwoven::close(reader);
                         job.reader = None;
@@ -733,7 +754,7 @@ fn redirect(
     } else if append {
         ACCESS_READ | ACCESS_WRITE_CREATE
     } else {
-        ACCESS_WRITE_CREATE
+        ACCESS_WRITE_CREATE | libwoven::OPEN_TRUNCATE
     };
     let descriptor = libwoven::open_access(path, access).map_err(|_| 1_u64)?;
     if append {
@@ -791,6 +812,21 @@ fn execute_shell(input: &[u8], jobs: &mut Jobs, output: &mut impl FnMut(&[u8]), 
     } else {
         None
     };
+    let input_pipe = if deferred && !line.background {
+        match libwoven::pipe() {
+            Ok(pair) => Some(pair),
+            Err(_) => {
+                close_pipes(&pipes);
+                if let Some((reader, writer)) = capture {
+                    close_pipes(&[[reader, writer]]);
+                }
+                output(b"WovenTerminal: cannot allocate input pipe\n");
+                return 1;
+            }
+        }
+    } else {
+        None
+    };
     let mut children = [libwoven::process::Id(0); MAX_PIPE_COMMANDS];
     let mut child_count = 0usize;
     let mut group = 0u64;
@@ -800,6 +836,9 @@ fn execute_shell(input: &[u8], jobs: &mut Jobs, output: &mut impl FnMut(&[u8]), 
             Err(_) => {
                 close_pipes(&pipes);
                 if let Some((reader, writer)) = capture {
+                    close_pipes(&[[reader, writer]]);
+                }
+                if let Some((reader, writer)) = input_pipe {
                     close_pipes(&[[reader, writer]]);
                 }
                 for pid in &children[..child_count] {
@@ -825,6 +864,12 @@ fn execute_shell(input: &[u8], jobs: &mut Jobs, output: &mut impl FnMut(&[u8]), 
                     && libwoven::dup2(pipes[stage][1], libwoven::syscall::STDOUT).is_err())
             {
                 libwoven::exit(1);
+            }
+            if let Some((reader, writer)) = input_pipe {
+                if stage == 0 && libwoven::dup2(reader, libwoven::syscall::STDIN).is_err() {
+                    libwoven::exit(1);
+                }
+                close_pipes(&[[reader, writer]]);
             }
             if let Some((reader, writer)) = capture {
                 if libwoven::dup2(writer, libwoven::syscall::STDERR).is_err()
@@ -883,12 +928,17 @@ fn execute_shell(input: &[u8], jobs: &mut Jobs, output: &mut impl FnMut(&[u8]), 
             let _ = libwoven::close(writer);
             reader
         });
+        let input = input_pipe.map(|(reader, writer)| {
+            let _ = libwoven::close(reader);
+            writer
+        });
         let job = Job {
             count: child_count,
             pids: children,
             group,
             last_status: 0,
             reader,
+            input,
         };
         let slot = jobs.entries.iter().position(Option::is_none)
             .expect("job capacity checked before launch");

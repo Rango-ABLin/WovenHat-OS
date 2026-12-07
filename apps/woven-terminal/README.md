@@ -31,8 +31,11 @@ are run by `scripts/test-terminal-qemu.py`.
 Top-level external commands, pipelines, and the desktop `sleep` builtin
 keep the window event loop active. Compound shell scripts still run
 synchronously. The text transcript handles ANSI foreground colors, screen and
-line clearing, carriage return, and backspace. Paste uses a session-local
-buffer. Full-screen terminal emulation and a shared
-desktop clipboard require additional integration. The file-open ABI supports
-create and write access. It supplies no truncate flag, so overwrite
-redirection does not shorten an existing destination file.
+line clearing, carriage return, and backspace. The Copy and Paste controls
+exchange command-line text with the shared desktop clipboard.
+The ANSI alternate screen supports a bounded cell grid with positioning,
+erase, scroll and foreground colors. It sends supported navigation and
+text keys to the foreground process through a bounded pipe. PTY-specific
+terminal negotiation and complete VT compatibility remain open.
+Overwrite redirection truncates
+writable files, including through the native WovenFS backend.

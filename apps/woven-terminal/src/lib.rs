@@ -516,3 +516,6 @@ mod tests {
 
 #[cfg(test)]
 mod ansi;
+
+#[cfg(test)]
+mod screen;

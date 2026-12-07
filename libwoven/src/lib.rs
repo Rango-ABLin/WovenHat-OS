@@ -143,6 +143,7 @@ pub mod terminal {
     pub const TIOCGPGRP: u64 = 0x540f;
     pub const TIOCSPGRP: u64 = 0x5410;
     pub const PIPE_READ_STATE: u64 = 0x8008_57a0;
+    pub const PIPE_WRITE_STATE: u64 = 0x8008_57a1;
     pub const TIOCGPTN: u64 = 0x8004_5430;
 
     #[repr(C)]
@@ -16269,9 +16270,15 @@ pub fn open(path: &str) -> Result<u64, Error> {
     check(unsafe { syscall::open(path.as_ptr(), path.len(), 0) })
 }
 
-/// Open a path with bounded access bits: 1=read, 2=write, 4=create.
+/// Clear an existing writable file as part of opening it.
+pub const OPEN_TRUNCATE: u64 = 8;
+
+/// Open a path with access bits 1 (read), 2 (write), 4 (create), and 8 (truncate).
 pub fn open_access(path: &str, access: u64) -> Result<u64, Error> {
-    if access & !7 != 0 || access & 3 == 0 || (access & 4 != 0 && access & 2 == 0) {
+    if access & !(7 | OPEN_TRUNCATE) != 0
+        || access & 3 == 0
+        || (access & (4 | OPEN_TRUNCATE) != 0 && access & 2 == 0)
+    {
         return Err(Error::Failed);
     }
     check(unsafe { syscall::open_access(path.as_ptr(), path.len(), access) })
@@ -16812,10 +16819,19 @@ pub fn set_foreground_process_group(group: u64) -> Result<(), Error> {
 
 /// Sample the queued byte count and writer-closed state of an owned pipe reader.
 pub fn pipe_read_state(descriptor: u64) -> Result<(usize, bool), Error> {
+    pipe_state(descriptor, terminal::PIPE_READ_STATE)
+}
+
+/// Sample free capacity and reader closure on an owned pipe writer.
+pub fn pipe_write_state(descriptor: u64) -> Result<(usize, bool), Error> {
+    pipe_state(descriptor, terminal::PIPE_WRITE_STATE)
+}
+
+fn pipe_state(descriptor: u64, request: u64) -> Result<(usize, bool), Error> {
     let mut state = 0u64;
     // SAFETY: the ioctl writes exactly eight bytes to this live local.
     check(unsafe {
-        syscall::ioctl(descriptor, terminal::PIPE_READ_STATE, (&mut state as *mut u64) as u64)
+        syscall::ioctl(descriptor, request, (&mut state as *mut u64) as u64)
     })?;
     Ok(((state & !(1 << 63)) as usize, state >> 63 != 0))
 }

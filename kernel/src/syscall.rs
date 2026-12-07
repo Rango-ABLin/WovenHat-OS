@@ -798,7 +798,8 @@ fn sys_open_access(user_path: u64, length: u64, access: u64) -> u64 {
     };
     if length == 0
         || length > MAX_PATH_SIZE
-        || access & !7 != 0
+        || access & !(7 | libwoven::OPEN_TRUNCATE) != 0
+        || (access & libwoven::OPEN_TRUNCATE != 0 && access & 2 == 0)
         || access & 3 == 0
         || (access & 4 != 0 && access & 2 == 0)
     {
@@ -1485,8 +1486,9 @@ fn sys_sync() -> u64 {
 }
 
 fn sys_ioctl(fd: u64, request: u64, argument: u64) -> u64 {
-    if request == libwoven::terminal::PIPE_READ_STATE {
-        let Some((available, eof)) = crate::task::pipe_read_state_current(fd) else {
+    if matches!(request, libwoven::terminal::PIPE_READ_STATE | libwoven::terminal::PIPE_WRITE_STATE) {
+        let write = request == libwoven::terminal::PIPE_WRITE_STATE;
+        let Some((available, eof)) = crate::task::pipe_state_current(fd, write) else {
             return SYSCALL_ERROR;
         };
         let state = (available as u64) | ((eof as u64) << 63);

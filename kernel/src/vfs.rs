@@ -1072,6 +1072,33 @@ pub fn open(path: &str) -> Result<OpenFileId, Error> {
     open_files.alloc(node, generation)
 }
 
+/// Open and clear a writable file while holding its registry identity stable.
+pub fn open_truncate(path: &str) -> Result<OpenFileId, Error> {
+    validate_absolute_path(path)?;
+    let mut files = OPEN_FILES.lock();
+    let mut registry = REGISTRY.lock();
+    let index = registry.nodes.iter().position(|node| node.matches(path))
+        .ok_or(Error::NotFound)?;
+    let node = &registry.nodes[index];
+    if node.kind != NodeKind::File || !node.writable || !access_allowed(node, true) {
+        return Err(Error::ReadOnly);
+    }
+    let generation = registry.generations[index];
+    let id = files.alloc(index, generation)?;
+    let node = &mut registry.nodes[index];
+    node.data.fill(0);
+    node.backing = None;
+    node.length = 0;
+    registry.versions[index] = registry.versions[index].wrapping_add(1);
+    crate::file_frames::replace(index, generation, &[]);
+    drop(registry);
+    drop(files);
+    if path.starts_with("/mnt/") {
+        crate::storage::mark_mnt_dirty();
+    }
+    Ok(id)
+}
+
 /// Increase the reference count of an existing open-file description.
 /// Used by fork (and future dup) so parent and child share the offset.
 pub fn clone_open_file(id: OpenFileId) -> Result<OpenFileId, Error> {
@@ -1798,6 +1825,20 @@ pub fn self_test() -> bool {
         Err(_) => false,
     };
 
+    let truncate_ok = match open_truncate("/tmp/vfs-self-test") {
+        Ok(writer) => {
+            let ok = file_size(writer) == Ok(0)
+                && write(writer, b"x") == Ok(1)
+                && read_all("/tmp/vfs-self-test", &mut buffer) == Ok(1)
+                && buffer[0] == b'x';
+            let _ = close_open_file(writer);
+            ok
+        }
+        Err(_) => false,
+    };
+    let protected_truncate = open_truncate("/etc/motd") == Err(Error::ReadOnly)
+        && read_all("/etc/motd", &mut complete) == Ok(24);
+
     // After closing all clones the description table should release the slots.
     let cleaned = open_file_description_count() == 0;
 
@@ -1805,6 +1846,8 @@ pub fn self_test() -> bool {
     let boot_nodes = node_count() == 8;
 
     root_ok
+        && truncate_ok
+        && protected_truncate
         && mnt_ok
         && inserted
         && duplicate

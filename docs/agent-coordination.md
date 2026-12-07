@@ -12753,3 +12753,7 @@ Codex is implementing desktop job output and nonblocking GUI waiting. Editing Te
 Codex reserved QEMU lane for Terminal foreground/background tests. Evidence: D:/WovenHat-OS-output/terminal-jobs-20261207-135435.
 
 Terminal focused job output and responsiveness passed isolated QEMU on 1/2/4 CPUs. QEMU lane released.
+
+Codex working on Terminal display mode, clipboard integration, and the existing file open contract for overwrite redirection.
+
+Codex reserved the QEMU lane for isolated Terminal alternate screen, clipboard and redirection verification. Evidence: D:/WovenHat-OS-output/terminal-screen-20261207-145245.

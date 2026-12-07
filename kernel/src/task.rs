@@ -5440,6 +5440,10 @@ fn open_current_with_access(
     access: u64,
     legacy_create: bool,
 ) -> Result<u64, FileError> {
+    let truncate = access & libwoven::OPEN_TRUNCATE != 0;
+    if truncate && (access & 2 == 0 || path.starts_with("/dev/")) {
+        return Err(FileError::PermissionDenied);
+    }
     if path == "/dev/ptmx" {
         if !current_has(Capability::Console) {
             return Err(FileError::PermissionDenied);
@@ -5464,7 +5468,7 @@ fn open_current_with_access(
     let read = access & 1 != 0;
     let write = access & 2 != 0;
     let create = access & 4 != 0;
-    if access & !7 != 0
+    if access & !(7 | libwoven::OPEN_TRUNCATE) != 0
         || !read && !write
         || create && !write
         || (read && !current_has(Capability::FileRead))
@@ -5483,6 +5487,17 @@ fn open_current_with_access(
     {
         return Err(FileError::PermissionDenied);
     }
+    let native = path.starts_with("/wfs/")
+        || (path.starts_with("/mnt/") && crate::storage::mnt_wovenfs());
+    if truncate {
+        let processes = process_table_lock();
+        let has_descriptor = processes.iter().flatten()
+            .find(|process| process.id.as_u64() == current_process_id())
+            .is_some_and(|process| process.files[3..].iter().any(Option::is_none));
+        if !has_descriptor {
+            return Err(FileError::TooManyFiles);
+        }
+    }
     if touches_mnt(&path) {
         if !crate::storage::mnt_mounted() {
             return Err(FileError::NotFound);
@@ -5493,9 +5508,16 @@ fn open_current_with_access(
             Err(error) => return Err(map_ensure_file_error(error)),
         }
     }
-    let file = match vfs::open(&path) {
+    let file = match if truncate && !native {
+        vfs::open_truncate(&path)
+    } else {
+        vfs::open(&path)
+    } {
         Ok(id) => id,
-        Err(_) => {
+        Err(error) => {
+            if truncate && !matches!(error, vfs::Error::NotFound) {
+                return Err(map_vfs_file_error(error));
+            }
             // Legacy Open retains its established implicit-create behavior.
             if !(legacy_create || create)
                 || !current_has(Capability::FileWrite)
@@ -5518,21 +5540,22 @@ fn open_current_with_access(
             vfs::open(&path).map_err(|_| FileError::NotFound)?
         }
     };
-    let process_id = current_process_id();
-    let mut processes = process_table_lock();
-    let process = processes
-        .iter_mut()
-        .flatten()
-        .find(|process| process.id.as_u64() == process_id)
-        .ok_or(FileError::NoProcess)?;
-    let descriptor = (3..MAX_FILE_DESCRIPTORS)
-        .find(|descriptor| process.files[*descriptor].is_none())
-        .ok_or(FileError::TooManyFiles)?;
-    process.files[descriptor] = Some(FdKind::File {
+    if truncate && native {
+        let result = crate::wfs::truncate_vfs_path_with_publish(&path, crate::timer::ticks(), || {
+            vfs::commit_backend_write(file, 0, &[], 0, 0)
+        });
+        if !matches!(result, Ok(Ok(0))) {
+            let _ = vfs::close_open_file(file);
+            return Err(FileError::BadDescriptor);
+        }
+    }
+    install_current_fd(FdKind::File {
         id: file,
         scope: wovenguard::classify_file_path(&path),
-    });
-    Ok(descriptor as u64)
+    })
+    .inspect_err(|_| {
+        let _ = vfs::close_open_file(file);
+    })
 }
 
 /// Checked access-mode entry for the versioned OpenAccess syscall.
@@ -5552,14 +5575,15 @@ pub fn descriptor_is_open(descriptor: u64) -> bool {
         .is_some_and(Option::is_some)
 }
 
-pub fn pipe_read_state_current(descriptor: u64) -> Option<(usize, bool)> {
+pub fn pipe_state_current(descriptor: u64, write: bool) -> Option<(usize, bool)> {
     let descriptor = usize::try_from(descriptor).ok()?;
     let pid = current_process_id();
     let fd = process_table_lock().iter().flatten()
         .find(|process| process.id.as_u64() == pid)?
         .files.get(descriptor).copied().flatten()?;
     match fd {
-        FdKind::PipeRead(id) => crate::pipe::read_state(id),
+        FdKind::PipeRead(id) if !write => crate::pipe::read_state(id),
+        FdKind::PipeWrite(id) if write => crate::pipe::write_state(id),
         _ => None,
     }
 }

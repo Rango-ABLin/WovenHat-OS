@@ -16651,3 +16651,24 @@ default kernel Clippy passed. Shared desktop boot was blocked by
 WovenFiles package installation, so the focused matrix used an
 isolated checkout with the previously built companion apps.
 Evidence: D:/WovenHat-OS-output/terminal-jobs-20261207-135435.
+
+## WovenTerminal alternate screen, clipboard and overwrite redirection
+
+The alternate screen uses a bounded cell grid with cursor placement,
+erase, scrolling and foreground colors. Supported keys go to the
+foreground job through a private stdin pipe while the grid is active.
+Copy and Paste exchange command-line text with the desktop clipboard
+broker from the GUI mailbox loop.
+
+OpenAccess now has a write-authorized truncate bit. Ordinary VFS
+truncation retains file identity and invalidates cached versions.
+Native WovenFS uses an empty-file commit before publishing the new size.
+
+Terminal and clipboard host tests, workspace tests and warning-denying
+Clippy passed. An initial QEMU page fault exposed the 64 KiB GUI stack
+limit. Moving the grid out of the stack restored Terminal startup.
+The isolated 1/2/4-CPU desktop runs passed the short-over-long overwrite
+journey on /tmp. VT compatibility and PTY negotiation are incomplete.
+Native WovenFS truncation was built but has no native runtime evidence.
+
+Evidence: D:/WovenHat-OS-output/terminal-screen-20261207-145245.

@@ -2710,6 +2710,32 @@ pub fn write_vfs_path_at_with_publish<T, E>(
     Ok(publish(&out[..length], length, written))
 }
 
+/// Commit an empty native file, then publish its new size under the mutation lock.
+#[cfg(not(test))]
+pub fn truncate_vfs_path_with_publish<T>(
+    path: &str,
+    now: u64,
+    publish: impl FnOnce() -> T,
+) -> Result<T, Error> {
+    let _mutation = MUTATION.lock();
+    let native = checked_vfs_path(path)?;
+    with_root_volume(|volume| {
+        let inode = volume.resolve_path(&native)?;
+        volume.write_file(inode, &[], now)
+    })
+    .unwrap_or(Err(Error::Device))?;
+    Ok(publish())
+}
+
+#[cfg(test)]
+pub fn truncate_vfs_path_with_publish<T>(
+    _path: &str,
+    _now: u64,
+    _publish: impl FnOnce() -> T,
+) -> Result<T, Error> {
+    Err(Error::Device)
+}
+
 /// Commit a bounded group of exact-length native file replacements together.
 #[cfg(not(test))]
 pub fn write_vfs_paths_atomic(paths: &[(&str, &[u8])], now: u64) -> Result<(), Error> {
