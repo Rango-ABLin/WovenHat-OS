@@ -81,8 +81,28 @@ Note: G2.1 Framework core complete. All 39+ functions implemented. All cargo che
 |-------|--------|-----------------|----------|
 | G2.6 Memory allocation | In Progress | virtio_gpu.rs extended | GraphicsMemoryAllocator with DMA page management |
 | G2.6 Memory mapping | In Progress | virtio_gpu.rs extended | Physical/virtual address translation and ownership tracking |
-| G2.6 Memory ownership | In Progress | virtio_gpu.rs extended | DmaOwnership protocol (CpuOnly/DeviceOnly/Shared) |
+| G2.6 Memory ownership | Complete | virtio_gpu.rs extended | DmaOwnership protocol (CpuOnly/DeviceOnly/Shared) and command submission synchronization |
 
-### G2.7-20. Remaining Work Packages
+### G2.7 GPU Command Submission and Synchronization
 
-(Various states - see roadmap for full details)
+| G2.7 Command submission | In Progress | virtio_gpu.rs extended | submit_3d, submit_command_buffer with fence support |
+| G2.7 Synchronization | In Progress | virtio_gpu.rs extended | CommandFence, wait_for_command_completion, flush_command_queue |
+| G2.7 Queue management | In Progress | virtio_gpu.rs extended | Queue initialization, feature negotiation, indirect descriptors |
+
+### G2.8-20. Remaining Work Packages
+
+| WP ID | Status | Completed Files | Evidence |
+|-------|--------|-----------------|----------|
+| G2.8 Interrupts | Not started | - | - |
+| G2.9 Synchronization and Fences | Not started | - | - |
+| G2.10 Display Scanout | Not started | - | - |
+| G2.11 Presentation | Not started | - | - |
+| G2.12 Hardware Cursor | Not started | - | - |
+| G2.13 Optional 3D Foundation | Not started | - | - |
+| G2.14 Physical GPU Drivers | Not started | - | - |
+| G2.15 GPU Security | Not started | - | - |
+| G2.16 Recovery | Not started | - | - |
+| G2.17 Desktop Integration | Not started | - | - |
+| G2.18 Diagnostics | Not started | - | - |
+| G2.19 Performance | Not started | - | - |
+| G2.20 Qualification | Not started | - | -

@@ -2422,6 +2422,20 @@ impl Desktop {
         }
         let page_size = self.overview_page_size(grid_top);
         let start = self.selected / page_size * page_size;
+        // Show alphabetical section header when browsing all apps
+        if self.query_length == 0 && count > 0 && start == 0 {
+            let first_app = found[0];
+            if let Some(app) = self.apps[first_app] {
+                let name = app.name();
+                if !name.is_empty() {
+                    let letter = name[0].to_ascii_uppercase();
+                    let mut buf = [0u8; 1];
+                    buf[0] = letter;
+                    let letter_str = core::str::from_utf8(&buf).unwrap_or("A");
+                    canvas.draw_text_system(search.x, grid_top - 14, letter_str, theme_muted());
+                }
+            }
+        }
         for (index, &app) in found[..count]
             .iter()
             .enumerate()
