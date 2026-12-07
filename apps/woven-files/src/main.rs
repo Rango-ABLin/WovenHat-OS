@@ -265,7 +265,13 @@ impl Tab {
         full[fl..fl + name_len].copy_from_slice(&name[..name_len]);
         fl += name_len;
         if let Ok(p) = core::str::from_utf8(&full[..fl]) {
-            if !is_dir { self.read_preview(p); self.load_thumb(p); } else { self.preview_len = 0; self.thumb_valid = false; }
+            if !is_dir { self.read_preview(p); self.load_thumb(p); 
+                // Track recent file for launcher "Continue working"
+                if let Ok(f) = libwoven::open_access("/tmp/.wovenhat_last_file", 2 | 4) {
+                    let _ = libwoven::write_file_all(f, p.as_bytes());
+                    let _ = libwoven::close(f);
+                }
+            } else { self.preview_len = 0; self.thumb_valid = false; }
         }
     }
     fn selected_name_str(&self) -> &str { core::str::from_utf8(&self.selected_name[..self.selected_name_len]).unwrap_or("") }
