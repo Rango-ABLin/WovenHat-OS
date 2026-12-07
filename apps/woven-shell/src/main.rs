@@ -2468,6 +2468,14 @@ impl Desktop {
         let right_x = panel.x + panel.width - 80;
         canvas.draw_text_system(right_x, footer_y, label, theme_muted());
         canvas.draw_text_system(right_x + 36, footer_y, count_text, theme_muted());
+        // Show recent count
+        if self.recent_count > 0 {
+            let mut rbuf = [0u8; 8];
+            let recent_str = libwoven::format_u64(self.recent_count as u64, &mut rbuf);
+            let recent_text = core::str::from_utf8(recent_str).unwrap_or("0");
+            canvas.draw_text_system(right_x - 60, footer_y, "Recent:", theme_muted());
+            canvas.draw_text_system(right_x - 24, footer_y, recent_text, theme_muted());
+        }
     }
 
     fn paint_overview_app(&self, canvas: &mut Canvas<'_>, cell: Area, app: usize, selected: bool) {
