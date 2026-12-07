@@ -1437,6 +1437,36 @@ impl Desktop {
             }
             Key::Escape => return before.union(self.toggle_launcher()),
             Key::Enter => {
+                // Command palette mode: query starts with '>'
+                if self.query_length > 1 && self.query[0] == b'>' {
+                    let cmd = core::str::from_utf8(&self.query[1..self.query_length]).unwrap_or("").trim();
+                    if !cmd.is_empty() {
+                        let mut buf = [0u8; 128];
+                        let prefix = b"woven-terminal --gui ";
+                        let mut len = prefix.len();
+                        buf[..prefix.len()].copy_from_slice(prefix);
+                        let mut digits = [0u8; 20];
+                        let pid_str = libwoven::format_u64(libwoven::current_pid().0, &mut digits);
+                        let pid_len = pid_str.len().min(buf.len() - len);
+                        buf[len..len + pid_len].copy_from_slice(&pid_str[..pid_len]);
+                        len += pid_len;
+                        let cmd_prefix = b" --cmd ";
+                        if len + cmd_prefix.len() + cmd.len() <= buf.len() {
+                            buf[len..len + cmd_prefix.len()].copy_from_slice(cmd_prefix);
+                            len += cmd_prefix.len();
+                            let cmd_bytes = cmd.as_bytes();
+                            let cmd_len = cmd_bytes.len().min(buf.len() - len);
+                            buf[len..len + cmd_len].copy_from_slice(&cmd_bytes[..cmd_len]);
+                            len += cmd_len;
+                        }
+                        if let Ok(spawn_cmd) = core::str::from_utf8(&buf[..len]) {
+                            let _ = libwoven::spawn(spawn_cmd);
+                        }
+                        self.query_length = 0;
+                        self.semantic_count = 0;
+                        return before.union(self.toggle_launcher());
+                    }
+                }
                 let (found, count) = self.filtered();
                 if self.selected < count {
                     return before.union(self.launch(found[self.selected]));

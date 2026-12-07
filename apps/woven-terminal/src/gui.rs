@@ -50,10 +50,12 @@ const COPY_X: u16 = 100;
 const PASTE_X: u16 = 170;
 const CLIPBOARD_BUTTON_WIDTH: u16 = 64;
 
-fn clipboard_request(endpoint: u64, operation: u8, input: &[u8]) -> Option<u64> {
-    let mut nonce = [0; 8];
-    libwoven::secure_random(&mut nonce).ok()?;
-    let id = u64::from_le_bytes(nonce);
+fn clipboard_endpoint() -> Option<(u64, libwoven::process::Id)> {
+    let endpoint = libwoven::ipc_service_discover(CLIPBOARD_SERVICE).ok()?;
+    Some((endpoint, libwoven::ipc_endpoint_owner(endpoint).ok()?))
+}
+
+fn clipboard_request(endpoint: u64, id: u64, operation: u8, input: &[u8]) -> Option<u64> {
     let mut request = [0; MAX_MESSAGE_BYTES];
     let count = desktop_services::encode_clipboard_request(operation, id, input, &mut request).ok()?;
     libwoven::ipc_message_send(endpoint, &request[..count]).ok()?;
@@ -355,7 +357,8 @@ pub fn run(shell: Option<&[u8]>) -> ! {
     let mut length = 0usize;
     let mut status: &[u8] = b"Ready for a bounded command preview";
     let mut pointer = None;
-    let mut clipboard_endpoint = None;
+    let mut clipboard = None;
+    let mut clipboard_sequence = 0u64;
     let mut clipboard_pending = None;
     let mut clipboard_press = None;
     let mut job_column = 0usize;
@@ -412,7 +415,10 @@ pub fn run(shell: Option<&[u8]>) -> ! {
         }
         if let Ok((message_length, sender)) = libwoven::message_receive(&mut message) {
             if sender != shell {
-                if let Some((request, operation)) = clipboard_pending {
+                if let Some((request, operation, owner)) = clipboard_pending {
+                    if owner != sender {
+                        continue;
+                    }
                     if let Ok(text) = desktop_services::clipboard_response(&message[..message_length], request) {
                         clipboard_pending = None;
                         if operation == 2 {
@@ -538,13 +544,15 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                 if pointer_pressed {
                     clipboard_press = clipboard_control;
                 } else if let Some(operation) = clipboard_press.take().filter(|id| Some(*id) == clipboard_control) {
-                    if clipboard_endpoint.is_none() {
-                        clipboard_endpoint = libwoven::ipc_service_discover(CLIPBOARD_SERVICE).ok();
+                    if clipboard.is_none() {
+                        clipboard = clipboard_endpoint();
                     }
                     let input = if operation == 1 { &line[..length] } else { &[] };
-                    clipboard_pending = clipboard_endpoint
-                        .and_then(|endpoint| clipboard_request(endpoint, operation, input))
-                        .map(|request| (request, operation));
+                    clipboard_sequence = clipboard_sequence.wrapping_add(1);
+                    clipboard_pending = clipboard.and_then(|(endpoint, owner)| {
+                        clipboard_request(endpoint, clipboard_sequence, operation, input)
+                            .map(|request| (request, operation, owner))
+                    });
                     status = if clipboard_pending.is_some() {
                         b"Waiting for desktop clipboard"
                     } else {
@@ -788,12 +796,14 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                             if byte == 0x03 {
                                 jobs.interrupt();
                             } else if byte == 0x16 {
-                                if clipboard_endpoint.is_none() {
-                                    clipboard_endpoint = libwoven::ipc_service_discover(CLIPBOARD_SERVICE).ok();
+                                if clipboard.is_none() {
+                                    clipboard = clipboard_endpoint();
                                 }
-                                clipboard_pending = clipboard_endpoint
-                                    .and_then(|endpoint| clipboard_request(endpoint, 2, &[]))
-                                    .map(|request| (request, 2));
+                                clipboard_sequence = clipboard_sequence.wrapping_add(1);
+                                clipboard_pending = clipboard.and_then(|(endpoint, owner)| {
+                                    clipboard_request(endpoint, clipboard_sequence, 2, &[])
+                                        .map(|request| (request, 2, owner))
+                                });
                                 status = if clipboard_pending.is_some() {
                                     b"Waiting for desktop clipboard"
                                 } else {

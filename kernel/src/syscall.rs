@@ -1486,6 +1486,22 @@ fn sys_sync() -> u64 {
 }
 
 fn sys_ioctl(fd: u64, request: u64, argument: u64) -> u64 {
+    if request == libwoven::IPC_ENDPOINT_OWNER {
+        if !crate::task::current_has(crate::capability::Capability::Ipc) {
+            return SYSCALL_ERROR;
+        }
+        let Some(handle) = raw_ipc_handle(fd) else {
+            return SYSCALL_ERROR;
+        };
+        let Ok(info) = crate::ipc::handle_info(crate::task::current_process_id(), handle) else {
+            return SYSCALL_ERROR;
+        };
+        if info.kind != crate::ipc::HandleObjectKind::Endpoint {
+            return SYSCALL_ERROR;
+        }
+        return crate::paging::copy_to_current_user(argument, &info.owner.to_le_bytes())
+            .map_or(SYSCALL_ERROR, |_| 0);
+    }
     if matches!(request, libwoven::terminal::PIPE_READ_STATE | libwoven::terminal::PIPE_WRITE_STATE) {
         let write = request == libwoven::terminal::PIPE_WRITE_STATE;
         let Some((available, eof)) = crate::task::pipe_state_current(fd, write) else {

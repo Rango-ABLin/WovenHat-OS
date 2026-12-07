@@ -14117,6 +14117,18 @@ pub fn ipc_service_discover(name: &[u8]) -> Result<u64, Error> {
     check(unsafe { syscall::ipc_service_discover(name.as_ptr(), name.len()) })
 }
 
+pub const IPC_ENDPOINT_OWNER: u64 = 0x8008_57a2;
+
+/// Return the authenticated process owner of a caller-owned endpoint handle.
+pub fn ipc_endpoint_owner(endpoint: u64) -> Result<process::Id, Error> {
+    let mut owner = 0u64;
+    // SAFETY: the ioctl writes eight bytes to this live local.
+    check(unsafe {
+        syscall::ioctl(endpoint, IPC_ENDPOINT_OWNER, (&mut owner as *mut u64) as u64)
+    })?;
+    Ok(process::Id(owner))
+}
+
 pub fn ipc_message_send(endpoint: u64, bytes: &[u8]) -> Result<(), Error> {
     // SAFETY: the pointer and length describe `bytes`.
     check(unsafe { syscall::ipc_message_send(endpoint, bytes.as_ptr(), bytes.len()) }).map(|_| ())
