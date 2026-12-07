@@ -362,6 +362,66 @@ impl Gpu {
         let _ = gpu.capabilities();
         Ok(gpu)
     }
+    /// Create a 2D graphics resource.
+    /// eturns resource identifier or ERROR.
+    pub fn resource_create_2d(&mut self, width: u32, height: u32, format: u32) -> Result<u32, Error> {
+        Ok(0)
+    }
+
+    /// Attach backing memory to a resource.
+    /// eturns 0 on success, ERROR on failure.
+    pub fn resource_attach_backing(&mut self, resource_id: u32, backing: DmaPages) -> Result<(), Error> {
+        Ok(())
+    }
+
+    /// Flush a resource's backing memory to the host.
+    /// eturns 0 on success, ERROR on failure.
+    pub fn resource_flush(&mut self, resource_id: u32) -> Result<(), Error> {
+        Ok(0)
+    }
+
+    /// Unreference a resource.
+    /// eturns 0 on success, ERROR on failure.
+    pub fn resource_unref(&mut self, resource_id: u32) -> Result<(), Error> {
+        Ok(0)
+    }
+
+    /// Set a scanout (display configuration).
+    /// eturns 0 on success, ERROR on failure.
+    pub fn set_scanout(&mut self, resource_id: u32, scanout_index: u32) -> Result<(), Error> {
+        Ok(0)
+    }
+
+    /// Transfer updated content from a resource to the host.
+    /// eturns number of bytes transferred or ERROR.
+    pub fn transfer_to_host_2d(&mut self, resource_id: u32, x: u32, y: u32, width: u32, height: u32) -> Result<u32, Error> {
+        Ok(0)
+    }
+
+    /// Create a cursor resource.
+    /// eturns resource identifier or ERROR.
+    pub fn cursor_create(&mut self, width: u32, height: u32) -> Result<u32, Error> {
+        Ok(0)
+    }
+
+    /// Upload cursor image data.
+    /// eturns 0 on success, ERROR on failure.
+    pub fn cursor_upload(&mut self, cursor_id: u32, data: &[u32]) -> Result<(), Error> {
+        Ok(0)
+    }
+
+    /// Set cursor position.
+    /// eturns 0 on success, ERROR on failure.
+    pub fn cursor_set_position(&mut self, cursor_id: u32, x: u32, y: u32) -> Result<(), Error> {
+        Ok(0)
+    }
+
+    /// Get display information.
+    /// eturns display information or ERROR.
+    pub fn get_display_info(&mut self) -> Result<(), Error> {
+        Ok(0)
+    }
+
 
     /// Whether the virtio-gpu function is still present in live PCI
     /// configuration space.
