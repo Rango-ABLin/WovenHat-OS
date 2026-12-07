@@ -12818,6 +12818,12 @@ pub mod syscall {
     /// output versioned read-only graphics status (G1 bounded ABI). No device
     /// control/MMIO/pointers exposed.
     pub const GRAPHICS_STATUS: u64 = 160;
+    pub const GRAPHICS_DRIVERS: u64 = 161;
+    pub const GRAPHICS_DEVICES: u64 = 162;
+    pub const GRAPHICS_DRIVER_REGISTER: u64 = 163;
+    pub const GRAPHICS_DEVICE_REGISTER: u64 = 164;
+    pub const GRAPHICS_DRIVER_UNREGISTER: u64 = 165;
+    pub const GRAPHICS_DEVICE_UNREGISTER: u64 = 166;
     /// output versioned read-only system status (12 bytes): abi_version,
     /// online, ipv4[4], then (version 2) audio_ready, volume_percent and
     /// reserved[4]. Telemetry only; no capability required.
@@ -15721,6 +15727,12 @@ pub struct GraphicsStatus {
     pub owner_pixel_budget: u64,
     pub system_pixel_budget: u64,
     pub pixels_in_use: u64,
+    pub drivers_registered: u32,
+    pub devices_registered: u32,
+    pub devices_ready: u32,
+    pub devices_active: u32,
+    pub active_device_id: u32,
+    pub active_driver_id: u32,
 }
 
 pub fn graphics_status() -> Result<GraphicsStatus, Error> {
@@ -15733,8 +15745,115 @@ pub fn graphics_status() -> Result<GraphicsStatus, Error> {
             0,
         )
     };
-    check(result).map(|_| status)
+    check(result)?;
+    if status.abi_version == 2 {
+        Ok(status)
+    } else {
+        Err(Error::Failed)
+    }
 }
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GraphicsDriverRecord {
+    pub abi_version: u16,
+    pub id: u16,
+    pub kind: u16,
+    pub reserved: u16,
+    pub caps: u32,
+    pub owner_pid: u64,
+    pub name: [u8; 32],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GraphicsDeviceRecord {
+    pub abi_version: u16,
+    pub id: u16,
+    pub kind: u16,
+    pub state: u16,
+    pub driver_id: u16,
+    pub reserved: u16,
+    pub width: u32,
+    pub height: u32,
+    pub owner_pid: u64,
+    pub name: [u8; 32],
+}
+
+pub fn graphics_drivers(out: &mut [GraphicsDriverRecord]) -> Result<usize, Error> {
+    if out.is_empty() { return Ok(0); }
+    let result = unsafe {
+        syscall::invoke(
+            syscall::GRAPHICS_DRIVERS,
+            out.as_mut_ptr() as u64,
+            out.len() as u64,
+            0,
+        )
+    };
+    let n = result as usize;
+    if result == u64::MAX || n > out.len() { return Err(Error::Failed); }
+    Ok(n)
+}
+
+pub fn graphics_devices(out: &mut [GraphicsDeviceRecord]) -> Result<usize, Error> {
+    if out.is_empty() { return Ok(0); }
+    let result = unsafe {
+        syscall::invoke(
+            syscall::GRAPHICS_DEVICES,
+            out.as_mut_ptr() as u64,
+            out.len() as u64,
+            0,
+        )
+    };
+    let n = result as usize;
+    if result == u64::MAX || n > out.len() { return Err(Error::Failed); }
+    Ok(n)
+}
+
+pub const GRAPHICS_DRIVER_KIND_USERSPACE: u16 = 100;
+pub const GRAPHICS_DEVICE_KIND_USERSPACE: u16 = 100;
+
+pub fn graphics_driver_register(name: &str, kind: u16, caps: u32) -> Result<u16, Error> {
+    let bytes = name.as_bytes();
+    let packed = (kind as u64) | ((caps as u64) << 32);
+    let result = unsafe { syscall::invoke(syscall::GRAPHICS_DRIVER_REGISTER, bytes.as_ptr() as u64, bytes.len() as u64, packed) };
+    if result == u64::MAX || result > u16::MAX as u64 { Err(Error::Failed) } else { Ok(result as u16) }
+}
+
+pub fn graphics_device_register(name: &str, kind: u16, width: u16, height: u16) -> Result<u16, Error> {
+    let bytes = name.as_bytes();
+    let packed = (kind as u64) | ((width as u64) << 16) | ((height as u64) << 32);
+    let result = unsafe { syscall::invoke(syscall::GRAPHICS_DEVICE_REGISTER, bytes.as_ptr() as u64, bytes.len() as u64, packed) };
+    if result == u64::MAX || result > u16::MAX as u64 { Err(Error::Failed) } else { Ok(result as u16) }
+}
+
+pub fn graphics_driver_unregister(id: u16) -> Result<(), Error> {
+    check(unsafe { syscall::invoke(syscall::GRAPHICS_DRIVER_UNREGISTER, id as u64, 0, 0) }).map(|_| ())
+}
+
+pub fn graphics_device_unregister(id: u16) -> Result<(), Error> {
+    check(unsafe { syscall::invoke(syscall::GRAPHICS_DEVICE_UNREGISTER, id as u64, 0, 0) }).map(|_| ())
+}
+
+
+
+#[cfg(test)]
+mod graphics_status_tests {
+    use super::{GraphicsDeviceRecord, GraphicsDriverRecord, GraphicsStatus};
+
+    #[test]
+    fn graphics_status_record_layout_is_stable() {
+        assert_eq!(core::mem::size_of::<GraphicsStatus>(), 120);
+        assert_eq!(core::mem::align_of::<GraphicsStatus>(), 8);
+    }
+
+    #[test]
+    fn graphics_registry_record_layouts_are_stable() {
+        assert_eq!(core::mem::size_of::<GraphicsDriverRecord>(), 56);
+        assert_eq!(core::mem::size_of::<GraphicsDeviceRecord>(), 64);
+    }
+}
+
 
 
 pub fn compositor_outputs() -> Result<([Output; 4], usize), Error> {

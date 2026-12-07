@@ -1,29 +1,19 @@
 use libwoven::gui_protocol;
 use libwoven::layout::Frame;
-use libwoven::ui::{Button, Label, Theme};
+use libwoven::ui::{Button, Theme};
 use libwoven::{rgb, Canvas, GraphicsSurface};
 use wovenhat_terminal::{complete, parse, Command};
 
 const WIDTH: u32 = 640;
 const HEIGHT: u32 = 400;
 const BACKGROUND: u32 = rgb(16, 19, 23);
-const MUTED: u32 = rgb(137, 147, 159);
-const POINTER_MARKER: u32 = rgb(255, 80, 80);
 const THEME: Theme = Theme::DARK;
-const PANEL_X: i32 = 0;
-const PANEL_Y: i32 = 0;
-const PANEL_WIDTH: usize = 640;
-const PANEL_HEIGHT: usize = 480;
-const TITLE_HEIGHT: i32 = 48;
-const TAB_HEIGHT: i32 = 46;
-const STATUS_HEIGHT: i32 = 40;
 const BUTTON_X: i32 = 250;
 const BUTTON_Y: i32 = 170;
 const BUTTON_WIDTH: usize = 80;
 const BUTTON_HEIGHT: usize = 20;
 const ACCENT: u32 = rgb(141, 218, 194);
 const FOREGROUND: u32 = rgb(224, 230, 233);
-const CHROME: u32 = rgb(27, 32, 38);
 // Keep the static render target below the userspace image/stack window while
 // still covering the common tiled-client geometry. Larger WSIZ requests are
 // answered with this bounded surface size.
@@ -44,39 +34,23 @@ fn fail(code: u64) -> ! {
     libwoven::exit(code)
 }
 
-fn draw_text(canvas: &mut Canvas<'_>, x: i32, y: i32, text: &str, color: u32) {
-    canvas.draw_text_system(x, y, text, color);
-}
-
-fn stroke_rect(canvas: &mut Canvas<'_>, x: i32, y: i32, width: usize, height: usize, color: u32) {
-    canvas.fill_rect(x, y, width, 1, color);
-    canvas.fill_rect(x, y + height as i32 - 1, width, 1, color);
-    canvas.fill_rect(x, y, 1, height, color);
-    canvas.fill_rect(x + width as i32 - 1, y, 1, height, color);
-}
-
-const MAX_INPUT: usize = 48;
+const MAX_INPUT: usize = 128;
 const MAX_ROWS: usize = 100;
 const ROW_HEIGHT: i32 = 14;
-const CHAR_WIDTH: i32 = 8;
-const FONT_SIZE: u16 = 14;
 const MAX_CLIPBOARD: usize = 4096; // Configurable: 12, 14, 16, 18
-const MOUSE_REPORTING: bool = false;
-const SCROLLBACK_LINES: usize = 8; // Lines visible at once
-const MAX_TABS: usize = 4;
 
 struct TerminalView<'a, 'b> {
     line: &'a [u8],
+    cursor: usize,
     status: &'a [u8],
     clear: &'a Button<'b>,
     history: &'a [[u8; MAX_INPUT]; MAX_ROWS],
-    results: &'a [u8; MAX_ROWS],
     history_len: usize,
     scroll_offset: usize,
 }
 
 fn render_ansi_text(canvas: &mut Canvas<'_>, x: i32, y: i32, text: &str) {
-    use crate::ansi::{Action, Color, Parser};
+    use crate::ansi::{Action, Parser};
     let mut parser = Parser::new();
     let mut cx = x;
     let mut current_color = 0xE5E5E5u32; // Default white
@@ -101,7 +75,7 @@ fn render_ansi_text(canvas: &mut Canvas<'_>, x: i32, y: i32, text: &str) {
                     seg_len = 0;
                 }
             }
-            Action::Sgr(_, _) => {
+            Action::Sgr(_, _) | Action::Reset => {
                 // Flush current segment
                 if seg_len > 0 {
                     if let Ok(s) = core::str::from_utf8(&segment[..seg_len]) {
@@ -125,34 +99,42 @@ fn render_ansi_text(canvas: &mut Canvas<'_>, x: i32, y: i32, text: &str) {
     }
 }
 
+fn draw_metric(canvas: &mut Canvas<'_>, x: i32, y: i32, label: &str, value: u64) {
+    let mut digits = [0u8; 20];
+    canvas.draw_text_system(x, y, label, FOREGROUND);
+    if let Ok(value) = core::str::from_utf8(libwoven::format_u64(value, &mut digits)) {
+        canvas.draw_text_system(x, y + 20, value, ACCENT);
+    }
+}
+
 fn draw(
     canvas: &mut Canvas<'_>,
     pointer: Option<(u16, u16)>,
-    pressed: bool,
     view: &TerminalView<'_, '_>,
 ) {
     let width = canvas.width() as i32;
     let height = canvas.height() as i32;
 
     // Background - Midnight Mint
-    canvas.fill_rect(0, 0, width as usize, height as usize, rgb(16, 19, 23));
+    canvas.fill_rect(0, 0, width as usize, height as usize, BACKGROUND);
 
     // Tab bar (no redundant title bar - OS provides window chrome)
     canvas.fill_rect(0, 0, width as usize, 46, rgb(23, 27, 33));
     canvas.draw_text_system(26, 14, "Home", rgb(224, 230, 233));
-    canvas.draw_text_system(205, 14, "+   ?", rgb(137, 147, 159));
     canvas.fill_rect(0, 46, width as usize, 1, rgb(40, 40, 60));
 
     // Status bar
     canvas.fill_rect(0, height - 40, width as usize, 40, rgb(27, 32, 38));
     canvas.draw_text_system(20, height - 25, "\u{25C9} Local session", rgb(141, 218, 194));
-    canvas.draw_text_system(width - 200, height - 25, "Standard user \u{00B7} UTF-8", rgb(137, 147, 159));
+    if let Ok(status) = core::str::from_utf8(view.status) {
+        canvas.draw_text_system(135, height - 25, status, FOREGROUND);
+    }
 
     // Content area
     let content_top = 46;
     let content_bottom = height - 40;
     let content_height = content_bottom - content_top;
-    canvas.fill_rect(0, content_top, width as usize, content_height as usize, rgb(16, 19, 23));
+    canvas.fill_rect(0, content_top, width as usize, content_height as usize, BACKGROUND);
 
     // Developer pane divider
     let divider_x = width * 2 / 3;
@@ -161,24 +143,27 @@ fn draw(
     // System resources (right pane)
     let rx = divider_x + 30;
     canvas.draw_text_system(rx, content_top + 46, "SYSTEM RESOURCES", rgb(137, 147, 159));
-    canvas.draw_text_system(rx, content_top + 91, "CPU  24%", rgb(224, 230, 233));
-    canvas.fill_rect(rx, content_top + 103, 300, 6, rgb(41, 47, 54));
-    canvas.fill_rect(rx, content_top + 103, 72, 6, rgb(141, 218, 194));
-    canvas.draw_text_system(rx, content_top + 166, "RAM  38%", rgb(224, 230, 233));
-    canvas.fill_rect(rx, content_top + 178, 300, 6, rgb(41, 47, 54));
-    canvas.fill_rect(rx, content_top + 178, 114, 6, rgb(141, 218, 194));
-    canvas.draw_text_system(rx, content_top + 241, "GPU  16%", rgb(224, 230, 233));
-    canvas.fill_rect(rx, content_top + 253, 300, 6, rgb(41, 47, 54));
-    canvas.fill_rect(rx, content_top + 253, 48, 6, rgb(141, 218, 194));
+    if let Ok(metrics) = libwoven::system_metrics() {
+        draw_metric(canvas, rx, content_top + 78, "Logical CPUs", u64::from(metrics.cpu_count));
+        draw_metric(canvas, rx, content_top + 125, "RAM used (MiB)", metrics.allocated_frames / 256);
+    } else {
+        canvas.draw_text_system(rx, content_top + 78, "Metrics unavailable", FOREGROUND);
+    }
+    if let Ok(metrics) = libwoven::frame_metrics() {
+        let path = if metrics.presentation_path == 1 { "VirtIO display" } else { "Framebuffer display" };
+        canvas.draw_text_system(rx, content_top + 172, path, FOREGROUND);
+    }
 
     // Left pane: welcome + command history
     canvas.draw_text_system(32, content_top + 61, "WeaveShell", rgb(141, 218, 194));
     canvas.draw_text_system(32, content_top + 93, "Your system. Your command.", rgb(137, 147, 159));
+    view.clear.draw(canvas, THEME);
 
     // Command history
-    let visible_rows = ((content_height - 120) / ROW_HEIGHT).max(1) as usize;
-    let start = view.history_len.saturating_sub(visible_rows + view.scroll_offset);
-    let end = view.history_len.saturating_sub(view.scroll_offset);
+    let visible_rows = ((content_height - 184) / ROW_HEIGHT).max(1) as usize;
+    let oldest = view.history_len.saturating_sub(MAX_ROWS);
+    let end = view.history_len.saturating_sub(view.scroll_offset).max(oldest);
+    let start = end.saturating_sub(visible_rows).max(oldest);
     for row in start..end {
         let slot = row % MAX_ROWS;
         let y = content_top + 146 + ((row - start) as i32) * ROW_HEIGHT;
@@ -188,7 +173,8 @@ fn draw(
             .unwrap_or(MAX_INPUT);
         if used > 0 {
             if let Ok(text) = core::str::from_utf8(&view.history[slot][..used]) {
-                render_ansi_text(canvas, 32, y, text);
+                let columns = ((divider_x - 32) / 8).max(1) as usize;
+                render_ansi_text(canvas, 32, y, &text[..text.len().min(columns)]);
             }
         }
     }
@@ -198,7 +184,12 @@ fn draw(
     canvas.draw_text_system(32, prompt_y, "\u{276F} ", rgb(141, 218, 194));
     if let Ok(text) = core::str::from_utf8(view.line) {
         let used = text.bytes().position(|b| b == 0).unwrap_or(text.len());
-        canvas.draw_text_system(48, prompt_y, &text[..used], rgb(224, 230, 233));
+        let columns = ((divider_x - 48) / 8).max(1) as usize;
+        let cursor = view.cursor.min(used);
+        let start = cursor.saturating_sub(columns - 1);
+        let end = used.min(start + columns);
+        canvas.draw_text(48, prompt_y, &text[start..end], FOREGROUND);
+        canvas.fill_rect(48 + (cursor - start) as i32 * 8, prompt_y + 12, 7, 1, ACCENT);
     }
 
     // Cursor
@@ -211,7 +202,6 @@ fn draw(
 fn render(
     window: &GraphicsSurface,
     pointer: Option<(u16, u16)>,
-    pressed: bool,
     view: &TerminalView<'_, '_>,
 ) -> bool {
     let pixels = unsafe { &mut *CANVAS_PIXELS.0.get() };
@@ -224,22 +214,22 @@ fn render(
     ) else {
         return false;
     };
-    draw(&mut canvas, pointer, pressed, view);
+    draw(&mut canvas, pointer, view);
     window.write_canvas(&canvas).is_ok()
 }
 
 macro_rules! render_terminal {
-    ($window:expr, $pointer:expr, $pressed:expr, $line:expr, $status:expr, $clear:expr, $history:expr, $results:expr, $count:expr, $scroll:expr) => {{
+    ($window:expr, $pointer:expr, $line:expr, $cursor:expr, $status:expr, $clear:expr, $history:expr, $count:expr, $scroll:expr) => {{
         let view = TerminalView {
             line: $line,
+            cursor: $cursor,
             status: $status,
             clear: $clear,
             history: $history,
-            results: $results,
             history_len: $count,
             scroll_offset: $scroll,
         };
-        render($window, $pointer, $pressed, &view)
+        render($window, $pointer, &view)
     }};
 }
 
@@ -288,20 +278,19 @@ pub fn run(shell: Option<&[u8]>) -> ! {
         "Clear",
     );
     let mut history = [[0u8; MAX_INPUT]; MAX_ROWS];
-    let mut results = [0u8; MAX_ROWS];
     let mut history_count = 0usize;
+    let mut jobs = crate::Jobs::desktop();
     let line = [0u8; MAX_INPUT];
     let status: &[u8] = b"Ready for a bounded command preview";
     let mut scroll_offset = 0usize;
     if !render_terminal!(
         &window,
         None,
-        false,
         &line,
+        0,
         status,
         &clear,
         &history,
-        &results,
         history_count,
         scroll_offset
     ) {
@@ -326,12 +315,14 @@ pub fn run(shell: Option<&[u8]>) -> ! {
     let _ = libwoven::print("WovenTerminal: window opened\n");
     let mut message = [0u8; 64];
     let mut line = [0u8; MAX_INPUT];
+    let mut cursor = 0;
+    let mut commands = [[0u8; MAX_INPUT]; 16];
+    let mut command_count = 0usize;
+    let mut recall = None;
+    let mut draft = [0u8; MAX_INPUT];
     let mut length = 0usize;
     let mut status: &[u8] = b"Ready for a bounded command preview";
     let mut pointer = None;
-    let mut pointer_pressed = false;
-    let mut mouse_col = 0i32;
-    let mut mouse_row = 0i32;
     let mut clipboard = [0u8; MAX_CLIPBOARD];
     let mut clipboard_len = 0usize;
     loop {
@@ -347,16 +338,14 @@ pub fn run(shell: Option<&[u8]>) -> ! {
             }
             if message.get(..message_length) == Some(&b"WCAN"[..]) {
                 clear.cancel_pointer();
-                pointer_pressed = false;
                 if !render_terminal!(
                     &window,
                     pointer,
-                    pointer_pressed,
                     &line[..length],
+                    cursor,
                     status,
                     &clear,
                     &history,
-                    &results,
                     history_count,
                     scroll_offset
                 ) {
@@ -377,12 +366,11 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                         if render_terminal!(
                             &resized,
                             pointer,
-                            pointer_pressed,
                             &line[..length],
+                            cursor,
                             status,
                             &clear,
                             &history,
-                            &results,
                             history_count,
                             scroll_offset
                         ) {
@@ -409,12 +397,11 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                 if !render_terminal!(
                     &window,
                     pointer,
-                    pointer_pressed,
                     &line[..length],
+                    cursor,
                     status,
                     &clear,
                     &history,
-                    &results,
                     history_count,
                     scroll_offset
                 ) {
@@ -426,34 +413,25 @@ pub fn run(shell: Option<&[u8]>) -> ! {
             if message.get(..4) == Some(&b"WPBT"[..]) && message_length == 10 && message[4] == 0 {
                 let local_x = u16::from_le_bytes([message[6], message[7]]);
                 let local_y = u16::from_le_bytes([message[8], message[9]]);
-                pointer_pressed = message[5] != 0;
+                let pointer_pressed = message[5] != 0;
                 pointer = Some((local_x, local_y));
-                // Track mouse position in terminal cell coordinates
-                let _mouse_col = ((local_x as i32 - PANEL_X - 10) / 8).max(0);
-                let _mouse_row = ((local_y as i32 - PANEL_Y - 46) / ROW_HEIGHT).max(0);
-                // Check if clicking on tab bar
-                let tab_y = (PANEL_Y + 28) as i32;
-                if (local_y as i32) >= tab_y && (local_y as i32) < tab_y + 4 {
-                    let tab_index = ((local_x as i32 - PANEL_X - 10) / 60) as usize;
-                    if tab_index < 4 {
-                        status = b"Tab switched";
-                    }
-                }
                 if clear.pointer(i32::from(local_x), i32::from(local_y), pointer_pressed) {
                     length = 0;
+                    cursor = 0;
+                    recall = None;
                     history_count = 0;
+                    scroll_offset = 0;
                     status = b"Input and history cleared by pointer control";
                     let _ = libwoven::print("WovenTerminal: pointer cleared\n");
                 }
                 if !render_terminal!(
                     &window,
                     pointer,
-                    pointer_pressed,
                     &line[..length],
+                    cursor,
                     status,
                     &clear,
                     &history,
-                    &results,
                     history_count,
                     scroll_offset
                 ) {
@@ -469,14 +447,23 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                 Some(decoded)
             } else if message.get(..4) == Some(&b"WKEY"[..]) && message_length >= 5 {
                 Some((message[4], None))
-            } else if message_length == 1 && message[0].is_ascii_graphic() {
+            } else if message_length == 1 && (b' '..=b'~').contains(&message[0]) {
                 Some((gui_protocol::key::ASCII, Some(message[0])))
             } else {
                 None
             };
             if let Some((code, ascii)) = key {
+                let mut presented_output = false;
                 match code {
                     gui_protocol::key::ENTER => {
+                        if length == 0 {
+                            continue;
+                        }
+                        let slot = command_count % commands.len();
+                        commands[slot].fill(0);
+                        commands[slot][..length].copy_from_slice(&line[..length]);
+                        command_count += 1;
+                        recall = None;
                         // Copy current line to clipboard before executing
                         if length > 0 {
                             clipboard_len = length.min(MAX_CLIPBOARD);
@@ -487,13 +474,51 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                             drop(window);
                             libwoven::exit(0)
                         }
-                        let result = crate::run(command);
+                        let used = length;
                         let slot = history_count % MAX_ROWS;
-                        let used = length.min(MAX_INPUT);
-                        history[slot][..used].copy_from_slice(&line[..used]);
+                        history[slot].copy_from_slice(&line);
                         history[slot][used..].fill(0);
-                        results[slot] = if result == 0 { 0 } else { 1 };
                         history_count += 1;
+
+                        let first_output_row = history_count;
+                        let mut column = 0;
+                        let mut append = |bytes: &[u8]| {
+                            for &byte in bytes {
+                                let row = &mut history[history_count % MAX_ROWS];
+                                if column == 0 {
+                                    row.fill(0);
+                                }
+                                if byte == b'\r' {
+                                    continue;
+                                }
+                                if byte == b'\n' {
+                                    history_count += 1;
+                                    column = 0;
+                                    continue;
+                                }
+                                row[column] = match byte {
+                                    b' '..=b'~' | 0x1b => byte,
+                                    b'\t' => b' ',
+                                    _ => b'?',
+                                };
+                                column += 1;
+                                if column == MAX_INPUT {
+                                    history_count += 1;
+                                    column = 0;
+                                }
+                            }
+                        };
+                        let result = crate::run_with_jobs(command, &mut jobs, &mut append);
+                        if result != 0 && history_count == first_output_row && column == 0 {
+                            history[history_count % MAX_ROWS] = [0; MAX_INPUT];
+                            let text = b"Command failed";
+                            history[history_count % MAX_ROWS][..text.len()].copy_from_slice(text);
+                            column = text.len();
+                        }
+                        if column != 0 {
+                            history_count += 1;
+                        }
+                        presented_output = result == 0 && history_count > first_output_row;
                         request_title(shell, result, &line[..used]);
                         status = if result == 0 {
                             b"Command executed; result shown in window title"
@@ -501,22 +526,51 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                             b"Command failed; result shown in window title"
                         };
                         length = 0;
+                        cursor = 0;
                         scroll_offset = 0;
                     }
                     gui_protocol::key::BACKSPACE => {
-                        length = length.saturating_sub(1);
-                        status = b"Editing command preview";
+                        if cursor > 0 {
+                            line.copy_within(cursor..length, cursor - 1);
+                            cursor -= 1;
+                            length -= 1;
+                        }
+                        status = b"Editing command";
+                    }
+                    gui_protocol::key::DELETE if cursor < length => {
+                        line.copy_within(cursor + 1..length, cursor);
+                        length -= 1;
+                    }
+                    gui_protocol::key::ARROW_LEFT => cursor = cursor.saturating_sub(1),
+                    gui_protocol::key::ARROW_RIGHT => cursor = (cursor + 1).min(length),
+                    gui_protocol::key::HOME => cursor = 0,
+                    gui_protocol::key::END => cursor = length,
+                    gui_protocol::key::ARROW_UP | gui_protocol::key::ARROW_DOWN => {
+                        if command_count != 0 && (recall.is_some() || code == gui_protocol::key::ARROW_UP) {
+                            if recall.is_none() {
+                                draft.fill(0);
+                                draft[..length].copy_from_slice(&line[..length]);
+                            }
+                            let position = recall.unwrap_or(command_count);
+                            let position = if code == gui_protocol::key::ARROW_UP {
+                                position.saturating_sub(1).max(command_count.saturating_sub(commands.len()))
+                            } else {
+                                (position + 1).min(command_count)
+                            };
+                            recall = (position < command_count).then_some(position);
+                            line = recall.map_or(draft, |index| commands[index % commands.len()]);
+                            length = command_length(&line);
+                            cursor = length;
+                        }
                     }
                     gui_protocol::key::PAGE_UP => {
-                        if scroll_offset + 8 < history_count {
+                        if scroll_offset + 1 < history_count.min(MAX_ROWS) {
                             scroll_offset += 1;
                         }
                         status = b"Scrolled up";
                     }
                     gui_protocol::key::PAGE_DOWN => {
-                        if scroll_offset > 0 {
-                            scroll_offset -= 1;
-                        }
+                        scroll_offset = scroll_offset.saturating_sub(1);
                         status = b"Scrolled down";
                     }
                     gui_protocol::key::TAB => {
@@ -524,6 +578,7 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                         if let Some(count) = complete(&line[..length], &mut completed) {
                             line[..count].copy_from_slice(&completed[..count]);
                             length = count;
+                            cursor = length;
                         }
                         status = b"Tab completed a builtin";
                     }
@@ -531,18 +586,18 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                         if let Some(byte) = ascii {
                             if byte == 0x16 {
                                 // Ctrl+V: paste from clipboard
-                                for i in 0..clipboard_len {
-                                    if length < MAX_INPUT - 1 {
-                                        line[length] = clipboard[i];
-                                        length += 1;
-                                    }
-                                }
+                                let count = clipboard_len.min(MAX_INPUT - length);
+                                line.copy_within(cursor..length, cursor + count);
+                                line[cursor..cursor + count].copy_from_slice(&clipboard[..count]);
+                                cursor += count;
+                                length += count;
                                 status = b"Pasted from clipboard";
-                            } else if byte.is_ascii_graphic() && length < MAX_INPUT {
-                                line[length] = byte;
+                            } else if (b' '..=b'~').contains(&byte) && length < MAX_INPUT {
+                                line.copy_within(cursor..length, cursor + 1);
+                                line[cursor] = byte;
+                                cursor += 1;
                                 length += 1;
-                                // Autosuggest: find most recent matching command in history
-                                status = b"Editing command preview";
+                                status = b"Editing command";
                             }
                         }
                     }
@@ -553,16 +608,18 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                 if !render_terminal!(
                     &window,
                     pointer,
-                    pointer_pressed,
                     &line[..length],
+                    cursor,
                     status,
                     &clear,
                     &history,
-                    &results,
                     history_count,
                     scroll_offset
                 ) {
                     fail(9)
+                }
+                if presented_output {
+                    let _ = libwoven::print("WovenTerminal: output presented\n");
                 }
                 let _ = libwoven::print("WovenTerminal: input updated\n");
             }
@@ -570,6 +627,10 @@ pub fn run(shell: Option<&[u8]>) -> ! {
     }
     drop(window);
     libwoven::exit(0)
+}
+
+fn command_length(line: &[u8; MAX_INPUT]) -> usize {
+    line.iter().position(|byte| *byte == 0).unwrap_or(MAX_INPUT)
 }
 
 fn parse_u64(text: &[u8]) -> Option<u64> {

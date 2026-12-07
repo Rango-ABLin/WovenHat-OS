@@ -311,6 +311,12 @@ pub struct Gpu {
 
 const RESPONSE_OFFSET: usize = 2 * PAGE_SIZE;
 
+/// Module-level presence probe (safe for registry/bootstrap callers).
+pub fn device_present() -> bool {
+    Gpu::device_present()
+}
+
+
 impl Gpu {
     /// Find the first virtio-gpu and bring it up.
     pub fn probe() -> Result<Self, Error> {

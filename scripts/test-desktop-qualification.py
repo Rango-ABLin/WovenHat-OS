@@ -970,6 +970,36 @@ def run_guest(args: argparse.Namespace, output: Path, qemu: Path, firmware: Path
             if changed_pixels(terminal_before, terminal_after) < 20:
                 raise GateFailure("keyboard input did not change the terminal framebuffer")
 
+            # Edit the first of two final digits using the cursor before submitting.
+            for key in ("backspace", "c", "a", "l", "c", "spc", "4", "4", "spc", "minus",
+                        "spc", "2", "2", "left", "backspace"):
+                qmp.key(key, 90)
+                time.sleep(0.12)
+            command_started = time.monotonic()
+            qmp.key("ret", 90)
+            wait_marker(
+                serial, "WovenTerminal: output presented", command_started + args.input_timeout,
+                process, "terminal_command_output_ms", timings, command_started,
+            )
+            # Check the second transcript row, below the echoed command.
+            # The full desktop journey opens Terminal at (88, 88).
+            def terminal_output_repainted(width: int, height: int, pixels: bytes) -> bool:
+                left, top = 120, 294
+                if width < left + 80 or height < top + 16:
+                    return False
+                return any(
+                    terminal_after[(y * width + left) * 3:(y * width + left + 80) * 3]
+                    != pixels[(y * width + left) * 3:(y * width + left + 80) * 3]
+                    for y in range(top, top + 16)
+                )
+
+            terminal_output_frame = output / "terminal-command-output.ppm"
+            capture_until_changed(
+                qmp, terminal_output_frame, terminal_after, time.monotonic() + args.frame_timeout,
+                timings, "terminal_command_output", 20, expected=terminal_output_repainted,
+            )
+            screenshots.append(terminal_output_frame.name)
+
             close_terminal_started = time.monotonic()
             # Files is the first cascade window at (40,40); CASCADE_STEP is
             # 24; after Settings, Terminal is the third at (88,88), width 640.

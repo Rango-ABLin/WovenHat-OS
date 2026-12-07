@@ -1,14 +1,19 @@
 # WovenTerminal
 
 WovenTerminal is a separate Ring-3 console application. The desktop Terminal
-window accepts commands interactively and executes the same bounded command
-path as the CLI; command output is written to the QEMU serial/monitor console
-so it can be inspected while testing. It provides bounded
+window accepts commands up to 128 bytes, including spaces, and displays
+built-in output, shell diagnostics, and foreground child stdout and stderr
+in a bounded transcript. Child redirections take precedence over transcript
+capture. Background jobs keep their inherited or redirected descriptors.
+Left/Right, Home/End, and Backspace edit the command line. Up/Down recalls
+commands, and Page Up/Page Down scrolls the transcript. It provides bounded
 `help`, `ls PATH`, `cat PATH`, `calc EXPR`, and `exit` commands through the
 existing `libwoven` filesystem and process ABI. Other commands are executed
 from `/bin` through a bounded shell path supporting single/double quoting,
 backslash escapes, `$NAME`/`${NAME}` expansion, up to four pipeline stages,
-`<`, `>`, `>>`, `2>`, `2>>`, trailing `&`, `jobs`, and `fg %N`. Every stage is
+`<`, `>`, `>>`, `2>`, `2>>`, trailing `&`, `jobs`, and `fg %N`. A single
+`if CONDITION then COMMAND [else COMMAND]` block branches on exit status.
+Every pipeline stage is
 forked with inherited descriptors and process-group assignment; foreground
 jobs temporarily own the terminal foreground group and background jobs are
 reaped from a four-entry job table. Directory output is capped at 128 entries
@@ -22,3 +27,10 @@ Build with `cargo build --release` from this directory; the local Cargo
 configuration selects the pinned `x86_64-unknown-none` target and static ELF
 link contract. Signed packaging and the 1/2/4-CPU Ring-3 acceptance matrix
 are run by `scripts/test-terminal-qemu.py`.
+
+The desktop currently waits for foreground commands while collecting their
+output. It provides a text transcript with ANSI foreground colors and a
+session-local paste buffer. Full-screen terminal emulation and a shared
+desktop clipboard require additional integration. The file-open ABI supports
+create and write access. It supplies no truncate flag, so overwrite
+redirection does not shorten an existing destination file.

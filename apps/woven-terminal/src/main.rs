@@ -28,7 +28,7 @@ fn main(args: Args) -> ! {
         Some(b"--help") | None => Command::Help,
         Some(argument) => parse(argument),
     };
-    let status = run(command);
+    let status = run_with_jobs(command, &mut Jobs::new(), &mut console_output);
     libwoven::exit(status)
 }
 
@@ -48,7 +48,7 @@ fn interactive() -> ! {
         match libwoven::read(libwoven::syscall::STDIN, &mut byte) {
             Ok(0) => libwoven::exit(0),
             Ok(_) if byte[0] == b'\n' || byte[0] == b'\r' => {
-                let status = run_with_jobs(parse(&line[..length]), &mut jobs);
+                let status = run_with_jobs(parse(&line[..length]), &mut jobs, &mut console_output);
                 if status != 0 {
                     let _ = libwoven::print("status=");
                     let mut digits = [0u8; 20];
@@ -75,25 +75,32 @@ fn interactive() -> ! {
     }
 }
 
-pub(crate) fn run(command: Command<'_>) -> u64 {
-    let mut jobs = Jobs::new();
-    run_with_jobs(command, &mut jobs)
+fn console_output(bytes: &[u8]) {
+    let _ = libwoven::write_all(libwoven::syscall::STDOUT, bytes);
 }
+
+
 
 #[derive(Clone, Copy)]
 struct Job {
     count: usize,
     pids: [libwoven::process::Id; MAX_PIPE_COMMANDS],
     group: u64,
+    last_status: u64,
 }
 
-struct Jobs {
+pub(crate) struct Jobs {
     entries: [Option<Job>; 4],
+    capture_foreground: bool,
 }
 
 impl Jobs {
-    const fn new() -> Self {
-        Self { entries: [None; 4] }
+    pub(crate) const fn new() -> Self {
+        Self { entries: [None; 4], capture_foreground: false }
+    }
+
+    pub(crate) const fn desktop() -> Self {
+        Self { capture_foreground: true, ..Self::new() }
     }
 
     fn add(&mut self, job: Job) -> bool {
@@ -106,28 +113,37 @@ impl Jobs {
 
     fn reap(&mut self) {
         for slot in &mut self.entries {
-            let Some(job) = *slot else { continue };
-            let mut live = false;
-            for pid in job.pids.iter().take(job.count) {
-                if matches!(libwoven::wait(*pid), Err(libwoven::Error::WouldBlock)) {
-                    live = true;
+            let Some(job) = slot.as_mut() else { continue };
+            for index in 0..job.count {
+                let pid = job.pids[index];
+                if pid.0 == 0 {
+                    continue;
+                }
+                let status = match libwoven::wait(pid) {
+                    Ok(status) => status,
+                    Err(libwoven::Error::WouldBlock) => continue,
+                    Err(_) => 126,
+                };
+                job.pids[index] = libwoven::process::Id(0);
+                if index + 1 == job.count {
+                    job.last_status = status;
                 }
             }
-            if !live {
+            if job.pids[..job.count].iter().all(|pid| pid.0 == 0) {
                 *slot = None;
             }
         }
     }
 
-    fn print(&mut self) {
+    fn print(&mut self, output: &mut impl FnMut(&[u8])) {
         self.reap();
         for (index, entry) in self.entries.iter().enumerate() {
             if entry.is_some() {
                 let mut digits = [0u8; 20];
                 let text = libwoven::format_u64((index + 1) as u64, &mut digits);
-                let _ = libwoven::print("[");
-                let _ = libwoven::write(libwoven::syscall::STDOUT, text);
-                let _ = libwoven::print("] running\n");
+                output(b"[");
+                output(text);
+                output(b"] running\n");
             }
         }
     }
@@ -139,20 +155,20 @@ impl Jobs {
         };
         let Some(job) = *slot else { return 2 };
         let _ = libwoven::set_foreground_process_group(job.group);
-        let mut status = 0;
-        for pid in job.pids.iter().take(job.count) {
-            loop {
+        let mut status = job.last_status;
+        for (index, pid) in job.pids.iter().take(job.count).enumerate() {
+            if pid.0 == 0 {
+                continue;
+            }
+            let exit_status = loop {
                 match libwoven::wait(*pid) {
-                    Ok(value) => {
-                        status = value;
-                        break;
-                    }
+                    Ok(value) => break value,
                     Err(libwoven::Error::WouldBlock) => libwoven::yield_now(),
-                    Err(_) => {
-                        status = 126;
-                        break;
-                    }
+                    Err(_) => break 126,
                 }
+            };
+            if index + 1 == job.count {
+                status = exit_status;
             }
         }
         *slot = None;
@@ -163,10 +179,34 @@ impl Jobs {
     }
 }
 
-fn run_with_jobs(command: Command<'_>, jobs: &mut Jobs) -> u64 {
+pub(crate) fn run_with_jobs(command: Command<'_>, jobs: &mut Jobs, output: &mut impl FnMut(&[u8])) -> u64 {
+    if let Command::If(input) = command {
+        let Some(parts) = wovenhat_terminal::conditional(input) else {
+            output(b"Usage: if CONDITION then COMMAND [else COMMAND]\n");
+            return 2;
+        };
+        let condition = parse(parts.condition);
+        let yes = parse(parts.body);
+        let no = parts.fallback.map(parse);
+        if [Some(condition), Some(yes), no].into_iter().flatten().any(|part| {
+            matches!(part, Command::If(_) | Command::Quit | Command::Invalid)
+        }) {
+            output(b"WovenTerminal: invalid conditional command\n");
+            return 2;
+        }
+        return if run_simple(condition, jobs, output) == 0 {
+            run_simple(yes, jobs, output)
+        } else {
+            no.map_or(0, |command| run_simple(command, jobs, output))
+        };
+    }
+    run_simple(command, jobs, output)
+}
+
+fn run_simple(command: Command<'_>, jobs: &mut Jobs, output: &mut impl FnMut(&[u8])) -> u64 {
     match command {
         Command::Help => {
-            let _ = libwoven::print("WovenTerminal: quoting, $ENV, |, <, >, >>, 2>, and trailing & are supported; jobs are bounded.\n");
+            output(b"WovenTerminal: quoting, $ENV, |, <, >, >>, 2>, and trailing & are supported; jobs are bounded.\n");
             0
         }
         Command::Quit => 0,
@@ -174,12 +214,12 @@ fn run_with_jobs(command: Command<'_>, jobs: &mut Jobs) -> u64 {
             Ok(value) => {
                 let mut digits = [0u8; 24];
                 let text = format_signed(value, &mut digits);
-                let _ = libwoven::write(libwoven::syscall::STDOUT, text.as_bytes());
-                let _ = libwoven::print("\n");
+                output(text.as_bytes());
+                output(b"\n");
                 0
             }
             Err(_) => {
-                let _ = libwoven::print("WovenTerminal: invalid calculation\n");
+                output(b"WovenTerminal: invalid calculation\n");
                 2
             }
         },
@@ -187,8 +227,8 @@ fn run_with_jobs(command: Command<'_>, jobs: &mut Jobs) -> u64 {
             let mut buffer = [0u8; 512];
             match libwoven::getcwd(&mut buffer) {
                 Ok(length) => {
-                    let _ = libwoven::write(libwoven::syscall::STDOUT, &buffer[..length]);
-                    let _ = libwoven::print("\n");
+                    output(&buffer[..length]);
+                    output(b"\n");
                     0
                 }
                 Err(_) => 2,
@@ -216,29 +256,148 @@ fn run_with_jobs(command: Command<'_>, jobs: &mut Jobs) -> u64 {
                 Err(_) => 2,
             }
         }
-        Command::If(condition) => {
-            // Simple if: execute the condition command, then execute the then-branch
-            // if exit code is 0. Syntax: if <cond> then <cmd> [else <cmd>]
-            let _ = libwoven::print("if: basic conditional execution\n");
-            0
-        }
+        Command::If(_) => 2,
         Command::External(command) => {
             if command == b"jobs" {
-                jobs.print();
+                jobs.print(output);
                 0
             } else if command.starts_with(b"fg %") {
-                let number = command[4..].iter().fold(0usize, |value, digit| {
-                    value * 10 + usize::from(digit.saturating_sub(b'0'))
-                });
+                let Some(number) = core::str::from_utf8(&command[4..]).ok()
+                    .and_then(|value| value.parse::<usize>().ok())
+                    .filter(|number| *number != 0)
+                else {
+                    output(b"Usage: fg %JOB\n");
+                    return 2;
+                };
                 jobs.foreground(number)
+            } else if command == b"true" {
+                0
+            } else if command == b"false" {
+                1
+            } else if command.starts_with(b"echo ") || command == b"echo" {
+                let text = if command.len() > 5 { &command[5..] } else { b"" };
+                output(text);
+                output(b"\n");
+                0
+            } else if command.starts_with(b"seq ") {
+                let arg = core::str::from_utf8(&command[4..]).unwrap_or("").trim();
+                if let Ok(n) = arg.parse::<usize>() {
+                    for i in 1..=n {
+                        let mut buf = [0u8; 12];
+                        let s = format_usize(i, &mut buf);
+                        output(s.as_bytes());
+                        output(b"\n");
+                    }
+                    0
+                } else { output(b"Usage: seq N\n"); 2 }
+            } else if command.starts_with(b"sleep ") {
+                let arg = core::str::from_utf8(&command[6..]).unwrap_or("").trim();
+                if let Ok(n) = arg.parse::<usize>() {
+                    for _ in 0..n { libwoven::yield_now(); }
+                    0
+                } else { 2 }
+            } else if command.starts_with(b"basename ") {
+                let p = core::str::from_utf8(&command[9..]).unwrap_or("").trim();
+                let name = p.rsplit('/').next().unwrap_or(p);
+                output(name.as_bytes()); output(b"\n"); 0
+            } else if command.starts_with(b"dirname ") {
+                let p = core::str::from_utf8(&command[8..]).unwrap_or("").trim();
+                let d = if let Some(pos) = p.rfind('/') { if pos == 0 { "/" } else { &p[..pos] } } else { "." };
+                output(d.as_bytes()); output(b"\n"); 0
+            } else if command.starts_with(b"read ") {
+                let var = core::str::from_utf8(&command[5..]).unwrap_or("").trim();
+                if var.is_empty() { output(b"Usage: read VAR\n"); return 2; }
+                let mut buf = [0u8; 128];
+                let mut len = 0usize;
+                loop {
+                    let mut byte = [0u8; 1];
+                    match libwoven::read(libwoven::syscall::STDIN, &mut byte) {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) if byte[0] == b'\n' || byte[0] == b'\r' => break,
+                        Ok(_) if len < buf.len() => { buf[len] = byte[0]; len += 1; }
+                        _ => break,
+                    }
+                }
+                let _ = libwoven::env_set(var.as_bytes(), &buf[..len]);
+                0
+            } else if command.starts_with(b"source ") || command.starts_with(b". ") {
+                let path = if command.starts_with(b"source ") { &command[7..] } else { &command[2..] };
+                let path = core::str::from_utf8(path).unwrap_or("").trim();
+                let Ok(desc) = libwoven::open_access(path, ACCESS_READ) else { output(b"WovenTerminal: cannot open file\n"); return 2; };
+                let mut buf = [0u8; 512];
+                let mut file_buf = [0u8; 4096];
+                let mut total = 0usize;
+                loop {
+                    match libwoven::read(desc, &mut buf) {
+                        Ok(0) => break,
+                        Ok(n) if total + n <= file_buf.len() => { file_buf[total..total+n].copy_from_slice(&buf[..n]); total += n; }
+                        _ => break,
+                    }
+                }
+                let _ = libwoven::close(desc);
+                // execute each line
+                let mut start = 0usize;
+                for i in 0..=total {
+                    if i == total || file_buf[i] == b'\n' {
+                        let line = &file_buf[start..i];
+                        let trimmed = trim_bytes(line);
+                        if !trimmed.is_empty() {
+                            let c = parse(trimmed);
+                            let _ = run_simple(c, jobs, output);
+                        }
+                        start = i + 1;
+                    }
+                }
+                0
+            } else if command.starts_with(b"test ") || command.starts_with(b"[ ") {
+                // basic test: test -f path, test -d path, test STR1 = STR2, test N -eq N
+                let args = if command.starts_with(b"[ ") {
+                    let c = command.strip_suffix(b" ]").unwrap_or(command);
+                    &c[2..]
+                } else { &command[5..] };
+                let s = core::str::from_utf8(args).unwrap_or("");
+                let parts: [&str; 4] = ["";4];
+                let _ = parts;
+                // simple implementations
+                if s.starts_with("-f ") {
+                    let p = s[3..].trim();
+                    match libwoven::stat(p) { Ok((false, _, _)) => 0, _ => 1 }
+                } else if s.starts_with("-d ") {
+                    let p = s[3..].trim();
+                    match libwoven::stat(p) { Ok((true, _, _)) => 0, _ => 1 }
+                } else if s.starts_with("-e ") {
+                    let p = s[3..].trim();
+                    match libwoven::stat(p) { Ok(_) => 0, _ => 1 }
+                } else if s.contains(" = ") {
+                    let mut it = s.splitn(2, " = ");
+                    let a = it.next().unwrap_or("").trim();
+                    let b = it.next().unwrap_or("").trim();
+                    if a == b { 0 } else { 1 }
+                } else if s.contains(" != ") {
+                    let mut it = s.splitn(2, " != ");
+                    let a = it.next().unwrap_or("").trim();
+                    let b = it.next().unwrap_or("").trim();
+                    if a != b { 0 } else { 1 }
+                } else { 2 }
+            } else if command.starts_with(b"uname") {
+                output(b"WovenHat OS\n"); 0
+            } else if command.starts_with(b"whoami") {
+                output(b"user\n"); 0
+            } else if command.starts_with(b"hostname") {
+                output(b"wovenhat\n"); 0
+            } else if command.starts_with(b"for ") {
+                // for VAR in a b c; do BODY; done
+                run_for_loop(command, jobs, output)
+            } else if command.starts_with(b"while ") {
+                run_while_loop(command, jobs, output)
             } else {
-                execute_shell(command, jobs)
+                execute_shell(command, jobs, output)
             }
         }
-        Command::List(path) => list(path),
-        Command::Cat(path) => cat(path),
+        Command::List(path) => list(path, output),
+        Command::Cat(path) => cat(path, output),
         Command::Invalid => {
-            let _ = libwoven::print("WovenTerminal: invalid command\n");
+            output(b"WovenTerminal: invalid command\n");
             2
         }
     }
@@ -264,41 +423,41 @@ fn expand_word(raw: &[u8], output: &mut [u8; MAX_ARG]) -> Result<usize, u64> {
             quote = if quote == 0 { byte } else { 0 };
         } else if byte == b'$' && quote != b'\'' {
             let start = index + 1;
-            let mut end = start;
-            if raw.get(start) == Some(&b'{') {
-                end += 1;
-                while end < raw.len() && raw[end] != b'}' {
-                    end += 1;
-                }
-                if end >= raw.len() {
-                    return Err(2);
-                }
+            if raw.get(start) == Some(&b'(') && raw.get(start + 1) == Some(&b'(') {
+                // arithmetic expansion $((...))
+                let mut end = start + 2;
+                while end + 1 < raw.len() && !(raw[end] == b')' && raw[end + 1] == b')') { end += 1; }
+                if end + 1 >= raw.len() { return Err(2); }
+                let expr = &raw[start + 2..end];
+                let mut val_buf = [0u8; 64];
+                let vlen = eval_arith(expr, &mut val_buf);
+                if length + vlen > MAX_ARG { return Err(2); }
+                output[length..length + vlen].copy_from_slice(&val_buf[..vlen]);
+                length += vlen;
+                index = end + 1;
+            } else if raw.get(start) == Some(&b'{') {
+                let mut end = start + 1;
+                while end < raw.len() && raw[end] != b'}' { end += 1; }
+                if end >= raw.len() { return Err(2); }
                 let key = &raw[start + 1..end];
                 let close = end;
                 let mut value = [0u8; 96];
                 let value_len = libwoven::env_get(key, &mut value).map_err(|_| 1_u64)?;
-                if length + value_len > MAX_ARG {
-                    return Err(2);
-                }
+                if length + value_len > MAX_ARG { return Err(2); }
                 output[length..length + value_len].copy_from_slice(&value[..value_len]);
                 length += value_len;
                 index = close;
             } else {
-                while end < raw.len() && (raw[end].is_ascii_alphanumeric() || raw[end] == b'_') {
-                    end += 1;
-                }
+                let mut end = start;
+                while end < raw.len() && (raw[end].is_ascii_alphanumeric() || raw[end] == b'_') { end += 1; }
                 if end == start {
-                    if length >= MAX_ARG {
-                        return Err(2);
-                    }
+                    if length >= MAX_ARG { return Err(2); }
                     output[length] = b'$';
                     length += 1;
                 } else {
                     let mut value = [0u8; 96];
                     let value_len = libwoven::env_get(&raw[start..end], &mut value).unwrap_or(0);
-                    if length + value_len > MAX_ARG {
-                        return Err(2);
-                    }
+                    if length + value_len > MAX_ARG { return Err(2); }
                     output[length..length + value_len].copy_from_slice(&value[..value_len]);
                     length += value_len;
                     index = end - 1;
@@ -382,34 +541,79 @@ fn redirect(
         let mut discard = [0u8; 256];
         while matches!(libwoven::read(descriptor, &mut discard), Ok(length) if length != 0) {}
     }
-    libwoven::dup2(descriptor, fd).map_err(|_| 1_u64)?;
+    if descriptor == fd {
+        return Ok(());
+    }
+    let result = libwoven::dup2(descriptor, fd).map_err(|_| 1_u64);
     let _ = libwoven::close(descriptor);
-    Ok(())
+    result
 }
 
-fn execute_shell(input: &[u8], jobs: &mut Jobs) -> u64 {
+fn close_pipes(pipes: &[[u64; 2]]) {
+    for &descriptor in pipes.iter().flatten().filter(|fd| **fd != u64::MAX) {
+        let _ = libwoven::close(descriptor);
+    }
+}
+
+fn execute_shell(input: &[u8], jobs: &mut Jobs, output: &mut impl FnMut(&[u8])) -> u64 {
     let Ok(parsed) = parse_shell(input) else {
-        let _ = libwoven::print("WovenTerminal: invalid shell syntax or expansion\n");
+        output(b"WovenTerminal: invalid shell syntax or expansion\n");
         return 2;
     };
     let Ok(line) = expand_line(parsed) else {
-        let _ = libwoven::print("WovenTerminal: invalid shell syntax or expansion\n");
+        output(b"WovenTerminal: invalid shell syntax or expansion\n");
         return 2;
     };
-    let mut pipes = [[0u64; 2]; MAX_PIPE_COMMANDS - 1];
+    jobs.reap();
+    if line.background && jobs.entries.iter().all(Option::is_some) {
+        output(b"WovenTerminal: job table full\n");
+        return 1;
+    }
+    let mut pipes = [[u64::MAX; 2]; MAX_PIPE_COMMANDS - 1];
     for pipe in pipes.iter_mut().take(line.count.saturating_sub(1)) {
         *pipe = match libwoven::pipe() {
             Ok(value) => [value.0, value.1],
-            Err(_) => return 1,
+            Err(_) => {
+                close_pipes(&pipes);
+                output(b"WovenTerminal: cannot allocate pipeline\n");
+                return 1;
+            }
         };
     }
+    let capture = if jobs.capture_foreground && !line.background {
+        match libwoven::pipe() {
+            Ok(pair) => Some(pair),
+            Err(_) => {
+                close_pipes(&pipes);
+                output(b"WovenTerminal: cannot allocate output pipe\n");
+                return 1;
+            }
+        }
+    } else {
+        None
+    };
     let mut children = [libwoven::process::Id(0); MAX_PIPE_COMMANDS];
     let mut child_count = 0usize;
     let mut group = 0u64;
     for stage in 0..line.count {
         let forked = match libwoven::fork() {
             Ok(pid) => pid,
-            Err(_) => return 1,
+            Err(_) => {
+                close_pipes(&pipes);
+                if let Some((reader, writer)) = capture {
+                    close_pipes(&[[reader, writer]]);
+                }
+                for pid in &children[..child_count] {
+                    let _ = libwoven::kill(libwoven::process::SignalTarget::Process(*pid), 9);
+                }
+                for pid in &children[..child_count] {
+                    while matches!(libwoven::wait(*pid), Err(libwoven::Error::WouldBlock)) {
+                        libwoven::yield_now();
+                    }
+                }
+                output(b"WovenTerminal: cannot launch pipeline stage\n");
+                return 1;
+            }
         };
         if forked.0 == 0 {
             let _ = if group == 0 {
@@ -417,30 +621,36 @@ fn execute_shell(input: &[u8], jobs: &mut Jobs) -> u64 {
             } else {
                 libwoven::set_process_group(None, Some(group))
             };
-            if stage > 0 {
-                let _ = libwoven::dup2(pipes[stage - 1][0], libwoven::syscall::STDIN);
+            if (stage > 0 && libwoven::dup2(pipes[stage - 1][0], libwoven::syscall::STDIN).is_err())
+                || (stage + 1 < line.count
+                    && libwoven::dup2(pipes[stage][1], libwoven::syscall::STDOUT).is_err())
+            {
+                libwoven::exit(1);
             }
-            if stage + 1 < line.count {
-                let _ = libwoven::dup2(pipes[stage][1], libwoven::syscall::STDOUT);
+            if let Some((reader, writer)) = capture {
+                if libwoven::dup2(writer, libwoven::syscall::STDERR).is_err()
+                    || (stage + 1 == line.count
+                        && libwoven::dup2(writer, libwoven::syscall::STDOUT).is_err())
+                {
+                    libwoven::exit(1);
+                }
+                close_pipes(&[[reader, writer]]);
             }
-            for pipe in pipes.iter().take(line.count.saturating_sub(1)) {
-                let _ = libwoven::close(pipe[0]);
-                let _ = libwoven::close(pipe[1]);
-            }
+            close_pipes(&pipes);
             let command = &line.commands[stage];
             if redirect(command, command.input, libwoven::syscall::STDIN, false).is_err()
                 || redirect(
                     command,
                     command.output,
                     libwoven::syscall::STDOUT,
-                    command.append,
+                    command.output_append,
                 )
                 .is_err()
                 || redirect(
                     command,
                     command.error,
                     libwoven::syscall::STDERR,
-                    command.append,
+                    command.error_append,
                 )
                 .is_err()
             {
@@ -463,23 +673,33 @@ fn execute_shell(input: &[u8], jobs: &mut Jobs) -> u64 {
         children[child_count] = forked;
         child_count += 1;
     }
-    for pipe in pipes.iter().take(line.count.saturating_sub(1)) {
-        let _ = libwoven::close(pipe[0]);
-        let _ = libwoven::close(pipe[1]);
-    }
+    close_pipes(&pipes);
     if line.background {
         if !jobs.add(Job {
             count: child_count,
             pids: children,
             group,
+            last_status: 0,
         }) {
-            let _ = libwoven::print("WovenTerminal: job table full\n");
+            output(b"WovenTerminal: job table full\n");
             return 1;
         }
-        let _ = libwoven::print("[background] started\n");
+        output(b"[background] started\n");
         return 0;
     }
     let _ = libwoven::set_foreground_process_group(group);
+    if let Some((reader, writer)) = capture {
+        let _ = libwoven::close(writer);
+        let mut buffer = [0u8; 512];
+        loop {
+            match libwoven::read(reader, &mut buffer) {
+                Ok(0) => break,
+                Ok(length) => output(&buffer[..length]),
+                Err(_) => break,
+            }
+        }
+        let _ = libwoven::close(reader);
+    }
     let mut status = 0;
     for child in children.iter().take(child_count) {
         loop {
@@ -502,7 +722,7 @@ fn execute_shell(input: &[u8], jobs: &mut Jobs) -> u64 {
     status
 }
 
-fn list(path: &[u8]) -> u64 {
+fn list(path: &[u8], output: &mut impl FnMut(&[u8])) -> u64 {
     let Ok(path) = core::str::from_utf8(path) else {
         return 2;
     };
@@ -511,8 +731,8 @@ fn list(path: &[u8]) -> u64 {
     while index < MAX_LIST_ENTRIES {
         match libwoven::read_dir(path, index, &mut name) {
             Ok((length, directory)) => {
-                let _ = libwoven::write(libwoven::syscall::STDOUT, &name[..length]);
-                let _ = libwoven::print(if directory { "/\n" } else { "\n" });
+                output(&name[..length]);
+                output(if directory { b"/\n" } else { b"\n" });
                 index += 1;
             }
             // The current ABI uses one failure sentinel for both an absent
@@ -524,12 +744,12 @@ fn list(path: &[u8]) -> u64 {
     0
 }
 
-fn cat(path: &[u8]) -> u64 {
+fn cat(path: &[u8], output: &mut impl FnMut(&[u8])) -> u64 {
     let Ok(path) = core::str::from_utf8(path) else {
         return 2;
     };
-    let Ok(descriptor) = libwoven::open(path) else {
-        let _ = libwoven::print("WovenTerminal: cannot open file\n");
+    let Ok(descriptor) = libwoven::open_access(path, ACCESS_READ) else {
+        output(b"WovenTerminal: cannot open file\n");
         return 2;
     };
     let mut buffer = [0u8; 512];
@@ -538,7 +758,7 @@ fn cat(path: &[u8]) -> u64 {
         match libwoven::read(descriptor, &mut buffer) {
             Ok(0) => break,
             Ok(length) => {
-                let _ = libwoven::write(libwoven::syscall::STDOUT, &buffer[..length]);
+                output(&buffer[..length]);
                 if length < buffer.len() {
                     break;
                 }
@@ -572,6 +792,221 @@ fn format_signed(value: i64, output: &mut [u8; 24]) -> &str {
         output[position] = b'-';
     }
     core::str::from_utf8(&output[position..]).unwrap_or("?")
+}
+
+fn format_usize(value: usize, output: &mut [u8]) -> &str {
+    let mut number = value;
+    let mut position = output.len();
+    if number == 0 {
+        position -= 1;
+        output[position] = b'0';
+    } else {
+        while number != 0 {
+            position -= 1;
+            output[position] = b'0' + (number % 10) as u8;
+            number /= 10;
+        }
+    }
+    core::str::from_utf8(&output[position..]).unwrap_or("?")
+}
+
+fn trim_bytes(input: &[u8]) -> &[u8] {
+    let mut start = 0;
+    let mut end = input.len();
+    while start < end && input[start].is_ascii_whitespace() { start += 1; }
+    while end > start && input[end - 1].is_ascii_whitespace() { end -= 1; }
+    &input[start..end]
+}
+
+fn run_for_loop(command: &[u8], jobs: &mut Jobs, output: &mut impl FnMut(&[u8])) -> u64 {
+    // for VAR in WORDS; do BODY; done
+    let rest = &command[4..]; // after "for "
+    // find " in "
+    let Some(in_pos) = find_subslice(rest, b" in ") else { output(b"Usage: for VAR in WORDS; do BODY; done\n"); return 2; };
+    let var = core::str::from_utf8(trim_bytes(&rest[..in_pos])).unwrap_or("");
+    let after_in = &rest[in_pos + 4..];
+    // find "; do " or " do "
+    let do_marker = if let Some(p) = find_subslice(after_in, b"; do ") { (p, 5usize) }
+        else if let Some(p) = find_subslice(after_in, b" do ") { (p, 4usize) }
+        else { output(b"Usage: for VAR in WORDS; do BODY; done\n"); return 2; };
+    let words_str = core::str::from_utf8(trim_bytes(&after_in[..do_marker.0])).unwrap_or("");
+    let body_and_done = &after_in[do_marker.0 + do_marker.1..];
+    // find "done" at end
+    let body = if let Some(p) = find_subslice(body_and_done, b"; done") {
+        trim_bytes(&body_and_done[..p])
+    } else if let Some(p) = find_subslice(body_and_done, b" done") {
+        trim_bytes(&body_and_done[..p])
+    } else {
+        trim_bytes(body_and_done)
+    };
+    // split words
+    let mut words: [[u8; 64]; 16] = [[0; 64]; 16];
+    let mut word_lens = [0usize; 16];
+    let mut wcount = 0usize;
+    for w in words_str.split_whitespace() {
+        if wcount < 16 {
+            let l = w.len().min(64);
+            words[wcount][..l].copy_from_slice(&w.as_bytes()[..l]);
+            word_lens[wcount] = l;
+            wcount += 1;
+        }
+    }
+    let mut status = 0;
+    for i in 0..wcount {
+        let val = core::str::from_utf8(&words[i][..word_lens[i]]).unwrap_or("");
+        let _ = libwoven::env_set(var.as_bytes(), val.as_bytes());
+        let c = parse(body);
+        status = run_simple(c, jobs, output);
+    }
+    status
+}
+
+fn run_while_loop(command: &[u8], jobs: &mut Jobs, output: &mut impl FnMut(&[u8])) -> u64 {
+    // while COND; do BODY; done
+    let rest = &command[6..];
+    let do_marker = if let Some(p) = find_subslice(rest, b"; do ") { (p, 5usize) }
+        else if let Some(p) = find_subslice(rest, b" do ") { (p, 4usize) }
+        else { output(b"Usage: while COND; do BODY; done\n"); return 2; };
+    let cond = trim_bytes(&rest[..do_marker.0]);
+    let body_and_done = &rest[do_marker.0 + do_marker.1..];
+    let body = if let Some(p) = find_subslice(body_and_done, b"; done") {
+        trim_bytes(&body_and_done[..p])
+    } else if let Some(p) = find_subslice(body_and_done, b" done") {
+        trim_bytes(&body_and_done[..p])
+    } else { trim_bytes(body_and_done) };
+    let mut status = 0;
+    let mut iters = 0;
+    while iters < 1000 {
+        let c = parse(cond);
+        if run_simple(c, jobs, output) != 0 { break; }
+        let c = parse(body);
+        status = run_simple(c, jobs, output);
+        iters += 1;
+    }
+    status
+}
+
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() { return Some(0); }
+    if haystack.len() < needle.len() { return None; }
+    for i in 0..=haystack.len() - needle.len() {
+        if &haystack[i..i + needle.len()] == needle { return Some(i); }
+    }
+    None
+}
+
+fn eval_arith(expr: &[u8], out: &mut [u8]) -> usize {
+    // simple: substitute $VAR and ${VAR}, then evaluate + - * / % with left-to-right? do basic recursive descent
+    // First build a string with variables substituted
+    let mut buf = [0u8; 64];
+    let mut blen = 0usize;
+    let mut i = 0;
+    while i < expr.len() {
+        if expr[i] == b'$' {
+            // ${VAR} or $VAR
+            if i + 1 < expr.len() && expr[i+1] == b'{' {
+                let mut j = i + 2;
+                while j < expr.len() && expr[j] != b'}' { j += 1; }
+                let key = &expr[i+2..j];
+                let mut v = [0u8; 96];
+                let vl = libwoven::env_get(key, &mut v).unwrap_or(0);
+                for k in 0..vl { if blen < buf.len() { buf[blen] = v[k]; blen += 1; } }
+                i = if j < expr.len() { j + 1 } else { expr.len() };
+            } else {
+                let mut j = i + 1;
+                while j < expr.len() && (expr[j].is_ascii_alphanumeric() || expr[j] == b'_') { j += 1; }
+                if j == i + 1 {
+                    if blen < buf.len() { buf[blen] = b'$'; blen += 1; }
+                    i += 1;
+                } else {
+                    let mut v = [0u8; 96];
+                    let vl = libwoven::env_get(&expr[i+1..j], &mut v).unwrap_or(0);
+                    for k in 0..vl { if blen < buf.len() { buf[blen] = v[k]; blen += 1; } }
+                    i = j;
+                }
+            }
+        } else {
+            if blen < buf.len() { buf[blen] = expr[i]; blen += 1; }
+            i += 1;
+        }
+    }
+    // evaluate arithmetic on buf[..blen] (only digits, +,-,*,/,%, spaces, parens basic)
+    let mut idx = 0;
+    let (result, _) = parse_expr(&buf[..blen], &mut idx);
+    // format result
+    let mut n = result;
+    let mut pos = out.len();
+    if n < 0 {
+        // handle negative
+        let mut tmp = [0u8; 64];
+        let mut p = tmp.len();
+        let mut m = (-n) as usize;
+        if m == 0 { p -= 1; tmp[p] = b'0'; }
+        else { while m != 0 { p -= 1; tmp[p] = b'0' + (m % 10) as u8; m /= 10; } }
+        p -= 1; tmp[p] = b'-';
+        let l = tmp.len() - p;
+        if l <= out.len() { out[..l].copy_from_slice(&tmp[p..]); return l; }
+        return 0;
+    }
+    if n == 0 { pos -= 1; out[pos] = b'0'; }
+    else { let mut m = n as usize; while m != 0 { pos -= 1; out[pos] = b'0' + (m % 10) as u8; m /= 10; } }
+    let l = out.len() - pos;
+    if pos > 0 { out.copy_within(pos..out.len(), 0); }
+    l
+}
+
+fn parse_expr(input: &[u8], idx: &mut usize) -> (i64, bool) {
+    // term ((+|-) term)*
+    let (mut val, mut ok) = parse_term(input, idx);
+    if !ok { return (0, false); }
+    while *idx < input.len() {
+        let c = input[*idx];
+        if c == b'+' { *idx += 1; let (v, o) = parse_term(input, idx); if !o { return (0,false); } val += v; }
+        else if c == b'-' { *idx += 1; let (v, o) = parse_term(input, idx); if !o { return (0,false); } val -= v; }
+        else { break; }
+    }
+    (val, true)
+}
+
+fn parse_term(input: &[u8], idx: &mut usize) -> (i64, bool) {
+    let (mut val, mut ok) = parse_factor(input, idx);
+    if !ok { return (0, false); }
+    while *idx < input.len() {
+        let c = input[*idx];
+        if c == b'*' { *idx += 1; let (v, o) = parse_factor(input, idx); if !o { return (0,false); } val *= v; }
+        else if c == b'/' { *idx += 1; let (v, o) = parse_factor(input, idx); if !o || v == 0 { return (0,false); } val /= v; }
+        else if c == b'%' { *idx += 1; let (v, o) = parse_factor(input, idx); if !o || v == 0 { return (0,false); } val %= v; }
+        else { break; }
+    }
+    (val, ok)
+}
+
+fn parse_factor(input: &[u8], idx: &mut usize) -> (i64, bool) {
+    // skip spaces
+    while *idx < input.len() && input[*idx] == b' ' { *idx += 1; }
+    if *idx >= input.len() { return (0, false); }
+    if input[*idx] == b'(' {
+        *idx += 1;
+        let (v, ok) = parse_expr(input, idx);
+        if !ok { return (0, false); }
+        while *idx < input.len() && input[*idx] == b' ' { *idx += 1; }
+        if *idx < input.len() && input[*idx] == b')' { *idx += 1; return (v, true); }
+        return (0, false);
+    }
+    if input[*idx] == b'-' {
+        *idx += 1;
+        let (v, ok) = parse_factor(input, idx);
+        return (-v, ok);
+    }
+    // number
+    let start = *idx;
+    while *idx < input.len() && input[*idx].is_ascii_digit() { *idx += 1; }
+    if *idx == start { return (0, false); }
+    let mut n: i64 = 0;
+    for &b in &input[start..*idx] {
+        n = n * 10 + (b - b'0') as i64;
+    }
+    (n, true)
 }
 
 #[panic_handler]

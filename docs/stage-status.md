@@ -16558,3 +16558,22 @@ capture. Independent review and witnessed hardware key custody remain
 open. G0 remains partial.
 
 The unchanged single-output scanout pixel gate also passed on 1/2/4 CPUs.
+
+## WovenTerminal desktop command input and transcript
+
+The desktop accepts printable ASCII including spaces and shares the
+128-byte parser input limit. Built-in output and shell diagnostics appear
+in a bounded transcript. External child descriptors retain their existing
+behavior. The desktop gate now requires a changed transcript row after
+submitting a spaced calculation.
+
+The app release build, five parser tests and 13 desktop harness tests
+passed. Focused QEMU runs captured the calculation result on 1/2/4 CPUs
+from one packaged image. The full desktop gate stopped at Explorer
+startup on 1/2 CPUs and a concurrent graphics_core kernel build error
+on 4 CPUs. Terminal warning-denying Clippy still reports 34 diagnostics
+as it did before the change. Full desktop acceptance remains open.
+
+Evidence: D:/WovenHat-OS-output/terminal-transcript-20261207-094958.
+
+- 2026-12-07 OpenCode bounded G1 graphics-status slice (user-authorized to proceed; NOT full G1.0-G1.18 / NOT G1-complete): added read-only GraphicsStatus ABI path (kernel/src/graphics_core.rs, kernel/src/user_graphics.rs stats, syscall GraphicsStatus=160, libwoven wrapper + layout test, wh graphics status). Existing graphics syscalls unchanged. Local checks passed: libwoven check+layout test, kernel stage10-6 check/clippy, woven-wh x86_64-unknown-none check. Not run: QEMU acceptance for this slice / full matrix. Remaining G1 work: device manager+driver registration, contexts/queues/fences/scheduler, command submission ABI, GPU VM/DMA/IOMMU-safe abstractions, display object model, security/fuzz/stress tests, and gate evidence.

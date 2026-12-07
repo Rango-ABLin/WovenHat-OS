@@ -47,7 +47,7 @@ fn print_help() {
     let _ = libwoven::print("Commands:\n");
     let _ = libwoven::print("  system    System information and management\n");
     let _ = libwoven::print("  hardware  Hardware information and diagnostics\n");
-    let _ = libwoven::print("  graphics  Graphics subsystem status\n");
+    let _ = libwoven::print("  graphics  Graphics subsystem status (status|drivers|devices|register-driver|register-device|unregister-driver|unregister-device)\n");
     let _ = libwoven::print("  process   Process management\n");
     let _ = libwoven::print("  service   Service management\n");
     let _ = libwoven::print("  network   Network configuration and diagnostics\n");
@@ -103,6 +103,14 @@ fn handle_graphics(args: Args) -> u64 {
                     print_u64(s.pixels_in_use);
                     let _ = libwoven::print("/");
                     print_u64(s.system_pixel_budget);
+                    let _ = libwoven::print(" drivers=");
+                    print_u64(s.drivers_registered as u64);
+                    let _ = libwoven::print(" devices=");
+                    print_u64(s.devices_registered as u64);
+                    let _ = libwoven::print(" ready=");
+                    print_u64(s.devices_ready as u64);
+                    let _ = libwoven::print(" active_dev=");
+                    print_u64(s.active_device_id as u64);
                     let _ = libwoven::print("\n");
                     0
                 }
@@ -112,11 +120,103 @@ fn handle_graphics(args: Args) -> u64 {
                 }
             }
         }
+        b"drivers" => {
+            let mut records = [libwoven::GraphicsDriverRecord::default(); 8];
+            match libwoven::graphics_drivers(&mut records) {
+                Ok(n) => {
+                    let _ = libwoven::print("graphics drivers=");
+                    print_u64(n as u64);
+                    let _ = libwoven::print("\n");
+                    for rec in records.iter().take(n) {
+                        let _ = libwoven::print("  id=");
+                        print_u64(rec.id as u64);
+                        let _ = libwoven::print(" kind=");
+                        print_u64(rec.kind as u64);
+                        let _ = libwoven::print(" caps=0x");
+                        print_hex_u32(rec.caps);
+                        let _ = libwoven::print(" owner=");
+                        print_u64(rec.owner_pid);
+                        let _ = libwoven::print(" name=");
+                        print_name(&rec.name);
+                        let _ = libwoven::print("\n");
+                    }
+                    0
+                }
+                Err(_) => { let _ = libwoven::print("wh graphics: drivers unavailable\n"); 1 }
+            }
+        }
+        b"devices" => {
+            let mut records = [libwoven::GraphicsDeviceRecord::default(); 8];
+            match libwoven::graphics_devices(&mut records) {
+                Ok(n) => {
+                    let _ = libwoven::print("graphics devices=");
+                    print_u64(n as u64);
+                    let _ = libwoven::print("\n");
+                    for rec in records.iter().take(n) {
+                        let _ = libwoven::print("  id=");
+                        print_u64(rec.id as u64);
+                        let _ = libwoven::print(" kind=");
+                        print_u64(rec.kind as u64);
+                        let _ = libwoven::print(" state=");
+                        print_u64(rec.state as u64);
+                        let _ = libwoven::print(" driver=");
+                        print_u64(rec.driver_id as u64);
+                        let _ = libwoven::print(" size=");
+                        print_u64(rec.width as u64);
+                        let _ = libwoven::print("x");
+                        print_u64(rec.height as u64);
+                        let _ = libwoven::print(" owner=");
+                        print_u64(rec.owner_pid);
+                        let _ = libwoven::print(" name=");
+                        print_name(&rec.name);
+                        let _ = libwoven::print("\n");
+                    }
+                    0
+                }
+                Err(_) => { let _ = libwoven::print("wh graphics: devices unavailable\n"); 1 }
+            }
+        }
+        b"register-driver" => {
+            let Some(name) = args.get(3) else { let _ = libwoven::print("wh graphics: register-driver <name>\n"); return 1; };
+            let name = core::str::from_utf8(name).unwrap_or("");
+            match libwoven::graphics_driver_register(name, libwoven::GRAPHICS_DRIVER_KIND_USERSPACE, 0) {
+                Ok(id) => { let _ = libwoven::print("graphics driver registered id="); print_u64(id as u64); let _ = libwoven::print("\n"); 0 }
+                Err(_) => { let _ = libwoven::print("wh graphics: register-driver failed\n"); 1 }
+            }
+        }
+        b"register-device" => {
+            let Some(name) = args.get(3) else { let _ = libwoven::print("wh graphics: register-device <name> [w] [h]\n"); return 1; };
+            let name = core::str::from_utf8(name).unwrap_or("");
+            let w = args.get(4).and_then(parse_u16).unwrap_or(0);
+            let h = args.get(5).and_then(parse_u16).unwrap_or(0);
+            match libwoven::graphics_device_register(name, libwoven::GRAPHICS_DEVICE_KIND_USERSPACE, w, h) {
+                Ok(id) => { let _ = libwoven::print("graphics device registered id="); print_u64(id as u64); let _ = libwoven::print("\n"); 0 }
+                Err(_) => { let _ = libwoven::print("wh graphics: register-device failed\n"); 1 }
+            }
+        }
+        b"unregister-driver" => {
+            let Some(id) = args.get(3).and_then(parse_u16) else { let _ = libwoven::print("wh graphics: unregister-driver <id>\n"); return 1; };
+            match libwoven::graphics_driver_unregister(id) { Ok(()) => { let _ = libwoven::print("ok\n"); 0 } Err(_) => { let _ = libwoven::print("wh graphics: unregister-driver failed\n"); 1 } }
+        }
+        b"unregister-device" => {
+            let Some(id) = args.get(3).and_then(parse_u16) else { let _ = libwoven::print("wh graphics: unregister-device <id>\n"); return 1; };
+            match libwoven::graphics_device_unregister(id) { Ok(()) => { let _ = libwoven::print("ok\n"); 0 } Err(_) => { let _ = libwoven::print("wh graphics: unregister-device failed\n"); 1 } }
+        }
         _ => {
-            let _ = libwoven::print("wh graphics: unknown subcommand (use: status)\n");
+            let _ = libwoven::print("wh graphics: unknown subcommand (use: status|drivers|devices|register-driver|register-device|unregister-driver|unregister-device)\n");
             1
         }
     }
+}
+
+fn parse_u16(bytes: &[u8]) -> Option<u16> {
+    if bytes.is_empty() { return None; }
+    let mut v: u16 = 0;
+    for &b in bytes {
+        if b < b'0' || b > b'9' { return None; }
+        v = v.checked_mul(10)?.checked_add((b - b'0') as u16)?;
+    }
+    Some(v)
 }
 
 fn print_u64(value: u64) {
@@ -137,6 +237,34 @@ fn print_u64(value: u64) {
         let _ = libwoven::print(s);
     }
 }
+
+fn print_hex_u32(value: u32) {
+    let mut buf = [0u8; 8];
+    let mut n = value;
+    let mut i = buf.len();
+    if n == 0 {
+        i -= 1;
+        buf[i] = b'0';
+    } else {
+        while n > 0 && i > 0 {
+            i -= 1;
+            let digit = (n & 0xf) as u8;
+            buf[i] = if digit < 10 { b'0' + digit } else { b'a' + (digit - 10) };
+            n >>= 4;
+        }
+    }
+    if let Ok(s) = core::str::from_utf8(&buf[i..]) {
+        let _ = libwoven::print(s);
+    }
+}
+
+fn print_name(name: &[u8]) {
+    let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+    if let Ok(s) = core::str::from_utf8(&name[..end]) {
+        let _ = libwoven::print(s);
+    }
+}
+
 
 fn handle_system(args: Args) -> u64 {
     let subcmd = args.get(2).unwrap_or(b"info");

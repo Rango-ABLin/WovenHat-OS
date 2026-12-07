@@ -23,7 +23,8 @@ pub struct ShellCommand {
     pub lengths: [usize; MAX_ARGS],
     pub input: Option<usize>,
     pub output: Option<usize>,
-    pub append: bool,
+    pub output_append: bool,
+    pub error_append: bool,
     pub error: Option<usize>,
 }
 
@@ -34,7 +35,8 @@ impl ShellCommand {
         lengths: [0; MAX_ARGS],
         input: None,
         output: None,
-        append: false,
+        output_append: false,
+        error_append: false,
         error: None,
     };
 }
@@ -115,8 +117,10 @@ pub fn parse(input: &[u8]) -> Command<'_> {
 }
 
 /// Bounded command names offered by the Tab key.
-pub const BUILTINS: [&[u8]; 11] = [
-    b"help", b"ls", b"cat", b"calc", b"pwd", b"cd", b"export", b"let", b"if", b"jobs", b"exit",
+pub const BUILTINS: [&[u8]; 24] = [
+    b"help", b"ls", b"cat", b"calc", b"pwd", b"cd", b"export", b"let", b"if", b"jobs",
+    b"exit", b"echo", b"true", b"false", b"test", b"seq", b"sleep", b"basename",
+    b"dirname", b"read", b"source", b"uname", b"whoami", b"hostname",
 ];
 
 /// Complete one unambiguous builtin prefix. The caller owns `output` so the
@@ -233,7 +237,9 @@ pub fn parse_shell(input: &[u8]) -> Result<ShellLine, ShellError> {
         let op = match byte {
             b'|' => Some(1),
             b'<' => Some(2),
-            b'2' if input.get(index + 1) == Some(&b'>') && word_len == 0 => Some(5),
+            b'2' if input.get(index + 1) == Some(&b'>') && word_len == 0 => {
+                Some(if input.get(index + 2) == Some(&b'>') { 6 } else { 5 })
+            }
             b'>' => Some(if input.get(index + 1) == Some(&b'>') {
                 4
             } else {
@@ -252,7 +258,7 @@ pub fn parse_shell(input: &[u8]) -> Result<ShellLine, ShellError> {
                 let slot_is_set = match op {
                     2 => line.commands[command].input.is_some(),
                     3 | 4 => line.commands[command].output.is_some(),
-                    5 => line.commands[command].error.is_some(),
+                    5 | 6 => line.commands[command].error.is_some(),
                     _ => true,
                 };
                 if slot_is_set {
@@ -260,9 +266,9 @@ pub fn parse_shell(input: &[u8]) -> Result<ShellLine, ShellError> {
                 }
                 let mut target = [0u8; MAX_ARG];
                 let mut target_len = 0usize;
-                index += if op == 5 {
+                index += if op == 6 {
                     3
-                } else if op == 4 {
+                } else if op == 4 || op == 5 {
                     2
                 } else {
                     1
@@ -321,12 +327,15 @@ pub fn parse_shell(input: &[u8]) -> Result<ShellLine, ShellError> {
                 current.argc += 1;
                 match op {
                     2 => current.input = Some(target_index),
-                    3 | 4 => current.output = Some(target_index),
-                    5 => current.error = Some(target_index),
+                    3 | 4 => {
+                        current.output = Some(target_index);
+                        current.output_append = op == 4;
+                    }
+                    5 | 6 => {
+                        current.error = Some(target_index);
+                        current.error_append = op == 6;
+                    }
                     _ => unreachable!(),
-                }
-                if op == 4 || op == 5 {
-                    current.append = true;
                 }
                 continue;
             }
@@ -360,6 +369,53 @@ pub fn parse_shell(input: &[u8]) -> Result<ShellLine, ShellError> {
     Ok(line)
 }
 
+/// Split a bounded conditional at unquoted keyword tokens.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Conditional<'a> {
+    pub condition: &'a [u8],
+    pub body: &'a [u8],
+    pub fallback: Option<&'a [u8]>,
+}
+
+pub fn conditional(input: &[u8]) -> Option<Conditional<'_>> {
+    let mut quote = 0;
+    let mut escaped = false;
+    let mut start = 0;
+    let mut then_at = None;
+    let mut else_at = None;
+    for (index, byte) in input.iter().copied().chain(core::iter::once(b' ')).enumerate() {
+        if escaped {
+            escaped = false;
+        } else if byte == b'\\' && quote != b'\'' {
+            escaped = true;
+        } else if quote != 0 {
+            if quote == byte {
+                quote = 0;
+            }
+        } else if matches!(byte, b'\'' | b'"') {
+            quote = byte;
+        } else if byte.is_ascii_whitespace() {
+            match &input[start..index] {
+                b"then" if then_at.is_none() => then_at = Some((start, index)),
+                b"else" if then_at.is_some() && else_at.is_none() => else_at = Some((start, index)),
+                _ => {}
+            }
+            start = index + 1;
+        }
+    }
+    let (then_start, then_end) = then_at?;
+    let condition = trim(&input[..then_start]);
+    let (body, fallback) = if let Some((else_start, else_end)) = else_at {
+        (trim(&input[then_end..else_start]), Some(trim(&input[else_end..])))
+    } else {
+        (trim(&input[then_end..]), None)
+    };
+    if quote != 0 || condition.is_empty() || body.is_empty() || fallback.is_some_and(|part| part.is_empty()) {
+        return None;
+    }
+    Some(Conditional { condition, body, fallback })
+}
+
 fn trim(input: &[u8]) -> &[u8] {
     let mut start = 0;
     let mut end = input.len();
@@ -381,7 +437,17 @@ fn after<'a>(input: &'a [u8], command: &[u8]) -> Option<&'a [u8]> {
 
 #[cfg(test)]
 mod tests {
-    use super::{complete, parse, parse_shell, Command};
+    use super::{conditional, Conditional, complete, parse, parse_shell, Command};
+
+    #[test]
+    fn conditional_uses_unquoted_keywords() {
+        assert_eq!(
+            conditional(b"echo 'then' then calc 1 else calc 2"),
+            Some(Conditional { condition: b"echo 'then'", body: b"calc 1", fallback: Some(b"calc 2") })
+        );
+        assert!(conditional(b"calc 1 then").is_none());
+        assert!(conditional(b"calc 1 then calc 2 else").is_none());
+    }
 
     #[test]
     fn parses_bounded_commands() {
@@ -426,7 +492,13 @@ mod tests {
         );
         assert_eq!(line.commands[1].output, Some(1));
         assert_eq!(line.commands[1].error, Some(2));
-        assert!(line.commands[1].append);
+        assert!(!line.commands[1].output_append);
+        assert!(line.commands[1].error_append);
+        let mixed = parse_shell(b"echo ok >>out 2>err").unwrap();
+        assert!(mixed.commands[0].output_append);
+        assert!(!mixed.commands[0].error_append);
+        let error = mixed.commands[0].error.unwrap();
+        assert_eq!(&mixed.commands[0].args[error][..mixed.commands[0].lengths[error]], b"err");
         let redirected = parse_shell(b"echo ok > 'out file'").unwrap();
         let command = &redirected.commands[0];
         assert_eq!(
@@ -441,3 +513,6 @@ mod tests {
         assert!(parse_shell(b"echo |").is_err());
     }
 }
+
+#[cfg(test)]
+mod ansi;

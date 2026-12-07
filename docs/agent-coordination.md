@@ -12697,3 +12697,17 @@ external blockers still open; G1 not authorized as roadmap/gate; no coordinated
 G1 code owner/slice). Produced docs-only gap/patch plan:
 `docs/graphics/G1-full-implementation-gap-analysis.md`. No source/ABI/runtime
 changes, no QEMU runs.
+
+Codex is fixing WovenTerminal desktop input and visible command output.
+
+Codex reserved the QEMU lane for the Terminal transcript desktop checks. Evidence: D:/WovenHat-OS-output/terminal-transcript-20261207-094958.
+
+Codex completed focused Terminal transcript verification on 1/2/4 CPUs. Full desktop gate blockers recorded in stage status. QEMU lane released.
+
+## OpenCode - Bounded G1 graphics-status slice (2026-12-07, user-authorized proceed)
+
+Implemented a small compatibility-preserving G1 slice (not full G1): read-only GraphicsStatus syscall (160) + kernel graphics_core facade + user_graphics stats + libwoven wrapper/layout test + wh graphics status. No existing syscall numbers/behavior changed. Local checks passed (libwoven check/test, kernel stage10-6 check/clippy, woven-wh target check). No QEMU/full-matrix run for this slice. Full G1.1-G1.18 remains incomplete and needs staged gates/evidence.
+
+Codex is implementing remaining Terminal shell and desktop gaps in the Terminal app.
+
+Codex reserved the QEMU lane for the Terminal shell update. Evidence: D:/WovenHat-OS-output/terminal-shell-20261207-100659.

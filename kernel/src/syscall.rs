@@ -558,6 +558,30 @@ pub enum Number {
     /// Capability-free read-only graphics status record (G1 bounded ABI).
     /// user out pointer, capacity -> 0 or ERROR
     GraphicsStatus = 160,
+
+    /// Capability-free read-only graphics driver registry snapshot (G1 bounded ABI).
+    /// user out pointer, record_count -> written_count or ERROR
+    GraphicsDrivers = 161,
+
+    /// Capability-free read-only graphics device registry snapshot (G1 bounded ABI).
+    /// user out pointer, record_count -> written_count or ERROR
+    GraphicsDevices = 162,
+
+    /// Register a userspace graphics driver descriptor (metadata only). Requires DisplayIo.
+    /// name_ptr, name_len, packed(kind:u16|reserved:u16|caps:u32) -> driver_id or ERROR
+    GraphicsDriverRegister = 163,
+
+    /// Register a userspace graphics device descriptor (metadata only). Requires DisplayIo.
+    /// name_ptr, name_len, packed(kind:u16|reserved:u16|width:u16|height:u16) -> device_id or ERROR
+    GraphicsDeviceRegister = 164,
+
+    /// Unregister a userspace-owned graphics driver descriptor. Requires DisplayIo.
+    /// driver_id -> 0 or ERROR
+    GraphicsDriverUnregister = 165,
+
+    /// Unregister a userspace-owned graphics device descriptor. Requires DisplayIo.
+    /// device_id -> 0 or ERROR
+    GraphicsDeviceUnregister = 166,
 }
 
 pub fn entry_address() -> u64 {
@@ -2089,80 +2113,109 @@ fn sys_system_metrics(user_out: u64, capacity: u64) -> u64 {
 /// explicitly unmeasured under QEMU; the record grants no display authority.
 /// Bounded, capability-free graphics status (G1). No pointers/MMIO/device
 /// control exposed; only counts/flags already tracked by kernel graphics state.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct GraphicsStatusRecord {
-    abi_version: u16,
-    reserved: u16,
-    width: u32,
-    height: u32,
-    scale: u32,
-    outputs: u32,
-    active_output: u32,
-    backend_kind: u32, // 0=uninitialized,1=framebuffer,2=virtio-gpu
-    virtio_gpu_present: u8,
-    compositor_initialized: u8,
-    compositor_held: u8,
-    reserved1: u8,
-    lease_holder: u64,
-    surface_count: u32,
-    surface_owners: u32,
-    shared_surfaces: u32,
-    max_surfaces: u32,
-    max_per_owner: u32,
-    max_width: u32,
-    max_height: u32,
-    reserved2: u32,
-    owner_pixel_budget: u64,
-    system_pixel_budget: u64,
-    pixels_in_use: u64,
-}
-
 fn sys_graphics_status(user_out: u64, capacity: u64) -> u64 {
     let Ok(capacity) = usize::try_from(capacity) else {
         return SYSCALL_ERROR;
     };
-    if capacity < core::mem::size_of::<GraphicsStatusRecord>() {
+    let record = crate::graphics_core::status();
+    if capacity < core::mem::size_of::<crate::graphics_core::Status>() {
         return SYSCALL_ERROR;
     }
-    let (w, h) = crate::compositor::dimensions().unwrap_or((0, 0));
-    let scale = crate::compositor::scale().unwrap_or(0);
-    let stats = crate::user_graphics::stats();
-    let backend_kind = if w > 0 && h > 0 { 1 } else { 0 };
-    let record = GraphicsStatusRecord {
-        abi_version: 1,
-        reserved: 0,
-        width: w,
-        height: h,
-        scale,
-        outputs: if w > 0 { 1 } else { 0 },
-        active_output: 0,
-        backend_kind,
-        virtio_gpu_present: 0,
-        compositor_initialized: u8::from(w > 0 && h > 0),
-        compositor_held: u8::from(crate::compositor::holder().is_some()),
-        reserved1: 0,
-        lease_holder: crate::compositor::holder().unwrap_or(0),
-        surface_count: stats.surfaces_in_use,
-        surface_owners: stats.owners_tracked,
-        shared_surfaces: stats.shared_surfaces,
-        max_surfaces: stats.max_surfaces,
-        max_per_owner: stats.max_per_owner,
-        max_width: stats.max_width,
-        max_height: stats.max_height,
-        reserved2: 0,
-        owner_pixel_budget: stats.owner_pixel_budget,
-        system_pixel_budget: stats.system_pixel_budget,
-        pixels_in_use: stats.pixels_in_use,
-    };
     let bytes = unsafe {
         core::slice::from_raw_parts(
-            (&record as *const GraphicsStatusRecord).cast::<u8>(),
-            core::mem::size_of::<GraphicsStatusRecord>(),
+            (&record as *const crate::graphics_core::Status).cast::<u8>(),
+            core::mem::size_of::<crate::graphics_core::Status>(),
         )
     };
     crate::paging::copy_to_current_user(user_out, bytes).map_or(SYSCALL_ERROR, |_| 0)
 }
+
+fn sys_graphics_drivers(user_out: u64, count: u64) -> u64 {
+    let Ok(count) = usize::try_from(count) else { return SYSCALL_ERROR; };
+    if count == 0 || count > crate::graphics_devices::MAX_DRIVERS {
+        return SYSCALL_ERROR;
+    }
+    let mut records = [crate::graphics_devices::DriverRecord::default(); crate::graphics_devices::MAX_DRIVERS];
+    let written = crate::graphics_devices::snapshot_drivers(&mut records[..count]);
+    let bytes_len = written.saturating_mul(core::mem::size_of::<crate::graphics_devices::DriverRecord>());
+    let bytes = unsafe {
+        core::slice::from_raw_parts(records.as_ptr().cast::<u8>(), bytes_len)
+    };
+    crate::paging::copy_to_current_user(user_out, bytes).map_or(SYSCALL_ERROR, |_| written as u64)
+}
+
+fn sys_graphics_devices(user_out: u64, count: u64) -> u64 {
+    let Ok(count) = usize::try_from(count) else { return SYSCALL_ERROR; };
+    if count == 0 || count > crate::graphics_devices::MAX_DEVICES {
+        return SYSCALL_ERROR;
+    }
+    let mut records = [crate::graphics_devices::DeviceRecord::default(); crate::graphics_devices::MAX_DEVICES];
+    let written = crate::graphics_devices::snapshot_devices(&mut records[..count]);
+    let bytes_len = written.saturating_mul(core::mem::size_of::<crate::graphics_devices::DeviceRecord>());
+    let bytes = unsafe {
+        core::slice::from_raw_parts(records.as_ptr().cast::<u8>(), bytes_len)
+    };
+    crate::paging::copy_to_current_user(user_out, bytes).map_or(SYSCALL_ERROR, |_| written as u64)
+}
+
+fn copy_graphics_name(user_ptr: u64, len: u64) -> Option<[u8; crate::graphics_devices::MAX_NAME]> {
+    let len = usize::try_from(len).ok()?;
+    if len == 0 || len > crate::graphics_devices::MAX_NAME {
+        return None;
+    }
+    let mut buf = [0u8; crate::graphics_devices::MAX_NAME];
+    crate::paging::copy_from_current_user(user_ptr, &mut buf[..len]).ok()?;
+    // Reject interior NUL / non-ascii-control junk lightly; allow printable ASCII/UTF-8 bytes.
+    if buf[..len].contains(&0) {
+        return None;
+    }
+    Some(buf)
+}
+
+fn sys_graphics_driver_register(name_ptr: u64, name_len: u64, packed: u64) -> u64 {
+    if !display_authorized() {
+        return SYSCALL_ERROR;
+    }
+    let Some(name) = copy_graphics_name(name_ptr, name_len) else { return SYSCALL_ERROR; };
+    let kind = (packed & 0xffff) as u16;
+    let caps = (packed >> 32) as u32;
+    let owner = crate::task::current_process_id();
+    match crate::graphics_devices::register_driver_userspace(owner, kind, caps, &name[..(name_len as usize)]) {
+        Ok(id) => id as u64,
+        Err(_) => SYSCALL_ERROR,
+    }
+}
+
+fn sys_graphics_device_register(name_ptr: u64, name_len: u64, packed: u64) -> u64 {
+    if !display_authorized() {
+        return SYSCALL_ERROR;
+    }
+    let Some(name) = copy_graphics_name(name_ptr, name_len) else { return SYSCALL_ERROR; };
+    let kind = (packed & 0xffff) as u16;
+    let width = ((packed >> 16) & 0xffff) as u32;
+    let height = ((packed >> 32) & 0xffff) as u32;
+    let owner = crate::task::current_process_id();
+    match crate::graphics_devices::register_device_userspace(owner, kind, &name[..(name_len as usize)], width, height) {
+        Ok(id) => id as u64,
+        Err(_) => SYSCALL_ERROR,
+    }
+}
+
+fn sys_graphics_driver_unregister(id: u64) -> u64 {
+    if !display_authorized() { return SYSCALL_ERROR; }
+    let Ok(id) = u16::try_from(id) else { return SYSCALL_ERROR; };
+    let owner = crate::task::current_process_id();
+    crate::graphics_devices::unregister_driver_userspace(owner, id).map_or(SYSCALL_ERROR, |_| 0)
+}
+
+fn sys_graphics_device_unregister(id: u64) -> u64 {
+    if !display_authorized() { return SYSCALL_ERROR; }
+    let Ok(id) = u16::try_from(id) else { return SYSCALL_ERROR; };
+    let owner = crate::task::current_process_id();
+    crate::graphics_devices::unregister_device_userspace(owner, id).map_or(SYSCALL_ERROR, |_| 0)
+}
+
+
 
 fn sys_frame_metrics(user_out: u64, capacity: u64) -> u64 {
     let Ok(capacity) = usize::try_from(capacity) else {
@@ -3386,6 +3439,12 @@ pub extern "C" fn wovenhat_syscall_dispatch(
         value if value == Number::SystemMetrics as u64 => sys_system_metrics(arg0, arg1),
         value if value == Number::FrameMetrics as u64 => sys_frame_metrics(arg0, arg1),
         value if value == Number::GraphicsStatus as u64 => sys_graphics_status(arg0, arg1),
+        value if value == Number::GraphicsDrivers as u64 => sys_graphics_drivers(arg0, arg1),
+        value if value == Number::GraphicsDevices as u64 => sys_graphics_devices(arg0, arg1),
+        value if value == Number::GraphicsDriverRegister as u64 => sys_graphics_driver_register(arg0, arg1, arg2),
+        value if value == Number::GraphicsDeviceRegister as u64 => sys_graphics_device_register(arg0, arg1, arg2),
+        value if value == Number::GraphicsDriverUnregister as u64 => sys_graphics_driver_unregister(arg0),
+        value if value == Number::GraphicsDeviceUnregister as u64 => sys_graphics_device_unregister(arg0),
         value if value == Number::SystemStatus as u64 => sys_system_status(arg0, arg1),
         value if value == Number::SpawnCommand as u64 => sys_spawn_command(arg0, arg1),
         value if value == Number::MmapFileShared as u64 => {

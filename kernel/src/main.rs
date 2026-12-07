@@ -75,6 +75,8 @@ mod gpt;
 #[cfg(any(test, feature = "qemu-test"))]
 mod graphics;
 pub mod graphics_abi;
+pub mod graphics_core;
+pub mod graphics_devices;
 #[cfg(any(test, feature = "qemu-test"))]
 mod gui;
 mod hal;

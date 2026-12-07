@@ -4639,6 +4639,7 @@ pub fn exit_current_process(exit_code: i32) -> ! {
         crate::user_graphics::release_owner(exiting_pid);
         // A compositor lease holder that exits hands the display back.
         crate::compositor::release_owner(exiting_pid);
+        crate::graphics_devices::release_owner(exiting_pid);
         crate::notifications::discard_recipient(exiting_pid);
 
         // Retire every sibling before publishing the zombie.  The process
@@ -7623,6 +7624,7 @@ fn complete_process_termination(
     // neither signals or wakes a task.
     crate::user_graphics::release_owner(process_id.as_u64());
     crate::compositor::release_owner(process_id.as_u64());
+    crate::graphics_devices::release_owner(process_id.as_u64());
     let _ = crate::notifications::publish(crate::notifications::Notification {
         recipient: parent_id.as_u64(),
         kind: crate::notifications::Kind::ChildExit,

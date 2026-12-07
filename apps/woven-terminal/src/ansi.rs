@@ -1,10 +1,7 @@
 //! ANSI escape sequence parser for terminal rendering.
 //!
-//! Supports:
-//! - SGR (Select Graphic Rendition): colors, bold, italic, underline
-//! - Cursor movement: up, down, left, right, home, end
-//! - Clear screen/line
-//! - 256-color and 24-bit true color
+//! The transcript applies SGR foreground colors. Cursor and screen commands
+//! are decoded separately for clients with a mutable terminal grid.
 
 /// ANSI color codes
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,8 +49,14 @@ impl Color {
             Color::Indexed(i) => {
                 // 256-color palette
                 if i < 16 {
-                    // Standard colors (already covered above)
-                    0x000000
+                    const COLORS: [Color; 16] = [
+                        Color::Black, Color::Red, Color::Green, Color::Yellow,
+                        Color::Blue, Color::Magenta, Color::Cyan, Color::White,
+                        Color::BrightBlack, Color::BrightRed, Color::BrightGreen,
+                        Color::BrightYellow, Color::BrightBlue, Color::BrightMagenta,
+                        Color::BrightCyan, Color::BrightWhite,
+                    ];
+                    COLORS[i as usize].to_rgb()
                 } else if i < 232 {
                     // 216 color cube
                     let i = i - 16;
@@ -136,6 +139,7 @@ impl Parser {
             State::Normal => {
                 if byte == 0x1b {
                     self.state = State::Escape;
+                    self.params.fill(0);
                     self.param_count = 0;
                     self.intermediate = 0;
                     Action::None
@@ -190,15 +194,15 @@ impl Parser {
                     }
                     Action::None
                 } else if byte == b';' {
-                    self.param_count += 1;
+                    self.param_count = (self.param_count + 1).min(self.params.len());
                     Action::None
                 } else if byte == b':' {
                     // Sub-parameter (for 24-bit color)
-                    self.param_count += 1;
+                    self.param_count = (self.param_count + 1).min(self.params.len());
                     Action::None
                 } else {
                     // Final byte
-                    self.param_count += 1;
+                    self.param_count = (self.param_count + 1).min(self.params.len());
                     let action = self.handle_csi(byte);
                     self.state = State::Normal;
                     action
@@ -239,6 +243,7 @@ impl Parser {
                 // SGR
                 if self.param_count == 0 || (self.param_count == 1 && param0 == 0) {
                     // Reset
+                    self.attrs.reset();
                     return Action::Reset;
                 }
                 // Handle color codes
@@ -246,6 +251,7 @@ impl Parser {
                 // 38;2;r;g;b = 24-bit foreground
                 // 48;5;n = 256 color background
                 // 48;2;r;g;b = 24-bit background
+                self.set_colors();
                 Action::Sgr(self.params, self.param_count)
             }
             b'A' => Action::CursorUp(param0.max(1)),
@@ -268,9 +274,38 @@ impl Parser {
         &self.attrs
     }
 
-    pub fn bracketed_paste_enabled(&self) -> bool {
-        self.bracketed_paste
+    fn set_colors(&mut self) {
+        use Color::*;
+        const NORMAL: [Color; 8] = [Black, Red, Green, Yellow, Blue, Magenta, Cyan, White];
+        const BRIGHT: [Color; 8] = [
+            BrightBlack, BrightRed, BrightGreen, BrightYellow, BrightBlue, BrightMagenta,
+            BrightCyan, BrightWhite,
+        ];
+        let params = &self.params[..self.param_count];
+        let mut index = 0;
+        while let Some(&code) = params.get(index) {
+            index += 1;
+            match code {
+                0 => self.attrs.reset(),
+                30..=37 => self.attrs.foreground = NORMAL[(code - 30) as usize],
+                39 => self.attrs.foreground = Attributes::new().foreground,
+                90..=97 => self.attrs.foreground = BRIGHT[(code - 90) as usize],
+                38 => match params.get(index..) {
+                    Some([5, value, ..]) => {
+                        self.attrs.foreground = Indexed((*value).min(255) as u8);
+                        index += 2;
+                    }
+                    Some([2, r, g, b, ..]) => {
+                        self.attrs.foreground = Rgb((*r).min(255) as u8, (*g).min(255) as u8, (*b).min(255) as u8);
+                        index += 4;
+                    }
+                    _ => break,
+                },
+                _ => {}
+            }
+        }
     }
+
 }
 
 /// Actions produced by the parser
@@ -298,4 +333,37 @@ pub enum Action {
     ReverseIndex,
     Index,
     NextLine,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Parser;
+
+    fn feed(parser: &mut Parser, bytes: &[u8]) {
+        for &byte in bytes {
+            parser.process(byte);
+        }
+    }
+
+    #[test]
+    fn foreground_sgr_and_reset() {
+        let mut parser = Parser::new();
+        feed(&mut parser, b"\x1b[38;2;1;2;3m");
+        assert_eq!(parser.attributes().foreground.to_rgb(), 0x010203);
+        feed(&mut parser, b"\x1b[38;5;9m");
+        assert_eq!(parser.attributes().foreground.to_rgb(), 0xf14c4c);
+        feed(&mut parser, b"\x1b[0m");
+        assert_eq!(parser.attributes().foreground.to_rgb(), 0xe5e5e5);
+    }
+
+    #[test]
+    fn oversized_parameter_list_preserves_parser_recovery() {
+        let mut parser = Parser::new();
+        feed(&mut parser, b"\x1b[0;");
+        for _ in 0..100 {
+            feed(&mut parser, b"7;");
+        }
+        feed(&mut parser, b"m\x1b[32m");
+        assert_eq!(parser.attributes().foreground.to_rgb(), 0x0dbc79);
+    }
 }
