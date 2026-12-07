@@ -2753,6 +2753,22 @@ pub fn lookup_runtime_symbol(name: &[u8]) -> Option<u64> {
         .lookup_runtime_symbol(name)
 }
 
+pub fn dynamic_module_live_current(index: usize, generation: u32) -> bool {
+    let owner = current_process_id();
+    let processes = process_table_lock();
+    processes
+        .iter()
+        .flatten()
+        .find(|process| process.id.as_u64() == owner)
+        .and_then(|process| process.address_space)
+        .is_some_and(|space| space.dynamic_module_live(index, generation))
+}
+
+pub fn decode_runtime_module_handle_public(handle: u64) -> Option<(usize, u32)> {
+    decode_runtime_module_handle(handle)
+}
+
+
 fn encode_runtime_module_handle(index: usize, generation: u32) -> Option<u64> {
     let slot = u32::try_from(index.checked_add(1)?).ok()?;
     Some(((generation as u64) << 32) | slot as u64)

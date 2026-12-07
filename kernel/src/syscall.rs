@@ -567,8 +567,8 @@ pub enum Number {
     /// user out pointer, record_count -> written_count or ERROR
     GraphicsDevices = 162,
 
-    /// Register a userspace graphics driver descriptor (metadata only). Requires DisplayIo.
-    /// name_ptr, name_len, packed(kind:u16|reserved:u16|caps:u32) -> driver_id or ERROR
+    /// Register a userspace graphics driver descriptor. Requires DisplayIo.
+    /// name_ptr, name_len, packed(kind:u16|reserved:u16|caps:u32), module_handle_or_0 -> driver_id or ERROR
     GraphicsDriverRegister = 163,
 
     /// Register a userspace graphics device descriptor (metadata only). Requires DisplayIo.
@@ -582,6 +582,10 @@ pub enum Number {
     /// Unregister a userspace-owned graphics device descriptor. Requires DisplayIo.
     /// device_id -> 0 or ERROR
     GraphicsDeviceUnregister = 166,
+
+    /// Bind a userspace-owned graphics driver to a userspace-owned graphics device. Requires DisplayIo.
+    /// driver_id, device_id -> 0 or ERROR
+    GraphicsDriverBind = 167,
 }
 
 pub fn entry_address() -> u64 {
@@ -2172,15 +2176,34 @@ fn copy_graphics_name(user_ptr: u64, len: u64) -> Option<[u8; crate::graphics_de
     Some(buf)
 }
 
-fn sys_graphics_driver_register(name_ptr: u64, name_len: u64, packed: u64) -> u64 {
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct GraphicsDriverRegisterReq {
+    name_ptr: u64,
+    name_len: u64,
+    kind: u16,
+    _reserved: u16,
+    caps: u32,
+    module_handle: u64,
+}
+
+fn sys_graphics_driver_register(req_ptr: u64, req_len: u64) -> u64 {
     if !display_authorized() {
         return SYSCALL_ERROR;
     }
-    let Some(name) = copy_graphics_name(name_ptr, name_len) else { return SYSCALL_ERROR; };
-    let kind = (packed & 0xffff) as u16;
-    let caps = (packed >> 32) as u32;
+    if req_len != core::mem::size_of::<GraphicsDriverRegisterReq>() as u64 {
+        return SYSCALL_ERROR;
+    }
+    let mut req = GraphicsDriverRegisterReq { name_ptr: 0, name_len: 0, kind: 0, _reserved: 0, caps: 0, module_handle: 0 };
+    let bytes = unsafe { core::slice::from_raw_parts_mut((&mut req as *mut GraphicsDriverRegisterReq).cast::<u8>(), core::mem::size_of::<GraphicsDriverRegisterReq>()) };
+    if crate::paging::copy_from_current_user(req_ptr, bytes).is_err() { return SYSCALL_ERROR; }
+    let Some(name) = copy_graphics_name(req.name_ptr, req.name_len) else { return SYSCALL_ERROR; };
     let owner = crate::task::current_process_id();
-    match crate::graphics_devices::register_driver_userspace(owner, kind, caps, &name[..(name_len as usize)]) {
+    if req.module_handle != 0 {
+        let Some((index, generation)) = crate::task::decode_runtime_module_handle_public(req.module_handle) else { return SYSCALL_ERROR; };
+        if !crate::task::dynamic_module_live_current(index, generation) { return SYSCALL_ERROR; }
+    }
+    match crate::graphics_devices::register_driver_userspace(owner, req.kind, req.caps, &name[..(req.name_len as usize)], req.module_handle) {
         Ok(id) => id as u64,
         Err(_) => SYSCALL_ERROR,
     }
@@ -2214,6 +2237,22 @@ fn sys_graphics_device_unregister(id: u64) -> u64 {
     let owner = crate::task::current_process_id();
     crate::graphics_devices::unregister_device_userspace(owner, id).map_or(SYSCALL_ERROR, |_| 0)
 }
+
+fn sys_graphics_driver_bind(driver_id: u64, device_id: u64) -> u64 {
+    if !display_authorized() { return SYSCALL_ERROR; }
+    let Ok(driver_id) = u16::try_from(driver_id) else { return SYSCALL_ERROR; };
+    let Ok(device_id) = u16::try_from(device_id) else { return SYSCALL_ERROR; };
+    let owner = crate::task::current_process_id();
+    // If driver is backed by a runtime module, require it to be live now.
+    if let Some(module_handle) = crate::graphics_devices::driver_module_handle(driver_id) {
+        if module_handle != 0 {
+            let Some((index, generation)) = crate::task::decode_runtime_module_handle_public(module_handle) else { return SYSCALL_ERROR; };
+            if !crate::task::dynamic_module_live_current(index, generation) { return SYSCALL_ERROR; }
+        }
+    }
+    crate::graphics_devices::bind_device_userspace(owner, device_id, driver_id).map_or(SYSCALL_ERROR, |_| 0)
+}
+
 
 
 
@@ -3441,8 +3480,9 @@ pub extern "C" fn wovenhat_syscall_dispatch(
         value if value == Number::GraphicsStatus as u64 => sys_graphics_status(arg0, arg1),
         value if value == Number::GraphicsDrivers as u64 => sys_graphics_drivers(arg0, arg1),
         value if value == Number::GraphicsDevices as u64 => sys_graphics_devices(arg0, arg1),
-        value if value == Number::GraphicsDriverRegister as u64 => sys_graphics_driver_register(arg0, arg1, arg2),
+        value if value == Number::GraphicsDriverRegister as u64 => sys_graphics_driver_register(arg0, arg1),
         value if value == Number::GraphicsDeviceRegister as u64 => sys_graphics_device_register(arg0, arg1, arg2),
+        value if value == Number::GraphicsDriverBind as u64 => sys_graphics_driver_bind(arg0, arg1),
         value if value == Number::GraphicsDriverUnregister as u64 => sys_graphics_driver_unregister(arg0),
         value if value == Number::GraphicsDeviceUnregister as u64 => sys_graphics_device_unregister(arg0),
         value if value == Number::SystemStatus as u64 => sys_system_status(arg0, arg1),

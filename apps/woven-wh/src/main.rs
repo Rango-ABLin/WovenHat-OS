@@ -47,7 +47,7 @@ fn print_help() {
     let _ = libwoven::print("Commands:\n");
     let _ = libwoven::print("  system    System information and management\n");
     let _ = libwoven::print("  hardware  Hardware information and diagnostics\n");
-    let _ = libwoven::print("  graphics  Graphics subsystem status (status|drivers|devices|register-driver|register-device|unregister-driver|unregister-device)\n");
+    let _ = libwoven::print("  graphics  Graphics subsystem status (status|drivers|devices|register-driver|register-device|bind|unregister-driver|unregister-device)\n");
     let _ = libwoven::print("  process   Process management\n");
     let _ = libwoven::print("  service   Service management\n");
     let _ = libwoven::print("  network   Network configuration and diagnostics\n");
@@ -177,12 +177,18 @@ fn handle_graphics(args: Args) -> u64 {
             }
         }
         b"register-driver" => {
-            let Some(name) = args.get(3) else { let _ = libwoven::print("wh graphics: register-driver <name>\n"); return 1; };
+            let Some(name) = args.get(3) else { let _ = libwoven::print("wh graphics: register-driver <name> [module_handle]\n"); return 1; };
             let name = core::str::from_utf8(name).unwrap_or("");
-            match libwoven::graphics_driver_register(name, libwoven::GRAPHICS_DRIVER_KIND_USERSPACE, 0) {
+            let module_handle = args.get(4).map(|v| parse_u64(v).unwrap_or(0)).unwrap_or(0);
+            match libwoven::graphics_driver_register_module(name, libwoven::GRAPHICS_DRIVER_KIND_USERSPACE, 0, module_handle) {
                 Ok(id) => { let _ = libwoven::print("graphics driver registered id="); print_u64(id as u64); let _ = libwoven::print("\n"); 0 }
                 Err(_) => { let _ = libwoven::print("wh graphics: register-driver failed\n"); 1 }
             }
+        }
+        b"bind" => {
+            let Some(driver_id) = args.get(3).and_then(parse_u16) else { let _ = libwoven::print("wh graphics: bind <driver_id> <device_id>\n"); return 1; };
+            let Some(device_id) = args.get(4).and_then(parse_u16) else { let _ = libwoven::print("wh graphics: bind <driver_id> <device_id>\n"); return 1; };
+            match libwoven::graphics_driver_bind(driver_id, device_id) { Ok(()) => { let _ = libwoven::print("ok\n"); 0 } Err(_) => { let _ = libwoven::print("wh graphics: bind failed\n"); 1 } }
         }
         b"register-device" => {
             let Some(name) = args.get(3) else { let _ = libwoven::print("wh graphics: register-device <name> [w] [h]\n"); return 1; };
@@ -203,10 +209,17 @@ fn handle_graphics(args: Args) -> u64 {
             match libwoven::graphics_device_unregister(id) { Ok(()) => { let _ = libwoven::print("ok\n"); 0 } Err(_) => { let _ = libwoven::print("wh graphics: unregister-device failed\n"); 1 } }
         }
         _ => {
-            let _ = libwoven::print("wh graphics: unknown subcommand (use: status|drivers|devices|register-driver|register-device|unregister-driver|unregister-device)\n");
+            let _ = libwoven::print("wh graphics: unknown subcommand (use: status|drivers|devices|register-driver|register-device|bind|unregister-driver|unregister-device)\n");
             1
         }
     }
+}
+
+fn parse_u64(bytes: &[u8]) -> Option<u64> {
+    if bytes.is_empty() { return None; }
+    let mut v: u64 = 0;
+    for &b in bytes { if b < b'0' || b > b'9' { return None; } v = v.checked_mul(10)?.checked_add((b - b'0') as u64)?; }
+    Some(v)
 }
 
 fn parse_u16(bytes: &[u8]) -> Option<u16> {

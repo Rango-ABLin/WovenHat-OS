@@ -60,6 +60,7 @@ pub struct DriverInfo {
     pub caps: DriverCaps,
     pub name: [u8; MAX_NAME],
     pub owner_pid: u64, // 0 = kernel builtin
+    pub module_handle: u64, // 0 = none/builtin, else runtime module handle
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -132,6 +133,8 @@ pub enum RegisterError {
     NotFound,
     NotOwner,
     Busy,
+    InvalidModule,
+    InvalidState,
 }
 
 struct Registry {
@@ -151,10 +154,12 @@ impl Registry {
         }
     }
 
-    fn register_driver_inner(&mut self, kind: DriverKind, caps: DriverCaps, name: [u8; MAX_NAME], owner_pid: u64) -> Result<u16, RegisterError> {
+    fn register_driver_inner(&mut self, kind: DriverKind, caps: DriverCaps, name: [u8; MAX_NAME], owner_pid: u64, module_handle: u64) -> Result<u16, RegisterError> {
         if name[0] == 0 { return Err(RegisterError::InvalidName); }
-        if let Some(existing) = self.drivers.iter().flatten().find(|d| name_eq(&d.name, &name)) {
+        if let Some(existing) = self.drivers.iter_mut().flatten().find(|d| name_eq(&d.name, &name)) {
             if existing.owner_pid == owner_pid && existing.kind == kind {
+                existing.caps = caps;
+                if module_handle != 0 { existing.module_handle = module_handle; }
                 return Ok(existing.id);
             }
             return Err(RegisterError::NameExists);
@@ -162,7 +167,7 @@ impl Registry {
         let slot = self.drivers.iter_mut().find(|s| s.is_none()).ok_or(RegisterError::NoSpace)?;
         let id = self.next_driver_id;
         self.next_driver_id = self.next_driver_id.saturating_add(1).max(1);
-        *slot = Some(DriverInfo { id, kind, caps, name, owner_pid });
+        *slot = Some(DriverInfo { id, kind, caps, name, owner_pid, module_handle });
         Ok(id)
     }
 
@@ -239,7 +244,6 @@ impl Registry {
     fn release_owner(&mut self, owner_pid: u64) {
         for dev in self.devices.iter_mut() {
             if dev.as_ref().map(|d| d.owner_pid == owner_pid).unwrap_or(false) {
-                // Active kernel display may not be owned by userspace; userspace-owned active is dropped.
                 *dev = None;
             }
         }
@@ -248,11 +252,13 @@ impl Registry {
                 *drv = None;
             }
         }
-        // Clear dangling bindings to removed drivers.
         for dev in self.devices.iter_mut().flatten() {
             if dev.driver_id != 0 && !self.drivers.iter().flatten().any(|d| d.id == dev.driver_id) {
                 dev.driver_id = 0;
-                if dev.state == DeviceState::Ready { dev.state = DeviceState::Discovered; }
+                if matches!(dev.state, DeviceState::Ready | DeviceState::Active) { dev.state = DeviceState::Discovered; }
+            }
+            if dev.state == DeviceState::Active && !self.drivers.iter().flatten().any(|d| d.id == dev.driver_id) {
+                dev.state = DeviceState::Discovered;
             }
         }
     }
@@ -277,9 +283,9 @@ static REGISTRY: Mutex<Registry> = Mutex::with_rank(Registry::new(), 11);
 static BOOTSTRAPPED: Mutex<bool> = Mutex::with_rank(false, 11);
 
 fn register_builtin_drivers_locked(reg: &mut Registry) {
-    let _ = reg.register_driver_inner(DriverKind::Framebuffer, DriverCaps(DriverCaps::SCANOUT.0 | DriverCaps::PRESENT.0 | DriverCaps::MODES.0), name_bytes(b"framebuffer"), 0);
-    let _ = reg.register_driver_inner(DriverKind::VirtioGpu2d, DriverCaps(DriverCaps::SCANOUT.0 | DriverCaps::PRESENT.0 | DriverCaps::HOTPLUG.0 | DriverCaps::MODES.0), name_bytes(b"virtio-gpu-2d"), 0);
-    let _ = reg.register_driver_inner(DriverKind::SoftwareRenderer, DriverCaps(DriverCaps::SOFTWARE.0 | DriverCaps::PRESENT.0), name_bytes(b"software-renderer"), 0);
+    let _ = reg.register_driver_inner(DriverKind::Framebuffer, DriverCaps(DriverCaps::SCANOUT.0 | DriverCaps::PRESENT.0 | DriverCaps::MODES.0), name_bytes(b"framebuffer"), 0, 0);
+    let _ = reg.register_driver_inner(DriverKind::VirtioGpu2d, DriverCaps(DriverCaps::SCANOUT.0 | DriverCaps::PRESENT.0 | DriverCaps::HOTPLUG.0 | DriverCaps::MODES.0), name_bytes(b"virtio-gpu-2d"), 0, 0);
+    let _ = reg.register_driver_inner(DriverKind::SoftwareRenderer, DriverCaps(DriverCaps::SOFTWARE.0 | DriverCaps::PRESENT.0), name_bytes(b"software-renderer"), 0, 0);
 }
 
 pub fn register_builtin_drivers() {
@@ -356,7 +362,7 @@ pub fn snapshot_devices(out: &mut [DeviceRecord]) -> usize {
     n
 }
 
-pub fn register_driver_userspace(owner_pid: u64, kind: u16, caps: u32, name: &[u8]) -> Result<u16, RegisterError> {
+pub fn register_driver_userspace(owner_pid: u64, kind: u16, caps: u32, name: &[u8], module_handle: u64) -> Result<u16, RegisterError> {
     ensure_bootstrapped();
     let kind = match kind {
         x if x == DriverKind::Userspace as u16 => DriverKind::Userspace,
@@ -364,7 +370,7 @@ pub fn register_driver_userspace(owner_pid: u64, kind: u16, caps: u32, name: &[u
         _ => return Err(RegisterError::InvalidKind),
     };
     let mut reg = REGISTRY.lock();
-    reg.register_driver_inner(kind, DriverCaps::from_bits_truncate(caps) , name_bytes(name), owner_pid)
+    reg.register_driver_inner(kind, DriverCaps::from_bits_truncate(caps), name_bytes(name), owner_pid, module_handle)
 }
 
 pub fn register_device_userspace(owner_pid: u64, kind: u16, name: &[u8], width: u32, height: u32) -> Result<u16, RegisterError> {
@@ -378,6 +384,18 @@ pub fn register_device_userspace(owner_pid: u64, kind: u16, name: &[u8], width: 
     reg.register_device_inner(kind, name_bytes(name), width, height, owner_pid)
 }
 
+pub fn bind_device_userspace(owner_pid: u64, device_id: u16, driver_id: u16) -> Result<(), RegisterError> {
+    ensure_bootstrapped();
+    let mut reg = REGISTRY.lock();
+    // Only allow binding userspace-owned device to userspace-owned driver (or builtin driver only if device is kernel-owned? no).
+    let Some(driver_owner) = reg.drivers.iter().flatten().find(|d| d.id == driver_id).map(|d| d.owner_pid) else { return Err(RegisterError::NotFound); };
+    let Some((dev_owner, dev_state)) = reg.devices.iter().flatten().find(|d| d.id == device_id).map(|d| (d.owner_pid, d.state)) else { return Err(RegisterError::NotFound); };
+    if driver_owner != owner_pid || dev_owner != owner_pid { return Err(RegisterError::NotOwner); }
+    if matches!(dev_state, DeviceState::Active) { return Err(RegisterError::Busy); }
+    if !reg.bind(device_id, driver_id) { return Err(RegisterError::InvalidState); }
+    Ok(())
+}
+
 pub fn unregister_driver_userspace(owner_pid: u64, id: u16) -> Result<(), RegisterError> {
     ensure_bootstrapped();
     REGISTRY.lock().unregister_driver(id, owner_pid)
@@ -388,8 +406,56 @@ pub fn unregister_device_userspace(owner_pid: u64, id: u16) -> Result<(), Regist
     REGISTRY.lock().unregister_device(id, owner_pid)
 }
 
+pub fn driver_module_handle(id: u16) -> Option<u64> {
+    ensure_bootstrapped();
+    REGISTRY.lock().drivers.iter().flatten().find(|d| d.id == id).map(|d| d.module_handle)
+}
+
+pub fn is_runtime_module_live_for_current(owner_pid: u64, module_handle: u64) -> bool {
+    if module_handle == 0 { return false; }
+    let Some((index, generation)) = decode_runtime_module_handle_local(module_handle) else { return false; };
+    // module handle is valid only for current process; owner check is done by caller.
+    let _ = owner_pid;
+    crate::task::dynamic_module_live_current(index, generation)
+}
+
+fn decode_runtime_module_handle_local(handle: u64) -> Option<(usize, u32)> {
+    let generation = u32::try_from(handle >> 32).ok().filter(|g| *g != 0)?;
+    let slot = u32::try_from(handle & 0xffff_ffff).ok()?;
+    let index = usize::try_from(slot.checked_sub(1)?).ok()?;
+    (index < crate::userspace::MAX_DYNAMIC_MODULES).then_some((index, generation))
+}
+
+
 pub fn release_owner(owner_pid: u64) {
     if owner_pid == 0 { return; }
     ensure_bootstrapped();
     REGISTRY.lock().release_owner(owner_pid);
 }
+
+pub fn release_runtime_module(owner_pid: u64, module_handle: u64) {
+    if owner_pid == 0 || module_handle == 0 { return; }
+    ensure_bootstrapped();
+    let mut reg = REGISTRY.lock();
+    // Unbind/drop userspace drivers/devices tied to this module handle.
+    let mut removed_driver_ids = [0u16; MAX_DRIVERS];
+    let mut n = 0usize;
+    for slot in reg.drivers.iter_mut() {
+        if let Some(d) = slot.as_ref() {
+            if d.owner_pid == owner_pid && d.module_handle == module_handle {
+                removed_driver_ids[n] = d.id;
+                n += 1;
+                *slot = None;
+            }
+        }
+    }
+    for dev in reg.devices.iter_mut().flatten() {
+        if dev.owner_pid == owner_pid && removed_driver_ids[..n].contains(&dev.driver_id) {
+            dev.driver_id = 0;
+            if matches!(dev.state, DeviceState::Active | DeviceState::Ready) {
+                dev.state = DeviceState::Discovered;
+            }
+        }
+    }
+}
+

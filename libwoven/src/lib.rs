@@ -12824,6 +12824,7 @@ pub mod syscall {
     pub const GRAPHICS_DEVICE_REGISTER: u64 = 164;
     pub const GRAPHICS_DRIVER_UNREGISTER: u64 = 165;
     pub const GRAPHICS_DEVICE_UNREGISTER: u64 = 166;
+    pub const GRAPHICS_DRIVER_BIND: u64 = 167;
     /// output versioned read-only system status (12 bytes): abi_version,
     /// online, ipv4[4], then (version 2) audio_ready, volume_percent and
     /// reserved[4]. Telemetry only; no capability required.
@@ -15814,9 +15815,31 @@ pub const GRAPHICS_DRIVER_KIND_USERSPACE: u16 = 100;
 pub const GRAPHICS_DEVICE_KIND_USERSPACE: u16 = 100;
 
 pub fn graphics_driver_register(name: &str, kind: u16, caps: u32) -> Result<u16, Error> {
+    graphics_driver_register_module(name, kind, caps, 0)
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GraphicsDriverRegisterRequest {
+    pub name_ptr: u64,
+    pub name_len: u64,
+    pub kind: u16,
+    pub reserved: u16,
+    pub caps: u32,
+    pub module_handle: u64,
+}
+
+pub fn graphics_driver_register_module(name: &str, kind: u16, caps: u32, module_handle: u64) -> Result<u16, Error> {
     let bytes = name.as_bytes();
-    let packed = (kind as u64) | ((caps as u64) << 32);
-    let result = unsafe { syscall::invoke(syscall::GRAPHICS_DRIVER_REGISTER, bytes.as_ptr() as u64, bytes.len() as u64, packed) };
+    let req = GraphicsDriverRegisterRequest {
+        name_ptr: bytes.as_ptr() as u64,
+        name_len: bytes.len() as u64,
+        kind,
+        reserved: 0,
+        caps,
+        module_handle,
+    };
+    let result = unsafe { syscall::invoke(syscall::GRAPHICS_DRIVER_REGISTER, &req as *const _ as u64, core::mem::size_of::<GraphicsDriverRegisterRequest>() as u64, 0) };
     if result == u64::MAX || result > u16::MAX as u64 { Err(Error::Failed) } else { Ok(result as u16) }
 }
 
@@ -15834,6 +15857,11 @@ pub fn graphics_driver_unregister(id: u16) -> Result<(), Error> {
 pub fn graphics_device_unregister(id: u16) -> Result<(), Error> {
     check(unsafe { syscall::invoke(syscall::GRAPHICS_DEVICE_UNREGISTER, id as u64, 0, 0) }).map(|_| ())
 }
+
+pub fn graphics_driver_bind(driver_id: u16, device_id: u16) -> Result<(), Error> {
+    check(unsafe { syscall::invoke(syscall::GRAPHICS_DRIVER_BIND, driver_id as u64, device_id as u64, 0) }).map(|_| ())
+}
+
 
 
 
