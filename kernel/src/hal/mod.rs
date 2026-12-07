@@ -1,6 +1,7 @@
 pub mod acpi;
 pub mod cpu;
 pub mod pci;
+pub mod g22_pci;
 
 #[derive(Clone, Copy)]
 pub struct HardwareInfo {
