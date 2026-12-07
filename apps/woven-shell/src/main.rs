@@ -1369,6 +1369,9 @@ impl Desktop {
         self.query_length = 0;
         self.semantic_count = 0;
         self.selected = 0;
+        if self.launcher_open {
+            log(&[b"woven-shell: launcher opened"]);
+        }
         // Read recent file
         if self.launcher_open {
             let mut buf = [0u8; 128];
