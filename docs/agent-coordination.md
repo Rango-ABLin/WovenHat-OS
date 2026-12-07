@@ -1,11 +1,17 @@
-## OpenCode - G0 desktop reference/qualification closure (2026-12-06) - ACTIVE
+## OpenCode - G0 desktop qualification closure (2026-12-06) - ACTIVE
 
-Taking G0 desktop-qualification blocker: baseline manifest points at
-sign-in-1280x800-virtio-vga.ppm while retained ec20ebd1 captures (std+virtio-vga,
-1 CPU) match committed sign-in-1280x800-sunset.ppm within 0.1% (0.0166/0.0147%).
-Will fix manifest/reference selection only as evidenced, then rerun bounded
-desktop qualification (serialized). No unrelated source changes. No physical
-hardware claims.
+Diagnosed G0 desktop rerun failures from retained ec20ebd1 evidence: sign-in
+reference mismatch was stale-run evidence (manifest already uses
+`sign-in-1280x800-sunset.ppm`; captures match 0.0166/0.0147%). Real 4-CPU
+failures were intermittent pointer-refresh/open timing in that run; fresh std/4
+WHPX retry passed Files/pointer/keyboard flow but timed out closing Settings
+because `scripts/test-desktop-qualification.py` still used pre-3af06f6b 360px
+Settings width (actual GUI is 640x480). Patched harness close/follow-on
+coordinates to match current window geometry (no assertion weakening). Running
+clean HEAD serialized verification: std/4 WHPX `D:\WovenHat-OS-output\g0-cleanfix-20261206-std4`.
+No physical hardware claims; external G0 blockers remain (same-port mouse,
+native GPU/panel timing, sign-off).
+
 ## OpenCode - G1 gate definition (docs-only, 2026-12-06) - BLOCKED
 
 Added `docs/graphics/G1-gate-definition.md` defining a bounded G1 docs/contracts

@@ -27,25 +27,25 @@ const MAX_TABS: usize = 8;
 const WIDTH: u32 = 900;
 const HEIGHT: u32 = 500;
 
-// ---- Colors (WovenHat identity) ----
-const BG: u32 = rgb(12, 12, 20);
-const SIDEBAR_BG: u32 = rgb(18, 18, 30);
-const TOOLBAR_BG: u32 = rgb(22, 22, 36);
-const PANEL_BG: u32 = rgb(16, 16, 28);
-const STATUS_BG: u32 = rgb(14, 14, 24);
-const TAB_BG: u32 = rgb(26, 26, 40);
-const TAB_ACTIVE: u32 = rgb(34, 34, 52);
+// ---- Colors (WovenHat identity - Midnight Mint theme) ----
+const BG: u32 = rgb(16, 19, 23);
+const SIDEBAR_BG: u32 = rgb(23, 27, 33);
+const TOOLBAR_BG: u32 = rgb(27, 32, 38);
+const PANEL_BG: u32 = rgb(20, 24, 30);
+const STATUS_BG: u32 = rgb(18, 22, 28);
+const TAB_BG: u32 = rgb(26, 30, 38);
+const TAB_ACTIVE: u32 = rgb(34, 40, 48);
 const SELECTION: u32 = rgb(0, 80, 160);
-const HOVER_COLOR: u32 = rgb(36, 36, 56);
-const TEXT: u32 = rgb(245, 245, 255);
-const TEXT_DIM: u32 = rgb(120, 120, 145);
-const ACCENT: u32 = rgb(76, 190, 188);
+const HOVER_COLOR: u32 = rgb(32, 38, 48);
+const TEXT: u32 = rgb(224, 230, 233);
+const TEXT_DIM: u32 = rgb(137, 147, 159);
+const ACCENT: u32 = rgb(141, 218, 194);
 const SUCCESS: u32 = rgb(80, 200, 120);
-const WARNING: u32 = rgb(230, 180, 50);
-const ERROR: u32 = rgb(230, 80, 80);
-const BORDER: u32 = rgb(40, 40, 60);
-const BORDER_LIGHT: u32 = rgb(60, 60, 85);
-const QUICK_ACTION_BG: u32 = rgb(32, 32, 48);
+const WARNING: u32 = rgb(229, 192, 123);
+const ERROR: u32 = rgb(240, 113, 120);
+const BORDER: u32 = rgb(45, 53, 61);
+const BORDER_LIGHT: u32 = rgb(60, 70, 80);
+const QUICK_ACTION_BG: u32 = rgb(32, 38, 48);
 
 const THEME: Theme = Theme::DARK;
 

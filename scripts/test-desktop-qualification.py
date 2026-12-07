@@ -918,9 +918,9 @@ def run_guest(args: argparse.Namespace, output: Path, qemu: Path, firmware: Path
                 raise GateFailure("Settings keyboard refresh did not change the client framebuffer")
             # The shell cascades each newly opened window by (24,24), even
             # after the earlier window closes. Settings opens at (64,64).
-            # WovenSettings is 360px wide; its close box is global
-            # (64 + 360 - 12, 64 - 14 + 2) = (412,52).
-            qmp.move_mouse(-516, 24)
+            # WovenSettings is 640px wide (3af06f6b); its close box is
+            # (64 + 640 - 12, 64 - 14 + 2) = (692,52).
+            qmp.move_mouse(-236, 24)
             qmp.click()
             settings_close_started = time.monotonic()
             wait_marker(serial, "woven-shell: window closed: Settings",
@@ -948,8 +948,8 @@ def run_guest(args: argparse.Namespace, output: Path, qemu: Path, firmware: Path
             keyboard_started = time.monotonic()
             # Put focus unambiguously in the terminal client before sending
             # the keyboard event; the shell routes keys to its focused window.
-            # Move from the Settings close box to the terminal body.
-            qmp.move_mouse(-312, 48)
+            # Move from the Settings close box (692,52) to the terminal body.
+            qmp.move_mouse(-592, 48)
             qmp.click()
             time.sleep(0.3)
             qmp.key("h", 100)
@@ -972,12 +972,12 @@ def run_guest(args: argparse.Namespace, output: Path, qemu: Path, firmware: Path
 
             close_terminal_started = time.monotonic()
             # Files is the first cascade window at (40,40); CASCADE_STEP is
-            # 24; after Settings, Terminal is the third at (88,88), width 360.
+            # 24; after Settings, Terminal is the third at (88,88), width 640.
             # Window::close_area() is inset by two pixels from the right edge
             # and starts two pixels into the 14-pixel title bar, so its
-            # center is (441,81). The focus click leaves the pointer at
+            # center is (721,81). The focus click leaves the pointer at
             # (100,100).
-            qmp.relative_mouse(341, -19)
+            qmp.relative_mouse(621, -19)
             qmp.click()
             # Keep the click qualification tolerant of one-pixel rounding in
             # the PS/2 logical-coordinate conversion while still requiring
