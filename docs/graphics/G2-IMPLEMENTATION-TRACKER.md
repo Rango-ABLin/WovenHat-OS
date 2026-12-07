@@ -65,15 +65,15 @@ Note: G2.1 Framework core complete. All 39+ functions implemented. All cargo che
 | G2.4 Queue initialization | In Progress | virtio_pci.rs extended | Queue setup with DMA pages, feature negotiation |
 | G2.4 Queue submission | In Progress | virtio_pci.rs extended | Modern VirtIO 1.x descriptor chain submission |
 | G2.4 Completion waiting | In Progress | virtio_pci.rs enhanced | Used ring polling with timeout handling |
-| G2.4 Modern transport features | In Progress | virtio_pci.rs extended | FEATURE_INDIRECT_DESC, FEATURE_OUT_OF_BAND, FEATURE_RING_PACKED, FEATURE_EVENT_IDX |
+| G2.4 Modern transport features | Complete | virtio_pci.rs extended | FEATURE_INDIRECT_DESC, FEATURE_OUT_OF_BAND, FEATURE_RING_PACKED, FEATURE_EVENT_IDX |
 
 ### G2.5 VirtIO GPU Reference Driver
 
 | WP ID | Status | Completed Files | Evidence |
 |-------|--------|-----------------|----------|
-| G2.5 Driver initialization | Not started | - | - |
-| G2.5 Core protocol commands | Not started | - | - |
-| G2.5 Resource lifecycle | Not started | - | - |
+| G2.5 Driver initialization | In Progress | virtio_gpu.rs extended | 2D resource create/attach/flush/unref, context management |
+| G2.5 Core protocol commands | In Progress | virtio_gpu.rs extended | Command submission, scanout configuration, cursor support |
+| G2.5 Resource lifecycle | In Progress | virtio_gpu.rs extended | DMA-backed resource lifecycle with ownership tracking |
 
 ### G2.6 Device-Backed Graphics Memory
 
