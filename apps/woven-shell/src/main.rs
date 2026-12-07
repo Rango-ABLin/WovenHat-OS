@@ -2281,6 +2281,12 @@ impl Desktop {
                 catalog.lookup("no_matches", "No matches"),
                 theme_text(),
             );
+            canvas.draw_text_system(
+                search.x,
+                grid_top + 28,
+                "Try searching files with a longer query, or type '>' for commands",
+                theme_muted(),
+            );
         }
         let page_size = self.overview_page_size(grid_top);
         let start = self.selected / page_size * page_size;
