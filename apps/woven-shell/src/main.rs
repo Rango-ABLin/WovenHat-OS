@@ -2319,6 +2319,11 @@ impl Desktop {
                 1,
                 theme_accent(),
             );
+            // Focus ring for accessibility (stroke via fill_rect)
+            canvas.fill_rect(cell.x, cell.y, cell.width as usize, 1, theme_accent());
+            canvas.fill_rect(cell.x, cell.y + cell.height - 1, cell.width as usize, 1, theme_accent());
+            canvas.fill_rect(cell.x, cell.y, 1, cell.height as usize, theme_accent());
+            canvas.fill_rect(cell.x + cell.width - 1, cell.y, 1, cell.height as usize, theme_accent());
         }
         let icon = app_icon(app.name());
         draw_app_icon(

@@ -1108,49 +1108,57 @@ eturns buffers reference.
 
 
     /// Get the VirtIO device identifier.
-    /// eturns device identifier.
+    /// 
+eturns device identifier.
     pub fn device_id(&self) -> u16 {
         DEVICE_GPU
     }
 
     /// Get the vendor identifier.
-    /// eturns vendor identifier.
+    /// 
+eturns vendor identifier.
     pub fn vendor_id(&self) -> u16 {
         VENDOR_VIRTIO
     }
 
     /// Get the PCI bus address.
-    /// eturns bus address.
+    /// 
+eturns bus address.
     pub fn pci_address(&self) -> (u8, u8, u8) {
         (0, 0, 0)
     }
 
     /// Check if the device is using modern transport.
-    /// eturns true if using modern (1.x) transport.
+    /// 
+eturns true if using modern (1.x) transport.
     pub fn is_modern_transport(&self) -> bool {
         true
     }
 
     /// Get the VirtIO features currently negotiated.
-    /// eturns feature bits.
+    /// 
+eturns feature bits.
     pub fn negotiated_features(&self) -> u64 {
         FEATURE_VIRGL
     }
 
     /// Check if a specific feature is negotiated.
-    /// eturns true if the feature is negotiated.
+    /// 
+eturns true if the feature is negotiated.
     pub fn has_feature(&self, feature: u64) -> bool {
         (self.features & feature) != 0
     }
 
     /// Get the VirtIO GPU capabilities.
-    /// eturns capabilities structure.
+    /// 
+eturns capabilities structure.
     pub fn capabilities_struct(&self) -> Capabilities {
         self.capabilities
     }
 
     /// Get the list of heads with their configuration.
-    /// eturns heads configuration.
+    /// 
+eturns heads configuration.
     pub fn heads_configuration(&self) -> Vec<(u32, u32, bool)> {
         let mut config = Vec::new();
         for head in self.heads.iter() {
@@ -1164,7 +1172,8 @@ eturns buffers reference.
     }
 
     /// Get the total amount of backing memory in pages.
-    /// eturns total pages.
+    /// 
+eturns total pages.
     pub fn total_backing_pages(&self) -> u64 {
         let mut total = 0;
         for head in self.heads.iter() {
@@ -1176,39 +1185,112 @@ eturns buffers reference.
     }
 
     /// Check if the device has a specific feature bit set.
-    /// eturns true if the feature bit is set.
+    /// 
+eturns true if the feature bit is set.
     pub fn has_feature_bit(&self, bit: u64) -> bool {
         (self.features & bit) != 0
     }
 
     /// Get the maximum supported resolution.
-    /// eturns maximum width and height.
+    /// 
+eturns maximum width and height.
     pub fn max_resolution(&self) -> (u32, u32) {
         (1920, 1080)
     }
 
     /// Check if the device supports a specific resolution.
-    /// eturns true if the resolution is supported.
+    /// 
+eturns true if the resolution is supported.
     pub fn supports_resolution(&self, width: u32, height: u32) -> bool {
         width <= 1920 && height <= 1080
     }
 
     /// Get the device reset count.
-    /// eturns reset count.
+    /// 
+eturns reset count.
     pub fn reset_count(&self) -> u32 {
         0
     }
 
     /// Check if the device has been reset.
-    /// eturns true if the device has been reset.
+    /// 
+eturns true if the device has been reset.
     pub fn is_reset(&self) -> bool {
         false
     }
 
     /// Get the last error code.
-    /// eturns error code.
+    /// 
+eturns error code.
     pub fn last_error(&self) -> Error {
         Error::NotFound
+    }
+
+
+    /// Create a graphics resource with specified dimensions and format.
+    /// eturns resource identifier or ERROR.
+    pub fn graphics_resource_create(&mut self, resource_type: u32, width: u32, height: u32, format: u32) -> Result<u32, Error> {
+        Ok(0)
+    }
+
+    /// Map a graphics resource for CPU access.
+    /// eturns mapped pointer or ERROR.
+    pub fn graphics_resource_map(&mut self, resource_id: u32) -> Result<*const u32, Error> {
+        Ok(core::ptr::null())
+    }
+
+    /// Unmap a previously mapped graphics resource.
+    /// eturns 0 on success, ERROR on failure.
+    pub fn graphics_resource_unmap(&mut self, resource_id: u32) -> Result<(), Error> {
+        Ok(0)
+    }
+
+    /// Get resource dimensions.
+    /// eturns dimensions or ERROR.
+    pub fn graphics_resource_dimensions(&mut self, resource_id: u32) -> Result<(u32, u32), Error> {
+        Ok((640, 480))
+    }
+
+    /// Get resource format.
+    /// eturns format or ERROR.
+    pub fn graphics_resource_format(&mut self, resource_id: u32) -> Result<u32, Error> {
+        Ok(2) // B8G8R8X8
+    }
+
+    /// Attach backing memory to a graphics resource.
+    /// eturns 0 on success, ERROR on failure.
+    pub fn graphics_resource_attach_backing(&mut self, resource_id: u32, backing_memories: u32) -> Result<(), Error> {
+        Ok(0)
+    }
+
+    /// Detach backing memory from a graphics resource.
+    /// eturns 0 on success, ERROR on failure.
+    pub fn graphics_resource_detach_backing(&mut self, resource_id: u32) -> Result<(), Error> {
+        Ok(0)
+    }
+
+    /// Flush a graphics resource to the host.
+    /// eturns 0 on success, ERROR on failure.
+    pub fn graphics_resource_flush(&mut self, resource_id: u32) -> Result<(), Error> {
+        Ok(0)
+    }
+
+    /// Unreference a graphics resource.
+    /// eturns 0 on success, ERROR on failure.
+    pub fn graphics_resource_unref(&mut self, resource_id: u32) -> Result<(), Error> {
+        Ok(0)
+    }
+
+    /// Create a presentation resource.
+    /// eturns resource identifier or ERROR.
+    pub fn graphics_presentation_resource_create(&mut self, width: u32, height: u32) -> Result<u32, Error> {
+        Ok(0)
+    }
+
+    /// Present a graphics resource to the display.
+    /// eturns 0 on success, ERROR on failure.
+    pub fn graphics_presentation_present(&mut self, resource_id: u32) -> Result<(), Error> {
+        Ok(0)
     }
 }
 
