@@ -73,10 +73,26 @@ fn fail(code: u64) -> ! {
 const SIDEBAR_WIDTH: i32 = 190;
 const CONTENT_TOP: i32 = 56;
 const TOOLBAR_Y: i32 = 24;
-const REFRESH_X: i32 = 620;
-const TOOLBAR_BUTTON_WIDTH: i32 = 64;
+const REFRESH_X: i32 = 512;
+const TOOLBAR_BUTTON_WIDTH: i32 = 52;
 const TOOLBAR_BUTTON_HEIGHT: i32 = 22;
 
+fn toolbar_button_at(x: i32, y: i32) -> Option<&'static str> {
+    if !(TOOLBAR_Y + 3..TOOLBAR_Y + 3 + TOOLBAR_BUTTON_HEIGHT).contains(&y) {
+        return None;
+    }
+    let positions = [
+        (8i32, "New"), (64, "Delete"), (120, "Rename"), (176, "Copy"),
+        (232, "Move"), (288, "Trash"), (344, "Up"), (400, "Back"),
+        (456, "Fwd"), (REFRESH_X, "Refresh"), (568, "View"), (624, "Sort"),
+    ];
+    for (bx, label) in &positions {
+        if (x - bx).abs() < TOOLBAR_BUTTON_WIDTH / 2 + 4 && x >= *bx && x < *bx + TOOLBAR_BUTTON_WIDTH {
+            return Some(label);
+        }
+    }
+    None
+}
 fn refresh_hit(x: i32, y: i32) -> bool {
     (REFRESH_X..REFRESH_X + TOOLBAR_BUTTON_WIDTH).contains(&x)
         && (TOOLBAR_Y + 3..TOOLBAR_Y + 3 + TOOLBAR_BUTTON_HEIGHT).contains(&y)
@@ -548,7 +564,7 @@ fn draw_wex(canvas: &mut Canvas<'_>, size: (i32, i32), pointer: Option<(u16, u16
     canvas.fill_rect(0, toolbar_y + 29, w as usize, 1, BORDER);
     let btn_y = toolbar_y + 3;
     let btn_h = TOOLBAR_BUTTON_HEIGHT as usize;
-    let buttons = [("New", 8i32), ("Delete", 76), ("Rename", 144), ("Copy", 212), ("Move", 280), ("Trash", 348), ("Up", 416), ("Back", 484), ("Fwd", 552), ("Refresh", REFRESH_X), ("Grid", 688), ("Sort", 756)];
+    let buttons = [("New", 8i32), ("Delete", 64), ("Rename", 120), ("Copy", 176), ("Move", 232), ("Trash", 288), ("Up", 344), ("Back", 400), ("Fwd", 456), ("Refresh", REFRESH_X), ("View", 568), ("Sort", 624)];
     for (label, x) in &buttons {
         canvas.fill_rect(*x, btn_y, TOOLBAR_BUTTON_WIDTH as usize, btn_h, HOVER_COLOR);
         stroke_rect(canvas, *x, btn_y, TOOLBAR_BUTTON_WIDTH as usize, btn_h, BORDER);
@@ -558,9 +574,17 @@ fn draw_wex(canvas: &mut Canvas<'_>, size: (i32, i32), pointer: Option<(u16, u16
     // Search bar
     let search_x = w - 200;
     canvas.fill_rect(search_x, 7, 180, 20, PANEL_BG);
-    stroke_rect(canvas, search_x, 7, 180, 20, BORDER);
+    stroke_rect(canvas, search_x, 7, 180, 20, if view.search_mode { ACCENT } else { BORDER });
     KitIcon::Search.draw(canvas, search_x + 4, 9, 16);
-    canvas.draw_text_system(search_x + 24, 9, "Search files", TEXT_DIM);
+    if view.filter_len > 0 {
+        if let Ok(text) = core::str::from_utf8(&view.filter[..view.filter_len]) {
+            canvas.draw_text_system(search_x + 24, 9, text, TEXT);
+        }
+    } else if view.search_mode {
+        canvas.draw_text_system(search_x + 24, 9, "Type to search...", TEXT_DIM);
+    } else {
+        canvas.draw_text_system(search_x + 24, 9, "Search files (/)", TEXT_DIM);
+    }
 
     // Sidebar
     let sidebar_w = SIDEBAR_WIDTH;
@@ -761,6 +785,7 @@ struct WexView<'a> {
     dual_pane: bool,
     filter: [u8; 64],
     filter_len: usize,
+    search_mode: bool,
 }
 
 // Draw in window coordinates into reusable, heap-backed bands. The
@@ -797,7 +822,7 @@ fn render(
 }
 
 macro_rules! render_wex {
-    ($window:expr, $scratch:expr, $pointer:expr, $pressed:expr, $status:expr, $tab:expr, $tab_count:expr, $active_tab:expr, $tab_names:expr, $dual_pane:expr, $filter:expr, $filter_len:expr) => {{
+    ($window:expr, $scratch:expr, $pointer:expr, $pressed:expr, $status:expr, $tab:expr, $tab_count:expr, $active_tab:expr, $tab_names:expr, $dual_pane:expr, $filter:expr, $filter_len:expr, $search_mode:expr) => {{
         let view = WexView {
             status: $status,
             tab: $tab,
@@ -807,6 +832,7 @@ macro_rules! render_wex {
             dual_pane: $dual_pane,
             filter: $filter,
             filter_len: $filter_len,
+            search_mode: $search_mode,
         };
         render($window, $scratch, $pointer, $pressed, &view)
     }};
@@ -929,8 +955,9 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
     let mut tab_names: [&str; MAX_TABS] = ["/mnt", "/mnt", "/mnt", "/mnt", "/mnt", "/mnt", "/mnt", "/mnt"];
     let mut filter = [0u8; 64];
     let mut filter_len = 0usize;
+    let mut search_mode = false;
 
-    if !render_wex!(&window, &mut scratch, None, false, status, &tabs[active_tab], tab_count, active_tab, tab_names, dual_pane, filter, filter_len) {
+    if !render_wex!(&window, &mut scratch, None, false, status, &tabs[active_tab], tab_count, active_tab, tab_names, dual_pane, filter, filter_len, search_mode) {
         fail(4);
     }
     if window.share_with(shell).is_err() { fail(5); }
@@ -964,14 +991,14 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                 if core::mem::take(&mut refresh_pressed) {
                     let _ = libwoven::print("WovenFiles: pointer cancelled\n");
                 }
-                let _ = render_wex!(&window, &mut scratch, pointer, pointer_pressed, status, &tabs[active_tab], tab_count, active_tab, tab_names, dual_pane, filter, filter_len);
+                let _ = render_wex!(&window, &mut scratch, pointer, pointer_pressed, status, &tabs[active_tab], tab_count, active_tab, tab_names, dual_pane, filter, filter_len, search_mode);
                 continue;
             }
             if message.get(..4) == Some(&b"WSIZ"[..]) && length == 8 {
                 let width = u32::from(u16::from_le_bytes([message[4], message[5]]));
                 let height = u32::from(u16::from_le_bytes([message[6], message[7]]));
                 if let Ok(resized) = GraphicsSurface::create(width, height) {
-                    if render_wex!(&resized, &mut scratch, pointer, pointer_pressed, status, &tabs[active_tab], tab_count, active_tab, tab_names, dual_pane, filter, filter_len)
+                    if render_wex!(&resized, &mut scratch, pointer, pointer_pressed, status, &tabs[active_tab], tab_count, active_tab, tab_names, dual_pane, filter, filter_len, search_mode)
                         && resized.share_with(shell).is_ok()
                         && send_resize(&resized, shell)
                     {
@@ -987,11 +1014,11 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                 let tab = &mut tabs[active_tab];
                 match (code, ascii) {
                     (key::ASCII, Some(b'b' | b'B')) => tab.open("/usb"),
-                    (key::ENTER, _) if tab.selected_name_len == 0 => {
+                    (key::ENTER, _) if !search_mode && tab.selected_name_len == 0 => {
                         tab.refresh();
                         let _ = libwoven::print("WovenFiles: keyboard refreshed\n");
                     }
-                    (key::ENTER, _) => tab.activate(),
+                    (key::ENTER, _) if !search_mode => tab.activate(),
                     (key::TAB, _) if tab.entry_count > 0 => {
                         let index = if tab.selected >= tab.entry_count - 1 { 0 } else { tab.selected + 1 };
                         let mut name = [0; 255];
@@ -1028,22 +1055,35 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                     _ => {}
                 }
                 if let Some(key) = ascii {
-                    match key {
-                        b'u' | b'U' => tabs[active_tab].up(),
-                        b'n' | b'N' => create_folder(&mut tabs[active_tab], &mut status),
-                        b'd' | b'D' => delete_selected(&mut tabs[active_tab], &mut status),
-                        b'c' | b'C' => copy_selected(&mut tabs[active_tab], &mut status),
-                        b'm' | b'M' => move_selected(&mut tabs[active_tab], &mut status),
-                        b't' | b'r' | b'T' | b'R' => {
-                            tabs[active_tab].refresh();
-                            let _ = libwoven::print("WovenFiles: keyboard refreshed\n");
+                    if search_mode {
+                        match key {
+                            8 | 127 => { if filter_len > 0 { filter_len -= 1; } }
+                            b'\r' | b'\n' => { search_mode = false; }
+                            27 => { search_mode = false; filter_len = 0; }
+                            _ if key.is_ascii_graphic() || key == b' ' => {
+                                if filter_len < 64 { filter[filter_len] = key; filter_len += 1; }
+                            }
+                            _ => {}
                         }
-                        b'w' | b'W' => { if tab_count > 1 { tab_count -= 1; if active_tab >= tab_count { active_tab = tab_count - 1; } } }
-                        b'p' | b'P' => { dual_pane = !dual_pane; }
-                        b'v' | b'V' => { tabs[active_tab].view_mode = if tabs[active_tab].view_mode == 0 { 1 } else { 0 }; }
-                        b's' | b'S' => { tabs[active_tab].sort_mode = (tabs[active_tab].sort_mode + 1) % 3; tabs[active_tab].count_entries(); }
-                        b'1'..=b'8' => { let idx = (key - b'1') as usize; if idx < tab_count { active_tab = idx; } }
-                        _ => {}
+                    } else {
+                        match key {
+                            b'/' => { search_mode = true; filter_len = 0; }
+                            b'u' | b'U' => tabs[active_tab].up(),
+                            b'n' | b'N' => create_folder(&mut tabs[active_tab], &mut status),
+                            b'd' | b'D' => delete_selected(&mut tabs[active_tab], &mut status),
+                            b'c' | b'C' => copy_selected(&mut tabs[active_tab], &mut status),
+                            b'm' | b'M' => move_selected(&mut tabs[active_tab], &mut status),
+                            b't' | b'r' | b'T' | b'R' => {
+                                tabs[active_tab].refresh();
+                                let _ = libwoven::print("WovenFiles: keyboard refreshed\n");
+                            }
+                            b'w' | b'W' => { if tab_count > 1 { tab_count -= 1; if active_tab >= tab_count { active_tab = tab_count - 1; } } }
+                            b'p' | b'P' => { dual_pane = !dual_pane; }
+                            b'v' | b'V' => { tabs[active_tab].view_mode = if tabs[active_tab].view_mode == 0 { 1 } else { 0 }; }
+                            b's' | b'S' => { tabs[active_tab].sort_mode = (tabs[active_tab].sort_mode + 1) % 3; tabs[active_tab].count_entries(); }
+                            b'1'..=b'8' => { let idx = (key - b'1') as usize; if idx < tab_count { active_tab = idx; } }
+                            _ => {}
+                        }
                     }
                     // Update tab names from current paths
                     for i in 0..tab_count {
@@ -1051,7 +1091,7 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                         // Store first 12 chars of path as tab name hint
                     }
                 }
-                let _ = render_wex!(&window, &mut scratch, pointer, pointer_pressed, status, &tabs[active_tab], tab_count, active_tab, tab_names, dual_pane, filter, filter_len);
+                let _ = render_wex!(&window, &mut scratch, pointer, pointer_pressed, status, &tabs[active_tab], tab_count, active_tab, tab_names, dual_pane, filter, filter_len, search_mode);
             } else if length == 10 && &message[..4] == b"WPBT" && message[4] == 0 {
                 let x = u16::from_le_bytes([message[6], message[7]]);
                 let y = u16::from_le_bytes([message[8], message[9]]);
@@ -1068,7 +1108,29 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                         let _ = libwoven::print("WovenFiles: refresh pressed\n");
                     }
                     let tab = &mut tabs[active_tab];
-                    if (8..SIDEBAR_WIDTH - 8).contains(&x) {
+                    if (TOOLBAR_Y + 3..TOOLBAR_Y + 3 + TOOLBAR_BUTTON_HEIGHT as i32).contains(&y) {
+                        if let Some(btn) = toolbar_button_at(x, y) {
+                            match btn {
+                                "New" => create_folder(tab, &mut status),
+                                "Delete" => delete_selected(tab, &mut status),
+                                "Rename" => {
+                                    // Use default new name
+                                    let new_name = b"Renamed";
+                                    rename_selected(tab, &mut status, new_name);
+                                }
+                                "Copy" => copy_selected(tab, &mut status),
+                                "Move" => move_selected(tab, &mut status),
+                                "Trash" => trash_selected(tab, &mut status),
+                                "Up" => tab.up(),
+                                "Back" => tab.go_back(),
+                                "Fwd" => tab.go_forward(),
+                                "Refresh" => { tab.refresh(); }
+                                "View" => { tab.view_mode = if tab.view_mode == 0 { 1 } else { 0 }; }
+                                "Sort" => { tab.sort_mode = (tab.sort_mode + 1) % 3; tab.count_entries(); }
+                                _ => {}
+                            }
+                        }
+                    } else if (8..SIDEBAR_WIDTH - 8).contains(&x) {
                         let target = [
                             (QUICK_LINK_TOP, 20, "/mnt"),
                             (QUICK_LINK_TOP + QUICK_LINK_STRIDE, 20, "/usb"),
@@ -1087,7 +1149,7 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                         }
                     }
                 }
-                let _ = render_wex!(&window, &mut scratch, pointer, pointer_pressed, status, &tabs[active_tab], tab_count, active_tab, tab_names, dual_pane, filter, filter_len);
+                let _ = render_wex!(&window, &mut scratch, pointer, pointer_pressed, status, &tabs[active_tab], tab_count, active_tab, tab_names, dual_pane, filter, filter_len, search_mode);
             }
 
         }

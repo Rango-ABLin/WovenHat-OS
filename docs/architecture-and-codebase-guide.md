@@ -1440,6 +1440,12 @@ the production compositor; it does not claim accelerated GPU scanout.
 
 ## Graphics track - standard virtio-gpu 2D scanout acceptance (2026-10-19)
 
+The recovery test feature can simulate an absent PCI function while the
+emulated GPU remains live. It runs the compositor's normal detach and
+reattach path, checks that allocated DMA frames stay reserved while device
+quiescence is unconfirmed, and verifies framebuffer fallback and a new GPU
+generation. Physical presentation telemetry stays unavailable during the test.
+
 The standard `virtio-gpu-pci` backend remains the authoritative visible
 presentation path. Fresh QEMU 1/2/4-CPU runs captured both 640x400 heads and
 verified every pixel against the gradient/checkerboard contract. The driver

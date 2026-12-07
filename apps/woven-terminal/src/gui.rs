@@ -137,15 +137,11 @@ fn draw(
     // Background - Midnight Mint
     canvas.fill_rect(0, 0, width as usize, height as usize, rgb(16, 19, 23));
 
-    // Chrome bar (title bar)
-    canvas.fill_rect(0, 0, width as usize, 48, rgb(27, 32, 38));
-    canvas.draw_text_system(20, 14, "WeaveShell", rgb(224, 230, 233));
-    canvas.draw_text_system(width - 120, 14, "-   ?   x", rgb(224, 230, 233));
-
-    // Tab bar
-    canvas.fill_rect(0, 48, width as usize, 46, rgb(23, 27, 33));
-    canvas.draw_text_system(26, 62, "Home", rgb(224, 230, 233));
-    canvas.draw_text_system(205, 62, "+   ?", rgb(137, 147, 159));
+    // Tab bar (no redundant title bar - OS provides window chrome)
+    canvas.fill_rect(0, 0, width as usize, 46, rgb(23, 27, 33));
+    canvas.draw_text_system(26, 14, "Home", rgb(224, 230, 233));
+    canvas.draw_text_system(205, 14, "+   ?", rgb(137, 147, 159));
+    canvas.fill_rect(0, 46, width as usize, 1, rgb(40, 40, 60));
 
     // Status bar
     canvas.fill_rect(0, height - 40, width as usize, 40, rgb(27, 32, 38));
@@ -153,7 +149,7 @@ fn draw(
     canvas.draw_text_system(width - 200, height - 25, "Standard user \u{00B7} UTF-8", rgb(137, 147, 159));
 
     // Content area
-    let content_top = 94;
+    let content_top = 46;
     let content_bottom = height - 40;
     let content_height = content_bottom - content_top;
     canvas.fill_rect(0, content_top, width as usize, content_height as usize, rgb(16, 19, 23));
