@@ -26,8 +26,32 @@ G0 code complete:
 - GPU hotplug and DMA safety: detach/reattach, framebuffer fallback, DMA pages reserved until quiesce
 - Physical presentation timing: record_physical_present_tick() infrastructure, honest 0 under QEMU
 
+## G0 desktop qualification rerun (harness geometry fix) - 2026-12-07
+
+`ec20ebd1`'s 2026-12-06 WHPX desktop rerun reported sign-in reference mismatches
+and 4-CPU interaction timeouts. Diagnosis: the sign-in reference mismatch was
+stale-run evidence (manifest already selected `sign-in-1280x800-sunset.ppm`;
+captured ec20ebd1 frames matched within 0.1%). The fresh retry exposed a real
+desktop-harness defect: `scripts/test-desktop-qualification.py` still assumed
+360px-wide Settings/Terminal close geometry after Settings became 640x480
+(`3af06f6b`), causing a missed Settings close click. The harness coordinates
+were corrected (no assertion/timeout weakening).
+
+Patched-harness WHPX real-QEMU desktop qualification PASS (serial):
+- std 1/2/4 CPUs: PASS (`D:\WovenHat-OS-output\g0-matrix-20261207-082715\desktop-std-1`,
+  `...\desktop-std-2`, `D:\WovenHat-OS-output\g0-cleanfix-20261206-std4`)
+- virtio-vga 1/2/4 CPUs: PASS (`D:\WovenHat-OS-output\g0-matrix-20261207-082715\desktop-virtio-vga-1`,
+  `...\desktop-virtio-vga-2`, `...\desktop-virtio-vga-4`)
+- sign-in reference (`sign-in-1280x800-sunset.ppm`, 0.1%): PASS in all rows.
+
+This closes the desktop-qualification rerun defect found on 2026-12-06. It does
+**not** close external G0 blockers: physical same-port mouse recovery on native
+hardware, native GPU/panel timing evidence, and external sign-off remain open.
+Do not claim G0/G1 fully closed without those.
+
 Remaining (external/hardware):
-- Physical laptop validation (needs real hardware with GPU)
+- Physical same-port mouse recovery on real hardware
+- Native GPU/panel timing / physical presentation evidence
 - Independent security review (needs external reviewer)
 - HSM signing custody (needs HSM vendor)
 
@@ -16407,3 +16431,36 @@ interaction. Baselines and thresholds were preserved.
 Evidence: D:/WovenHat-OS-output/g0-acceptance-ec20ebd1-20261206.
 Physical same-port mouse recovery, native GPU and panel timing, and
 external sign-off remain open. This run does not qualify G0 or G1 entry.
+
+## G0 desktop remediation evidence — 2026-12-07
+
+All six WHPX desktop configurations passed across the recorded reruns.
+The 4-CPU VirtIO-VGA retry packaged the current Terminal successfully
+and completed the desktop journey. The workspace changed during the
+matrix, including a concurrent Explorer theme update, so this evidence
+does not identify a single frozen release build. See
+D:/WovenHat-OS-output/g0-final-c2cd4d6e-20261207/results.txt.
+
+Focused Explorer Refresh, cancellation, keyboard refresh and USB
+previews passed on 1/2/4 CPUs. QEMU tablet reconnect passed on 1/2/4
+CPUs directly and through a USB hub. Native same-port mouse recovery,
+native GPU removal and panel timing, and external review remain open.
+
+## G0 final desktop acceptance on one image — 2026-12-07
+
+QEMU WHPX desktop gate passed on VGA and VirtIO-VGA at 1, 2, and 4 CPUs
+using the image built once from de5a6ba2. Initial 1-CPU VGA attempt timed
+out awaiting a QMP screenshot reply. Its repeat passed with the same
+image hash and unchanged thresholds. Both attempts are preserved.
+Workspace tests, 13 desktop harness tests, and host and default kernel
+Clippy with warnings denied passed.
+
+Evidence: D:/WovenHat-OS-output/g0-frozen-20261207-084428.
+Image SHA-256: b168270fc60c9fdd5a1daa37c87692974646edfb29cfa9ec9cba58198f739c65.
+
+Overall G0 remains partial. Earlier native BOOT0009 confirms desktop boot,
+USB enumeration, dedicated log output, and an Explorer file preview.
+The native same-port mouse motion and click result, native GPU recovery,
+DMA quiescence on unacknowledged removal, physical panel presentation
+timing, independent security review, and signing key custody remain open.
+G1 implementation remains blocked.

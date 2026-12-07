@@ -1,16 +1,16 @@
-## OpenCode - G0 desktop qualification closure (2026-12-06) - ACTIVE
+## OpenCode - G0 desktop qualification closure (2026-12-07) - DONE (BOUNDED)
 
-Diagnosed G0 desktop rerun failures from retained ec20ebd1 evidence: sign-in
-reference mismatch was stale-run evidence (manifest already uses
-`sign-in-1280x800-sunset.ppm`; captures match 0.0166/0.0147%). Real 4-CPU
-failures were intermittent pointer-refresh/open timing in that run; fresh std/4
-WHPX retry passed Files/pointer/keyboard flow but timed out closing Settings
-because `scripts/test-desktop-qualification.py` still used pre-3af06f6b 360px
-Settings width (actual GUI is 640x480). Patched harness close/follow-on
-coordinates to match current window geometry (no assertion weakening). Running
-clean HEAD serialized verification: std/4 WHPX `D:\WovenHat-OS-output\g0-cleanfix-20261206-std4`.
-No physical hardware claims; external G0 blockers remain (same-port mouse,
-native GPU/panel timing, sign-off).
+Diagnosed ec20ebd1 desktop rerun: sign-in reference mismatch was stale-run
+evidence (manifest already uses `sign-in-1280x800-sunset.ppm`; captures matched
+0.0166/0.0147%). Fresh retry exposed real harness defect: `scripts/test-desktop-qualification.py`
+used stale 360px Settings/Terminal close geometry after 3af06f6b enlarged GUIs.
+Fixed harness coordinates only (no assertion/timeout weakening). Serialized WHPX
+desktop qualification PASS: std 1/2/4 + virtio-vga 1/2/4. Evidence:
+`D:\WovenHat-OS-output\g0-cleanfix-20261206-std4` (std-4) and
+`D:\WovenHat-OS-output\g0-matrix-20261207-082715` (remaining 5 rows).
+
+Not closed/claimed: physical same-port mouse recovery, native GPU/panel timing,
+external sign-off. No QEMU chain running.
 
 ## OpenCode - G1 gate definition (docs-only, 2026-12-06) - BLOCKED
 
@@ -12654,3 +12654,20 @@ G0 rerun complete. Reconnect and injected recovery passed on 1/2/4 CPUs; desktop
 
 ## Codex - G0 failure remediation
 Restoring Explorer Refresh and qualifying the current UI. Reserving QEMU lane.
+
+Codex: G0 desktop reruns passed all six configurations across the recorded builds. Mixed workspace revisions are documented in stage-status. QEMU lane released.
+
+## Codex - G0 final verification (2026-12-07)
+
+Serial desktop qualification running against one image from de5a6ba2. Evidence: D:/WovenHat-OS-output/g0-frozen-20261207-084428. QEMU lane reserved during the run.
+
+Codex G0 desktop matrix finished. All six rows passed using the same
+de5a6ba2 image hash, including a same-image retry of VGA 1 CPU after a QMP
+screenshot timeout. Host checks passed. The physical and external gates
+remain open. QEMU lane released.
+
+## Codex - G0 native test preparation (2026-12-07)
+
+Verified the accepted de5a6ba2 image hash and archived the WOVENLOG baseline. Identified the 525 MB boot stick ending 0484 and the 4 GB log stick ending 7092. Preparing native acceptance; no QEMU lane needed.
+
+Native boot stick ending 0484 flashed and raw read-back SHA-256 matched the de5a6ba2 image. Dedicated WOVENLOG stick ending 7092 preserved. Awaiting native boot evidence.

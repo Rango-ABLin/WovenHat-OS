@@ -29,7 +29,7 @@ impl ThemeMode {
 
 const WIDTH: u32 = 640;
 const HEIGHT: u32 = 480;
-const BACKGROUND: u32 = rgb(14, 18, 30);
+const BACKGROUND: u32 = rgb(16, 19, 23);
 const POINTER_MARKER: u32 = rgb(255, 80, 80);
 const BUTTON_X: i32 = 250;
 const BUTTON_Y: i32 = 190;
