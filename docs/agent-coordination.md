@@ -12737,3 +12737,5 @@ Codex verified the isolated Terminal desktop journey on 1/2/4 CPUs and is checki
 Terminal isolated 1/2/4 CPU checks passed. Current app release/Clippy/host checks passed after wait and lint cleanup. Full desktop and current-image acceptance remain open. QEMU lane released.
 
 Codex is working on remaining Terminal behavior. Scope is Terminal userspace.
+
+Codex is running isolated Terminal ANSI regression on the QEMU lane. Evidence: D:/WovenHat-OS-output/terminal-shell-20261207-100659/ansi-followup.

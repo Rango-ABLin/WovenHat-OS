@@ -481,41 +481,77 @@ pub fn run(shell: Option<&[u8]>) -> ! {
                         history_count += 1;
 
                         let first_output_row = history_count;
-                        let mut column = 0;
+                        let mut column = 0usize;
+                        history[history_count % MAX_ROWS].fill(0);
+                        let mut escape = crate::ansi::Parser::new();
+                        let mut sequence = [0; 32];
+                        let mut sequence_len = 0;
                         let mut append = |bytes: &[u8]| {
+                            use crate::ansi::Action;
                             for &byte in bytes {
+                                if byte == 0x1b {
+                                    sequence_len = 1;
+                                    sequence[0] = byte;
+                                } else if sequence_len != 0 && sequence_len < sequence.len() {
+                                    sequence[sequence_len] = byte;
+                                    sequence_len += 1;
+                                }
+                                let action = escape.process(byte);
                                 let row = &mut history[history_count % MAX_ROWS];
-                                if column == 0 {
-                                    row.fill(0);
+                                match action {
+                                    Action::ClearScreen(2 | 3) => {
+                                        history.fill([0; MAX_INPUT]);
+                                        history_count = 0;
+                                        column = 0;
+                                    }
+                                    Action::Newline | Action::NextLine | Action::Index => {
+                                        history_count += 1;
+                                        history[history_count % MAX_ROWS].fill(0);
+                                        column = 0;
+                                    }
+                                    Action::CarriageReturn | Action::CursorHome(_, _) => column = 0,
+                                    Action::Backspace | Action::CursorLeft(1) => {
+                                        column = column.saturating_sub(1);
+                                    }
+                                    Action::ClearLine(0) => row[column..].fill(0),
+                                    Action::ClearLine(2) => {
+                                        row.fill(0);
+                                        column = 0;
+                                    }
+                                    Action::Print(_) | Action::Tab | Action::Sgr(_, _) | Action::Reset => {
+                                        let single = [match byte {
+                                            b' '..=b'~' => byte,
+                                            b'\t' => b' ',
+                                            _ => b'?',
+                                        }];
+                                        let text = if matches!(action, Action::Sgr(_, _) | Action::Reset) {
+                                            &sequence[..sequence_len]
+                                        } else {
+                                            &single
+                                        };
+                                        if column + text.len() > MAX_INPUT {
+                                            history_count += 1;
+                                            history[history_count % MAX_ROWS].fill(0);
+                                            column = 0;
+                                        }
+                                        history[history_count % MAX_ROWS][column..column + text.len()]
+                                            .copy_from_slice(text);
+                                        column += text.len();
+                                    }
+                                    _ => {}
                                 }
-                                if byte == b'\r' {
-                                    continue;
-                                }
-                                if byte == b'\n' {
-                                    history_count += 1;
-                                    column = 0;
-                                    continue;
-                                }
-                                row[column] = match byte {
-                                    b' '..=b'~' | 0x1b => byte,
-                                    b'\t' => b' ',
-                                    _ => b'?',
-                                };
-                                column += 1;
-                                if column == MAX_INPUT {
-                                    history_count += 1;
-                                    column = 0;
+                                if !matches!(action, Action::None) {
+                                    sequence_len = 0;
                                 }
                             }
                         };
                         let result = crate::run_with_jobs(command, &mut jobs, &mut append);
                         if result != 0 && history_count == first_output_row && column == 0 {
-                            history[history_count % MAX_ROWS] = [0; MAX_INPUT];
                             let text = b"Command failed";
                             history[history_count % MAX_ROWS][..text.len()].copy_from_slice(text);
                             column = text.len();
                         }
-                        if column != 0 {
+                        if column != 0 || history[history_count % MAX_ROWS][0] != 0 {
                             history_count += 1;
                         }
                         presented_output = result == 0 && history_count > first_output_row;

@@ -29,8 +29,9 @@ link contract. Signed packaging and the 1/2/4-CPU Ring-3 acceptance matrix
 are run by `scripts/test-terminal-qemu.py`.
 
 The desktop currently waits for foreground commands while collecting their
-output. It provides a text transcript with ANSI foreground colors and a
-session-local paste buffer. Full-screen terminal emulation and a shared
+output. The text transcript handles ANSI foreground colors, screen and
+line clearing, carriage return, and backspace. Paste uses a session-local
+buffer. Full-screen terminal emulation and a shared
 desktop clipboard require additional integration. The file-open ABI supports
 create and write access. It supplies no truncate flag, so overwrite
 redirection does not shorten an existing destination file.

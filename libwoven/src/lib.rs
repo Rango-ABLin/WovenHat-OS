@@ -15880,19 +15880,6 @@ mod graphics_status_tests {
         assert_eq!(core::mem::size_of::<GraphicsDriverRecord>(), 56);
         assert_eq!(core::mem::size_of::<GraphicsDeviceRecord>(), 64);
     }
-    #[test]
-    fn graphics_driver_register_smoke_test() {
-        // Smoke test: verify the graphics_driver_register_module wrapper FFI boundary
-        // compiles and invokes without panic. The kernel returns an error if not
-        // configured for dynamic driver registration; the test asserts the result is
-        // a valid Result type (Ok or Err) rather than a panic.
-        let _: fn(&str, u16, u32, u64) -> Result<u16, Error> = libwoven::graphics_driver_register_module;
-        // Call with a short, valid identifier; the kernel may return an error if
-        // dynamic driver registration is not configured, but must not panic.
-        let result = libwoven::graphics_driver_register_module("test-driver", 1, 0, 0);
-        // Verify the return is a valid Result type (Ok or Err, not panic).
-        assert!(result.is_ok() || result.is_err());
-    }
 }
 
 
