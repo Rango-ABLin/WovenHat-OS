@@ -554,6 +554,10 @@ pub enum Number {
     /// Requires the `InputInject` capability; confined to SystemService.
     /// arg0 = kind, arg1 = primary value, arg2 = secondary value -> 0 or ERROR.
     InputInject = 252,
+
+    /// Capability-free read-only graphics status record (G1 bounded ABI).
+    /// user out pointer, capacity -> 0 or ERROR
+    GraphicsStatus = 160,
 }
 
 pub fn entry_address() -> u64 {
@@ -2083,6 +2087,83 @@ fn sys_system_metrics(user_out: u64, capacity: u64) -> u64 {
 
 /// Capability-free read-only frame telemetry. Physical presentation is
 /// explicitly unmeasured under QEMU; the record grants no display authority.
+/// Bounded, capability-free graphics status (G1). No pointers/MMIO/device
+/// control exposed; only counts/flags already tracked by kernel graphics state.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct GraphicsStatusRecord {
+    abi_version: u16,
+    reserved: u16,
+    width: u32,
+    height: u32,
+    scale: u32,
+    outputs: u32,
+    active_output: u32,
+    backend_kind: u32, // 0=uninitialized,1=framebuffer,2=virtio-gpu
+    virtio_gpu_present: u8,
+    compositor_initialized: u8,
+    compositor_held: u8,
+    reserved1: u8,
+    lease_holder: u64,
+    surface_count: u32,
+    surface_owners: u32,
+    shared_surfaces: u32,
+    max_surfaces: u32,
+    max_per_owner: u32,
+    max_width: u32,
+    max_height: u32,
+    reserved2: u32,
+    owner_pixel_budget: u64,
+    system_pixel_budget: u64,
+    pixels_in_use: u64,
+}
+
+fn sys_graphics_status(user_out: u64, capacity: u64) -> u64 {
+    let Ok(capacity) = usize::try_from(capacity) else {
+        return SYSCALL_ERROR;
+    };
+    if capacity < core::mem::size_of::<GraphicsStatusRecord>() {
+        return SYSCALL_ERROR;
+    }
+    let (w, h) = crate::compositor::dimensions().unwrap_or((0, 0));
+    let scale = crate::compositor::scale().unwrap_or(0);
+    let stats = crate::user_graphics::stats();
+    let backend_kind = if w > 0 && h > 0 { 1 } else { 0 };
+    let record = GraphicsStatusRecord {
+        abi_version: 1,
+        reserved: 0,
+        width: w,
+        height: h,
+        scale,
+        outputs: if w > 0 { 1 } else { 0 },
+        active_output: 0,
+        backend_kind,
+        virtio_gpu_present: 0,
+        compositor_initialized: u8::from(w > 0 && h > 0),
+        compositor_held: u8::from(crate::compositor::holder().is_some()),
+        reserved1: 0,
+        lease_holder: crate::compositor::holder().unwrap_or(0),
+        surface_count: stats.surfaces_in_use,
+        surface_owners: stats.owners_tracked,
+        shared_surfaces: stats.shared_surfaces,
+        max_surfaces: stats.max_surfaces,
+        max_per_owner: stats.max_per_owner,
+        max_width: stats.max_width,
+        max_height: stats.max_height,
+        reserved2: 0,
+        owner_pixel_budget: stats.owner_pixel_budget,
+        system_pixel_budget: stats.system_pixel_budget,
+        pixels_in_use: stats.pixels_in_use,
+    };
+    let bytes = unsafe {
+        core::slice::from_raw_parts(
+            (&record as *const GraphicsStatusRecord).cast::<u8>(),
+            core::mem::size_of::<GraphicsStatusRecord>(),
+        )
+    };
+    crate::paging::copy_to_current_user(user_out, bytes).map_or(SYSCALL_ERROR, |_| 0)
+}
+
 fn sys_frame_metrics(user_out: u64, capacity: u64) -> u64 {
     let Ok(capacity) = usize::try_from(capacity) else {
         return SYSCALL_ERROR;
@@ -3304,6 +3385,7 @@ pub extern "C" fn wovenhat_syscall_dispatch(
         value if value == Number::ProcessMetrics as u64 => sys_process_metrics(arg0, arg1),
         value if value == Number::SystemMetrics as u64 => sys_system_metrics(arg0, arg1),
         value if value == Number::FrameMetrics as u64 => sys_frame_metrics(arg0, arg1),
+        value if value == Number::GraphicsStatus as u64 => sys_graphics_status(arg0, arg1),
         value if value == Number::SystemStatus as u64 => sys_system_status(arg0, arg1),
         value if value == Number::SpawnCommand as u64 => sys_spawn_command(arg0, arg1),
         value if value == Number::MmapFileShared as u64 => {

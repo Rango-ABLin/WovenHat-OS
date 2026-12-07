@@ -25,6 +25,7 @@ fn main(args: Args) -> ! {
             0
         }
         b"system" => handle_system(args),
+        b"graphics" => handle_graphics(args),
         b"hardware" => handle_hardware(args),
         b"process" => handle_process(args),
         b"service" => handle_service(args),
@@ -46,6 +47,7 @@ fn print_help() {
     let _ = libwoven::print("Commands:\n");
     let _ = libwoven::print("  system    System information and management\n");
     let _ = libwoven::print("  hardware  Hardware information and diagnostics\n");
+    let _ = libwoven::print("  graphics  Graphics subsystem status\n");
     let _ = libwoven::print("  process   Process management\n");
     let _ = libwoven::print("  service   Service management\n");
     let _ = libwoven::print("  network   Network configuration and diagnostics\n");
@@ -57,6 +59,83 @@ fn print_help() {
     let _ = libwoven::print("  --version Show version\n");
     let _ = libwoven::print("  --json    Output in JSON format\n");
     let _ = libwoven::print("  --verbose Verbose output\n");
+}
+
+fn handle_graphics(args: Args) -> u64 {
+    let subcmd = args.get(2).unwrap_or(b"status");
+    match subcmd {
+        b"status" | b"info" => {
+            match libwoven::graphics_status() {
+                Ok(s) => {
+                    let _ = libwoven::print("graphics abi_version=");
+                    print_u64(s.abi_version as u64);
+                    let _ = libwoven::print(" backend=");
+                    match s.backend_kind {
+                        2 => { let _ = libwoven::print("virtio-gpu"); }
+                        1 => { let _ = libwoven::print("framebuffer"); }
+                        _ => { let _ = libwoven::print("none"); }
+                    }
+                    let _ = libwoven::print(" display=");
+                    print_u64(s.width as u64);
+                    let _ = libwoven::print("x");
+                    print_u64(s.height as u64);
+                    let _ = libwoven::print(" scale=");
+                    print_u64(s.scale as u64);
+                    let _ = libwoven::print(" outputs=");
+                    print_u64(s.outputs as u64);
+                    let _ = libwoven::print(" virtio_gpu=");
+                    print_u64(s.virtio_gpu_present as u64);
+                    let _ = libwoven::print(" compositor=");
+                    print_u64(s.compositor_initialized as u64);
+                    let _ = libwoven::print(" held=");
+                    print_u64(s.compositor_held as u64);
+                    let _ = libwoven::print(" lease_holder=");
+                    print_u64(s.lease_holder);
+                    let _ = libwoven::print(" surfaces=");
+                    print_u64(s.surface_count as u64);
+                    let _ = libwoven::print("/");
+                    print_u64(s.max_surfaces as u64);
+                    let _ = libwoven::print(" owners=");
+                    print_u64(s.surface_owners as u64);
+                    let _ = libwoven::print(" shared=");
+                    print_u64(s.shared_surfaces as u64);
+                    let _ = libwoven::print(" pixels=");
+                    print_u64(s.pixels_in_use);
+                    let _ = libwoven::print("/");
+                    print_u64(s.system_pixel_budget);
+                    let _ = libwoven::print("\n");
+                    0
+                }
+                Err(_) => {
+                    let _ = libwoven::print("wh graphics: status unavailable\n");
+                    1
+                }
+            }
+        }
+        _ => {
+            let _ = libwoven::print("wh graphics: unknown subcommand (use: status)\n");
+            1
+        }
+    }
+}
+
+fn print_u64(value: u64) {
+    let mut buf = [0u8; 20];
+    let mut n = value;
+    let mut i = buf.len();
+    if n == 0 {
+        i -= 1;
+        buf[i] = b'0';
+    } else {
+        while n > 0 && i > 0 {
+            i -= 1;
+            buf[i] = b'0' + (n % 10) as u8;
+            n /= 10;
+        }
+    }
+    if let Ok(s) = core::str::from_utf8(&buf[i..]) {
+        let _ = libwoven::print(s);
+    }
 }
 
 fn handle_system(args: Args) -> u64 {

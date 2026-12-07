@@ -12689,3 +12689,11 @@ Codex G0 simulation and scanout regression completed. Both gates passed on 1/2/4
 2026-12-07: Owner authorized the bounded G1 architecture/contracts and ABI inventory. Codex is editing G1 documentation and stage status.
 
 2026-12-07: G1 source and evidence review completed. The documentation gate passed. Deferred G0 qualification and G2 prerequisites are recorded in the G1 inventory.
+## OpenCode - G1 full-implementation analysis (2026-12-07) - BLOCKED (NO CODE)
+
+User requested "ANALYSE AND PATCH FOR A FULL G1 implementation". Per AGENTS/
+roadmap/stage-status governance, full G1 code implementation is blocked (G0
+external blockers still open; G1 not authorized as roadmap/gate; no coordinated
+G1 code owner/slice). Produced docs-only gap/patch plan:
+`docs/graphics/G1-full-implementation-gap-analysis.md`. No source/ABI/runtime
+changes, no QEMU runs.

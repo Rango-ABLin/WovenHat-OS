@@ -240,6 +240,67 @@ fn admit_pixels(owned: usize, total: usize, pixels: usize) -> Result<(), Error> 
     Ok(())
 }
 
+/// Bounded read-only graphics surface statistics for diagnostics/ABI.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stats {
+    pub abi_version: u16,
+    pub reserved: u16,
+    pub surfaces_total: u32,
+    pub surfaces_in_use: u32,
+    pub owners_tracked: u32,
+    pub shared_surfaces: u32,
+    pub max_surfaces: u32,
+    pub max_per_owner: u32,
+    pub max_width: u32,
+    pub max_height: u32,
+    pub owner_pixel_budget: u64,
+    pub system_pixel_budget: u64,
+    pub pixels_in_use: u64,
+}
+
+pub fn stats() -> Stats {
+    with_registry(|registry| {
+        let mut surfaces_in_use = 0u32;
+        let mut shared_surfaces = 0u32;
+        let mut pixels_in_use = 0u64;
+        let mut owners = [0u64; MAX_SURFACES];
+        let mut owners_tracked = 0u32;
+        for slot in &registry.slots {
+            if slot.surface.is_some() {
+                surfaces_in_use += 1;
+                pixels_in_use = pixels_in_use.saturating_add(slot.pixels() as u64);
+                if slot.shared_with.is_some() {
+                    shared_surfaces += 1;
+                }
+                let owner = slot.owner;
+                if owner != 0 && !owners[..owners_tracked as usize].contains(&owner) {
+                    if (owners_tracked as usize) < owners.len() {
+                        owners[owners_tracked as usize] = owner;
+                    }
+                    owners_tracked += 1;
+                }
+            }
+        }
+        Stats {
+            abi_version: 1,
+            reserved: 0,
+            surfaces_total: MAX_SURFACES as u32,
+            surfaces_in_use,
+            owners_tracked,
+            shared_surfaces,
+            max_surfaces: MAX_SURFACES as u32,
+            max_per_owner: MAX_PER_OWNER as u32,
+            max_width: MAX_WIDTH,
+            max_height: MAX_HEIGHT,
+            owner_pixel_budget: OWNER_PIXEL_BUDGET as u64,
+            system_pixel_budget: SYSTEM_PIXEL_BUDGET as u64,
+            pixels_in_use,
+        }
+    })
+}
+
+
 /// Allocate a surface for `owner`.
 ///
 /// The caps and budgets are checked before allocating, so a request that

@@ -12815,6 +12815,9 @@ pub mod syscall {
     /// output versioned guest-wide performance metrics (56 bytes)
     pub const SYSTEM_METRICS: u64 = 247;
     pub const FRAME_METRICS: u64 = 253;
+    /// output versioned read-only graphics status (G1 bounded ABI). No device
+    /// control/MMIO/pointers exposed.
+    pub const GRAPHICS_STATUS: u64 = 160;
     /// output versioned read-only system status (12 bytes): abi_version,
     /// online, ipv4[4], then (version 2) audio_ready, volume_percent and
     /// reserved[4]. Telemetry only; no capability required.
@@ -13517,6 +13520,12 @@ pub mod syscall {
     pub unsafe fn readdir(path: *const u8, path_len: usize, index: usize, name: *mut u8) -> u64 {
         let packed = (path_len as u64 & 0xffff) | ((index as u64) << 16);
         unsafe { invoke(READDIR, path as u64, packed, name as u64) }
+    }
+
+    /// # Safety
+    /// `path` must be readable for `path_len` bytes.
+    pub unsafe fn stat(path: *const u8, path_len: usize) -> u64 {
+        unsafe { invoke(STAT, path as u64, path_len as u64, 0) }
     }
 
     /// # Safety
@@ -15683,6 +15692,51 @@ pub fn frame_metrics() -> Result<FrameMetrics, Error> {
     })
 }
 
+/// Bounded read-only graphics status (G1). Reports real kernel compositor/
+/// surface state; no hardware control or pointers.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GraphicsStatus {
+    pub abi_version: u16,
+    pub reserved: u16,
+    pub width: u32,
+    pub height: u32,
+    pub scale: u32,
+    pub outputs: u32,
+    pub active_output: u32,
+    pub backend_kind: u32,
+    pub virtio_gpu_present: u8,
+    pub compositor_initialized: u8,
+    pub compositor_held: u8,
+    pub reserved1: u8,
+    pub lease_holder: u64,
+    pub surface_count: u32,
+    pub surface_owners: u32,
+    pub shared_surfaces: u32,
+    pub max_surfaces: u32,
+    pub max_per_owner: u32,
+    pub max_width: u32,
+    pub max_height: u32,
+    pub reserved2: u32,
+    pub owner_pixel_budget: u64,
+    pub system_pixel_budget: u64,
+    pub pixels_in_use: u64,
+}
+
+pub fn graphics_status() -> Result<GraphicsStatus, Error> {
+    let mut status = GraphicsStatus::default();
+    let result = unsafe {
+        syscall::invoke(
+            syscall::GRAPHICS_STATUS,
+            &mut status as *mut GraphicsStatus as u64,
+            core::mem::size_of::<GraphicsStatus>() as u64,
+            0,
+        )
+    };
+    check(result).map(|_| status)
+}
+
+
 pub fn compositor_outputs() -> Result<([Output; 4], usize), Error> {
     let mut bytes = [0u8; 64];
     let count = check(unsafe {
@@ -16330,6 +16384,15 @@ pub mod accounts {
 
 /// The longest name a directory entry can carry.
 pub const MAX_NAME: usize = 255;
+
+/// Stat a path: returns (is_dir, size, writable). Requires FileRead.
+pub fn stat(path: &str) -> Result<(bool, usize, bool), Error> {
+    let value = check(unsafe { syscall::stat(path.as_ptr(), path.len()) })?;
+    let kind = (value & 0xff) as u8;
+    let size = ((value >> 8) & 0x00FF_FFFF) as usize;
+    let writable = ((value >> 40) & 0xff) != 0;
+    Ok((kind == 1, size, writable))
+}
 
 /// Entry `index` of directory `path`: its name, copied into `name`, and
 /// whether it is itself a directory. Fails past the last entry. Requires

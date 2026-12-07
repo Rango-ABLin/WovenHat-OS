@@ -229,6 +229,7 @@ mod update_service;
 #[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
 mod usb_msc;
 mod user_address;
+#[allow(dead_code)]
 mod user_graphics;
 mod userspace;
 mod vfs;
