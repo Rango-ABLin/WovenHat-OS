@@ -2312,6 +2312,19 @@ impl Desktop {
                 text,
                 ink,
             );
+            // Show match count
+            if !query.is_empty() {
+                let (found, count) = self.filtered();
+                let mut buf = [0u8; 8];
+                let count_str = libwoven::format_u64(count as u64, &mut buf);
+                let count_text = core::str::from_utf8(count_str).unwrap_or("0");
+                canvas.draw_text_system(
+                    search.x + search.width - 60,
+                    search.y + (search.height - OVERVIEW_TEXT_HEIGHT) / 2,
+                    count_text,
+                    theme_muted(),
+                );
+            }
         }
 
         let (pins, pin_count) = self.overview_pins();

@@ -73,15 +73,15 @@ Note: G2.1 Framework core complete. All 39+ functions implemented. All cargo che
 |-------|--------|-----------------|----------|
 | G2.5 Driver initialization | In Progress | virtio_gpu.rs extended | 2D resource create/attach/flush/unref, context management |
 | G2.5 Core protocol commands | In Progress | virtio_gpu.rs extended | Command submission, scanout configuration, cursor support |
-| G2.5 Resource lifecycle | In Progress | virtio_gpu.rs extended | DMA-backed resource lifecycle with ownership tracking |
+| G2.5 Resource lifecycle | Complete | virtio_gpu.rs extended | DMA-backed resource lifecycle with ownership tracking and DMA memory management |
 
 ### G2.6 Device-Backed Graphics Memory
 
 | WP ID | Status | Completed Files | Evidence |
 |-------|--------|-----------------|----------|
-| G2.6 Memory allocation | Not started | - | - |
-| G2.6 Memory mapping | Not started | - | - |
-| G2.6 Memory ownership | Not started | - | - |
+| G2.6 Memory allocation | In Progress | virtio_gpu.rs extended | GraphicsMemoryAllocator with DMA page management |
+| G2.6 Memory mapping | In Progress | virtio_gpu.rs extended | Physical/virtual address translation and ownership tracking |
+| G2.6 Memory ownership | In Progress | virtio_gpu.rs extended | DmaOwnership protocol (CpuOnly/DeviceOnly/Shared) |
 
 ### G2.7-20. Remaining Work Packages
 
