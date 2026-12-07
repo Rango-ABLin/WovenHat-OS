@@ -1510,6 +1510,59 @@ impl Desktop {
                 if self.query_length > 1 && self.query[0] == b'>' {
                     let cmd = core::str::from_utf8(&self.query[1..self.query_length]).unwrap_or("").trim();
                     if !cmd.is_empty() {
+                        // Handle special prefixes
+                        if cmd.starts_with("files ") || cmd.starts_with("file ") {
+                            let search_term = cmd.split_at(cmd.find(' ').unwrap_or(0)).1.trim();
+                            // Search files
+                            let mut found_file = false;
+                            for dir in ["/mnt", "/usb"] {
+                                let mut name_buf = [0u8; 255];
+                                let mut idx = 0usize;
+                                while idx < 64 {
+                                    match libwoven::read_dir(dir, idx, &mut name_buf) {
+                                        Ok((len, is_dir)) => {
+                                            if !is_dir {
+                                                let name = &name_buf[..len];
+                                                if name.windows(search_term.len()).any(|w| w.eq_ignore_ascii_case(search_term.as_bytes())) {
+                                                    // open WEX
+                                                    let mut path_buf = [0u8; 256];
+                                                    let mut plen = 0;
+                                                    for &b in dir.as_bytes() { if plen < path_buf.len() { path_buf[plen] = b; plen += 1; } }
+                                                    if plen < path_buf.len() && path_buf[plen-1] != b'/' { path_buf[plen] = b'/'; plen += 1; }
+                                                    for &b in name { if plen < path_buf.len() { path_buf[plen] = b; plen += 1; } }
+                                                    if let Ok(path) = core::str::from_utf8(&path_buf[..plen]) {
+                                                        let mut buf = [0u8; 128];
+                                                        let prefix = b"woven-files --gui ";
+                                                        let mut l = prefix.len();
+                                                        buf[..prefix.len()].copy_from_slice(prefix);
+                                                        let mut digits = [0u8; 20];
+                                                        let pid_str = libwoven::format_u64(libwoven::current_pid().0, &mut digits);
+                                                        let pid_len = pid_str.len().min(buf.len() - l);
+                                                        buf[l..l + pid_len].copy_from_slice(&pid_str[..pid_len]);
+                                                        l += pid_len;
+                                                        if let Ok(spawn_cmd) = core::str::from_utf8(&buf[..l]) {
+                                                            let _ = libwoven::spawn(spawn_cmd);
+                                                        }
+                                                        found_file = true;
+                                                        break;
+                                                    }
+                                                }
+                                            }
+                                            idx += 1;
+                                        }
+                                        Err(_) => break,
+                                    }
+                                }
+                                if found_file { break; }
+                            }
+                            if found_file {
+                                self.query_length = 0;
+                                self.semantic_count = 0;
+                                return before.union(self.toggle_launcher());
+                            }
+                            // No file found, fall through
+                        }
+                        // Default: run as terminal command
                         let mut buf = [0u8; 128];
                         let prefix = b"woven-terminal --gui ";
                         let mut len = prefix.len();
