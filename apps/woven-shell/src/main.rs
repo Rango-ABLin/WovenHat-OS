@@ -1639,6 +1639,21 @@ impl Desktop {
                 tokens::THEME_MODE.store(next, core::sync::atomic::Ordering::Relaxed);
                 return before.union(self.overview_area());
             }
+            Key::Char('P') | Key::Char('p') => {
+                let (found, count) = self.filtered();
+                if self.selected < count {
+                    let app_index = found[self.selected];
+                    if let Some(app) = self.apps[app_index] {
+                        let name = core::str::from_utf8(app.name()).unwrap_or("");
+                        if self.pinned.contains(name) {
+                            self.pinned.unpin(name);
+                        } else {
+                            let _ = self.pinned.pin(name);
+                        }
+                        return before.union(self.overview_area());
+                    }
+                }
+            }
             Key::F1 => return self.toggle_launcher(),
             // Keys outside launcher navigation and search are ignored here.
             _ => {}
