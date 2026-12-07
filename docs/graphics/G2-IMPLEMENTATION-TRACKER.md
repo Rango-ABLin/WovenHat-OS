@@ -39,7 +39,7 @@
 
 Note: G2.1 Framework core is in progress with VirtIO GPU driver extensions. See implementation details in the architecture documentation.
 
-### G2.2 PCI and PCIe Graphics Device Discovery
+\nG2.1 Framework Status: In Progress - VirtIO GPU driver extensions with command constants, resource lifecycle functions, and device state functions added.\n### G2.2 PCI and PCIe Graphics Device Discovery
 
 | WP ID | Status | Completed Files | Evidence |
 |-------|--------|-----------------|----------|

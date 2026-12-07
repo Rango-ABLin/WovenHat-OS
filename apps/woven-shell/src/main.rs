@@ -913,6 +913,7 @@ struct Desktop {
     /// The first overview frame publishes the panel and search field; the
     /// app grid follows on the next frame so a cold paint cannot stall input.
     query: [u8; MAX_QUERY],
+    search_generation: u64,
     query_length: usize,
     /// Bounded hit list from the semantic search service, mapped to catalog
     /// indices. Empty means the service was unavailable or the query is empty.
@@ -1002,6 +1003,7 @@ impl Desktop {
         app_count: 0,
         launcher_open: false,
         query: [0; MAX_QUERY],
+        search_generation: 0,
         query_length: 0,
         semantic_indices: [0; MAX_APPS],
         semantic_count: 0,
@@ -1440,6 +1442,7 @@ impl Desktop {
                     self.query_length += 1;
                 }
                 self.selected = 0;
+                self.search_generation = self.search_generation.wrapping_add(1);
                 self.refresh_semantic_search();
                 self.log_search_latency();
             }
