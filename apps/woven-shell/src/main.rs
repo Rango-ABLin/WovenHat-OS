@@ -2051,6 +2051,29 @@ impl Desktop {
             }
         }
 
+        // Continue working: recent apps
+        if self.query_length == 0 && self.recent_count > 0 {
+            let recent_top = if pin_count > 0 {
+                pinned_top
+                    + pin_count.div_ceil(self.overview_cols()) as i32
+                        * (OVERVIEW_CELL_HEIGHT + OVERVIEW_CELL_GAP)
+                    + 20
+            } else {
+                pinned_top
+            };
+            if recent_top + 20 < grid_top {
+                canvas.draw_text_system(search.x, recent_top - 16, "Recent", theme_accent());
+                for (i, &app_idx) in self.recent_apps[..self.recent_count].iter().enumerate() {
+                    if app_idx >= self.app_count { continue; }
+                    if self.apps[app_idx].is_none() { continue; }
+                    let cell = self.overview_cell_area(recent_top, i);
+                    if !visible.intersect(cell).is_empty() {
+                        self.paint_overview_app(canvas, cell, app_idx, false);
+                    }
+                }
+            }
+        }
+
         let heading = if self.query_length == 0 {
             catalog.lookup("all_apps", "All apps")
         } else {
