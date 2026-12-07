@@ -4875,6 +4875,8 @@ impl Desktop {
             let mut buffer = [0u8; 48];
             let text = pin_text(b"Unpinned ", name.as_bytes(), &mut buffer);
             log(&[b"woven-shell: ", text.as_bytes()]);
+            // Persist pins (best-effort; requires FileWrite)
+            self.save_pins();
             let toast = self.toast_message(text);
             return self.taskbar().union(toast);
         }
@@ -4883,7 +4885,10 @@ impl Desktop {
         log(&[b"woven-shell: ", text.as_bytes()]);
         let toast = self.toast_message(text);
         match self.pinned.pin(name) {
-            Ok(()) => self.taskbar().union(toast),
+            Ok(()) => {
+                self.save_pins();
+                self.taskbar().union(toast)
+            }
             Err(PinError::Full) => self.taskbar().union(self.toast_message("Pin list full")),
             Err(PinError::Invalid) => self.taskbar().union(self.toast_message("Cannot pin")),
             // `contains` just said otherwise; report without changing.
@@ -4891,7 +4896,29 @@ impl Desktop {
         }
     }
 
-    /// The catalog name behind a taskbar entry, copied out so nothing
+    /// Persist the current pinned list to a settings file (best-effort).
+    fn save_pins(&self) {
+        // Build comma-separated pin list
+        let mut buf = [0u8; 256];
+        let mut len = 0;
+        for i in 0..self.pinned.len() {
+            if let Some(name) = self.pinned.get(i) {
+                if len > 0 && len < buf.len() {
+                    buf[len] = b',';
+                    len += 1;
+                }
+                let name_bytes = name.as_bytes();
+                let nlen = name_bytes.len().min(buf.len() - len);
+                buf[len..len + nlen].copy_from_slice(&name_bytes[..nlen]);
+                len += nlen;
+            }
+        }
+        if let Ok(f) = libwoven::open_access("/tmp/.wovenhat_pins", 2 | 4) {
+            let _ = libwoven::write_file_all(f, &buf[..len]);
+            let _ = libwoven::close(f);
+        }
+    }
+
     /// borrows the catalog. Windows whose owner the shell did not launch
     /// have no app, so they have no name.
     fn entry_app_name(&self, entry: TaskbarEntry) -> Option<([u8; MAX_APP_NAME], usize)> {
@@ -6103,6 +6130,18 @@ fn load_accessibility_settings(path: &str, desktop: &mut Desktop) {
     );
     desktop.auto_hide = AutoHide::from_setting(json_string(data, b"taskbar_auto_hide"));
     desktop.pinned = PinnedApps::from_setting(json_string(data, b"pinned_apps"));
+    // Load persisted pins from file (if available)
+    if let Ok(desc) = libwoven::open("/tmp/.wovenhat_pins") {
+        let mut pbuf = [0u8; 256];
+        if let Ok(n) = libwoven::read(desc, &mut pbuf) {
+            if n > 0 {
+                if let Ok(pins_str) = core::str::from_utf8(&pbuf[..n]) {
+                    desktop.pinned = PinnedApps::from_setting(Some(pins_str));
+                }
+            }
+        }
+        let _ = libwoven::close(desc);
+    }
     let mut settings = libwoven::accessibility::Settings::new();
     settings.apply_json(data);
     // Both fields are applied absolutely so a later record that turns them
