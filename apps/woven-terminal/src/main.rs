@@ -542,13 +542,16 @@ fn expand_word(raw: &[u8], output: &mut [u8; MAX_ARG]) -> Result<usize, u64> {
                 }
                 if depth != 0 { return Err(2); }
                 let inner = &raw[start + 1..j - 1];
-                // execute via shell? We'll try exec as external command capturing output
-                // Simpler: write to a temp file? Not available. Just skip substitution (leave empty)
-                // Actually attempt to run as command and capture via pipe is complex in expand_word.
-                // We'll leave a placeholder space.
-                let _ = inner;
-                // no-op: leave $() unexpanded
+                let inner = trim_bytes(inner);
+                let mut cap_buf = [0u8; 256];
+                let n = capture_command(inner, &mut cap_buf);
+                let mut end_n = n;
+                while end_n > 0 && (cap_buf[end_n - 1] == b'\n' || cap_buf[end_n - 1] == b'\r') { end_n -= 1; }
+                if length + end_n > MAX_ARG { return Err(2); }
+                output[length..length + end_n].copy_from_slice(&cap_buf[..end_n]);
+                length += end_n;
                 index = j - 1;
+            } else if raw.get(start) == Some(&b'{') {
                 let mut end = start + 1;
                 while end < raw.len() && raw[end] != b'}' { end += 1; }
                 if end >= raw.len() { return Err(2); }
@@ -997,6 +1000,49 @@ fn run_while_loop(command: &[u8], jobs: &mut Jobs, output: &mut impl FnMut(&[u8]
         iters += 1;
     }
     status
+}
+
+fn capture_command(cmd: &[u8], out: &mut [u8]) -> usize {
+    // returns number of bytes captured
+    let pipe = match libwoven::pipe() { Ok(p) => p, Err(_) => return 0 };
+    let (reader, writer) = (pipe.0, pipe.1);
+    let forked = match libwoven::fork() { Ok(p) => p, Err(_) => { let _ = libwoven::close(reader); let _ = libwoven::close(writer); return 0; } };
+    if forked.0 == 0 {
+        // child
+        let _ = libwoven::dup2(writer, libwoven::syscall::STDOUT);
+        let _ = libwoven::close(reader);
+        let _ = libwoven::close(writer);
+        let mut text = [0u8; 256];
+        let mut tlen = cmd.len().min(text.len());
+        text[..tlen].copy_from_slice(&cmd[..tlen]);
+        // null-terminate not needed; exec takes length
+        let _ = libwoven::exec(core::str::from_utf8(&text[..tlen]).unwrap_or(""));
+        libwoven::exit(127);
+    }
+    // parent
+    let _ = libwoven::close(writer);
+    let mut total = 0usize;
+    let mut buf = [0u8; 128];
+    loop {
+        match libwoven::read(reader, &mut buf) {
+            Ok(0) => break,
+            Ok(n) if total + n <= out.len() => { out[total..total + n].copy_from_slice(&buf[..n]); total += n; }
+            Ok(_) => break,
+            Err(_) => break,
+        }
+    }
+    let _ = libwoven::close(reader);
+    // wait for child
+    let mut status = 0;
+    loop {
+        match libwoven::wait(forked) {
+            Ok(v) => { status = v; break; }
+            Err(libwoven::Error::WouldBlock) => libwoven::yield_now(),
+            Err(_) => { status = 126; break; }
+        }
+    }
+    let _ = status;
+    total
 }
 
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
