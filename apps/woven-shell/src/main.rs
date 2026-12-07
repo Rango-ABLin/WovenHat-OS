@@ -924,6 +924,9 @@ struct Desktop {
     // WeaveLaunch: recent activity
     recent_apps: [usize; 8],
     recent_count: usize,
+    // WeaveLaunch: recent file for "Continue working"
+    recent_file: [u8; 128],
+    recent_file_len: usize,
 }
 
 impl Desktop {
@@ -1011,6 +1014,8 @@ impl Desktop {
         children: [None; MAX_CHILDREN],
         recent_apps: [0; 8],
         recent_count: 0,
+        recent_file: [0; 128],
+        recent_file_len: 0,
     };
 
     fn screen(&self) -> Area {
@@ -1364,6 +1369,24 @@ impl Desktop {
         self.query_length = 0;
         self.semantic_count = 0;
         self.selected = 0;
+        // Read recent file
+        if self.launcher_open {
+            let mut buf = [0u8; 128];
+            if let Ok(len) = libwoven::getcwd(&mut buf) {
+                // try to read the recent file
+            }
+            // Try reading /tmp/.wovenhat_last_file
+            if let Ok(desc) = libwoven::open("/tmp/.wovenhat_last_file") {
+                let mut rbuf = [0u8; 128];
+                if let Ok(n) = libwoven::read(desc, &mut rbuf) {
+                    if n > 0 {
+                        self.recent_file[..n].copy_from_slice(&rbuf[..n]);
+                        self.recent_file_len = n;
+                    }
+                }
+                let _ = libwoven::close(desc);
+            }
+        }
         // A close must restore every pixel under the projected card. The
         // launcher is a foreground mode switch, so a full recomposition is
         // bounded and prevents stale projected corners or icon glyphs.
@@ -2215,6 +2238,14 @@ impl Desktop {
                         self.paint_overview_app(canvas, cell, app_idx, false);
                     }
                 }
+            }
+        }
+        // Show last opened file
+        if self.query_length == 0 && self.recent_file_len > 0 {
+            let y = panel.y + panel.height - 40;
+            canvas.draw_text_system(search.x, y, "Last file:", theme_muted());
+            if let Ok(path) = core::str::from_utf8(&self.recent_file[..self.recent_file_len]) {
+                canvas.draw_text_system(search.x + 70, y, path, theme_text());
             }
         }
 
