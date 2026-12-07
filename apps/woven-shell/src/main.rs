@@ -1608,6 +1608,11 @@ impl Desktop {
                     }
                 }
             }
+            Key::F2 => {
+                let next = (tokens::THEME_MODE.load(core::sync::atomic::Ordering::Relaxed) + 1) % 3;
+                tokens::THEME_MODE.store(next, core::sync::atomic::Ordering::Relaxed);
+                return before.union(self.overview_area());
+            }
             Key::F1 => return self.toggle_launcher(),
             // Keys outside launcher navigation and search are ignored here.
             _ => {}
