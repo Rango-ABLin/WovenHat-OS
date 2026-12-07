@@ -3023,22 +3023,35 @@ pub struct GraphicsDeviceInfo {
 }
 
 /// Enumerate graphics devices on the PCI bus
-/// \returns vector of graphics device information
-pub fn enumerate_graphics_devices() -> Vec<GraphicsDeviceInfo> {
+/// \returns array of graphics device information and count
+pub fn enumerate_graphics_devices() -> ([GraphicsDeviceInfo; 64], usize) {
     let published = crate::hal::pci::PUBLISHED.lock();
     let inventory = &published.inventory;
-    let mut graphics_devices = Vec::new();
+    let mut count: usize = 0;
+    let mut devices: [GraphicsDeviceInfo; 64] = [[GraphicsDeviceInfo {
+        device_type: GraphicsDeviceType::Other,
+        vendor_id: 0,
+        device_id: 0,
+        class_code: 0,
+        revision_id: 0,
+        pci_location: (0, 0, 0),
+        bar_count: 0,
+        supports_msi: false,
+    }; 64]; ];
     
     for device in inventory.devices.iter().flatten() {
+        if count >= 64 {
+            break;
+        }
+        
         let base_class = device.class as u32;
-        let sub_class = device.subclass as u32;
         let class_code = pci_class_code(device.class, device.subclass);
         
         if base_class == PCI_CLASS_DISPLAY as u32 || base_class == PCI_CLASS_VGA as u32 {
             let (bus, dev, func) = (device.bus, device.device, device.function);
             
             let device_type = match class_code {
-                code if code == (PCI_CLASS_DISPLAY as u32 << 8) | PCI_CLASS_VGA as u32 => {
+                code if code == ((PCI_CLASS_DISPLAY as u32) << 8) | PCI_CLASS_VGA as u32 => {
                     GraphicsDeviceType::VGA
                 }
                 code if base_class == PCI_CLASS_DISPLAY as u32 => {
@@ -3049,7 +3062,7 @@ pub fn enumerate_graphics_devices() -> Vec<GraphicsDeviceInfo> {
             
             let bar_count = device.bars.iter().filter(|b| b.valid).count() as u8;
             
-            let info = GraphicsDeviceInfo {
+            devices[count] = GraphicsDeviceInfo {
                 device_type,
                 vendor_id: device.vendor_id,
                 device_id: device.device_id,
@@ -3060,11 +3073,11 @@ pub fn enumerate_graphics_devices() -> Vec<GraphicsDeviceInfo> {
                 supports_msi: device.command & 0x04 != 0,
             };
             
-            graphics_devices.push(info);
+            count += 1;
         }
     }
     
-    graphics_devices
+    (devices, count)
 }
 
 /// Get the graphics device at the specified PCI location
