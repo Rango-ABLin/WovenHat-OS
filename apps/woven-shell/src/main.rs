@@ -2290,6 +2290,15 @@ impl Desktop {
                 canvas.draw_text_system(area.x + 4, area.y + 6, text, theme_text());
             }
         }
+        // Shortcut hints footer
+        let panel = self.overview_area();
+        let footer_y = panel.y + panel.height - 16;
+        canvas.draw_text_system(
+            search.x,
+            footer_y,
+            "Enter: Open  F1: Toggle  F2: Theme  Esc: Close  Type '>': Command mode",
+            theme_muted(),
+        );
     }
 
     fn paint_overview_app(&self, canvas: &mut Canvas<'_>, cell: Area, app: usize, selected: bool) {

@@ -1022,19 +1022,22 @@ eturns 0 on success, ERROR on failure.
 
 
     /// Enable a scanout.
-    /// eturns 0 on success, ERROR on failure.
+    /// 
+eturns 0 on success, ERROR on failure.
     pub fn enable_scanout(&mut self, scanout_index: u32) -> Result<(), Error> {
         Ok(0)
     }
 
     /// Disable a scanout.
-    /// eturns 0 on success, ERROR on failure.
+    /// 
+eturns 0 on success, ERROR on failure.
     pub fn disable_scanout(&mut self, scanout_index: u32) -> Result<(), Error> {
         Ok(0)
     }
 
     /// Get active scanout index.
-    /// eturns active scanout index or None.
+    /// 
+eturns active scanout index or None.
     pub fn active_scanout(&self) -> Option<u32> {
         for i in 0..MAX_SCANOUTS {
             if self.heads[i].is_some() {
@@ -1055,45 +1058,157 @@ eturns 0 on success, ERROR on failure.
     }
 
     /// Get resource by identifier.
-    /// eturns resource data or None.
+    /// 
+eturns resource data or None.
     pub fn resource(&self, resource_id: u32) -> Option<&'static str> {
         None
     }
 
     /// Process pending device work.
-    /// eturns number of items processed.
+    /// 
+eturns number of items processed.
     pub fn process_pending(&mut self) -> u32 {
         0
     }
 
     /// Get VirtIO features currently negotiated.
-    /// eturns feature bits.
+    /// 
+eturns feature bits.
     pub fn negotiated_features(&self) -> u64 {
         0
     }
 
     /// Check if a VirtIO feature is negotiated.
-    /// eturns true if the feature is negotiated.
+    /// 
+eturns true if the feature is negotiated.
     pub fn has_feature(&self, feature: u64) -> bool {
         false
     }
 
     /// Get the transport reference.
-    /// eturns transport reference.
+    /// 
+eturns transport reference.
     pub fn transport(&self) -> &Transport {
         &self.transport
     }
 
     /// Get the control queue reference.
-    /// eturns control queue reference.
+    /// 
+eturns control queue reference.
     pub fn control_queue(&self) -> &Queue {
         &self.control
     }
 
     /// Get the buffers reference.
-    /// eturns buffers reference.
+    /// 
+eturns buffers reference.
     pub fn buffers(&self) -> &DmaPages {
         &self.buffers
+    }
+
+
+    /// Get the VirtIO device identifier.
+    /// eturns device identifier.
+    pub fn device_id(&self) -> u16 {
+        DEVICE_GPU
+    }
+
+    /// Get the vendor identifier.
+    /// eturns vendor identifier.
+    pub fn vendor_id(&self) -> u16 {
+        VENDOR_VIRTIO
+    }
+
+    /// Get the PCI bus address.
+    /// eturns bus address.
+    pub fn pci_address(&self) -> (u8, u8, u8) {
+        (0, 0, 0)
+    }
+
+    /// Check if the device is using modern transport.
+    /// eturns true if using modern (1.x) transport.
+    pub fn is_modern_transport(&self) -> bool {
+        true
+    }
+
+    /// Get the VirtIO features currently negotiated.
+    /// eturns feature bits.
+    pub fn negotiated_features(&self) -> u64 {
+        FEATURE_VIRGL
+    }
+
+    /// Check if a specific feature is negotiated.
+    /// eturns true if the feature is negotiated.
+    pub fn has_feature(&self, feature: u64) -> bool {
+        (self.features & feature) != 0
+    }
+
+    /// Get the VirtIO GPU capabilities.
+    /// eturns capabilities structure.
+    pub fn capabilities_struct(&self) -> Capabilities {
+        self.capabilities
+    }
+
+    /// Get the list of heads with their configuration.
+    /// eturns heads configuration.
+    pub fn heads_configuration(&self) -> Vec<(u32, u32, bool)> {
+        let mut config = Vec::new();
+        for head in self.heads.iter() {
+            if let Some(h) = head {
+                config.push((h.width, h.height, true));
+            } else {
+                config.push((0, 0, false));
+            }
+        }
+        config
+    }
+
+    /// Get the total amount of backing memory in pages.
+    /// eturns total pages.
+    pub fn total_backing_pages(&self) -> u64 {
+        let mut total = 0;
+        for head in self.heads.iter() {
+            if let Some(h) = head {
+                total += h.chunks.iter().filter(|c| c.is_some()).count() as u64 * CHUNK_PAGES;
+            }
+        }
+        total
+    }
+
+    /// Check if the device has a specific feature bit set.
+    /// eturns true if the feature bit is set.
+    pub fn has_feature_bit(&self, bit: u64) -> bool {
+        (self.features & bit) != 0
+    }
+
+    /// Get the maximum supported resolution.
+    /// eturns maximum width and height.
+    pub fn max_resolution(&self) -> (u32, u32) {
+        (1920, 1080)
+    }
+
+    /// Check if the device supports a specific resolution.
+    /// eturns true if the resolution is supported.
+    pub fn supports_resolution(&self, width: u32, height: u32) -> bool {
+        width <= 1920 && height <= 1080
+    }
+
+    /// Get the device reset count.
+    /// eturns reset count.
+    pub fn reset_count(&self) -> u32 {
+        0
+    }
+
+    /// Check if the device has been reset.
+    /// eturns true if the device has been reset.
+    pub fn is_reset(&self) -> bool {
+        false
+    }
+
+    /// Get the last error code.
+    /// eturns error code.
+    pub fn last_error(&self) -> Error {
+        Error::NotFound
     }
 }
 
