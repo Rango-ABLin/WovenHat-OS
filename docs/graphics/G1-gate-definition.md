@@ -1,24 +1,24 @@
-# G1 gate definition (proposed, BLOCKED)
+# G1 gate definition
 
 Date: 2026-12-06
-Status: **PROPOSED / BLOCKED - NOT ACCEPTED, NOT IMPLEMENTED**
+Status on 2026-12-07: **Accepted for the bounded documentation scope.**
 
-## Why blocked
+## Entry evidence
 
 - `docs/stage-status.md` (G0 rerun at `ec20ebd1`, 2026-12-06): "This run does not
   qualify G0 or G1 entry."
-- Open G0 blockers: WHPX desktop qualification rows failed (sign-in reference
-  mismatch; 4-CPU interaction timeouts), physical same-port mouse recovery not
-  verified, native GPU/panel timing not verified, external sign-off open.
+- The desktop matrix subsequently passed, and the operator confirmed native
+  same-port mouse recovery. On 2026-12-07 the owner closed G0 with the
+  available evidence and deferred the remaining hardware and external
+  qualification checks. See [current G0 status](../stage-status.md).
 - Repo governance (`AGENTS.md`, `docs/master-development-roadmap.md`) requires
   ordered stage/gate progression and no false acceptance claims.
 
-## Authorized starting point (when unblocked by owner)
+## Owner authorization
 
-Only after an explicit owner decision recorded in `docs/agent-coordination.md`
-and `docs/stage-status.md` that either (a) G0 entry blockers are resolved with
-retained evidence, or (b) G1 is accepted as a bounded docs/contracts-only track
-independent of the failed desktop qualification rows (with rationale).
+The owner directed G1 to proceed on 2026-12-07 after recording G0 closure.
+The resulting [architecture and ABI inventory](G1-architecture-and-abi.md)
+records the source review, retained evidence and G2 prerequisites.
 
 ## G1 scope (bounded)
 
@@ -51,7 +51,8 @@ Required deliverables:
 - Docs are factually consistent with source and retained evidence.
 - No source code/ABI/behavior changes.
 - `git diff --check` clean for changed docs.
-- Stage-status and coordination updated with honest BLOCKED/NOT ACCEPTED status.
+- Stage status and coordination record the bounded acceptance and carry forward
+  the deferred qualification work.
 
 ## Evidence required to close G1-doc slice (when run)
 

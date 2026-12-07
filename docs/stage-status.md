@@ -1,5 +1,30 @@
 # Stage status
 
+## WovenGraphics G1 — Architecture and ABI documentation accepted (2026-12-07)
+
+The owner authorized the bounded G1 scope. The [G1 inventory](graphics/G1-architecture-and-abi.md)
+records current graphics ownership, trust boundaries, syscall contracts,
+resource limits, teardown, retained G0 evidence and G2 prerequisites.
+This gate covers documentation and compatibility inventory. The deferred G0
+hardware and external evidence remains unverified and G2 has its own gate.
+
+## WovenGraphics G0 — Closed by owner decision (2026-12-07)
+
+The project owner closed G0 with the evidence available because the
+equipment and external resources needed for further qualification are
+unavailable. This decision supersedes earlier G0 partial-status entries.
+
+The completed evidence covers the QEMU desktop, scanout and simulated
+GPU recovery gates on 1/2/4 CPUs, plus native boot, USB enumeration,
+Explorer file access, WOVENLOG output and same-port mouse recovery.
+Native GPU recovery, DMA reclamation after confirmed quiescence, physical
+panel timing, independent review and witnessed signing-key custody are
+deferred and remain unverified. Closure is a project milestone decision.
+The deferred checks retain their evidence requirements for qualification.
+
+G1 has its own scope and acceptance requirements in the
+[G1 gate definition](graphics/G1-gate-definition.md).
+
 ## Graphics surface budget — 2026-12-04
 
 Client surfaces now admit compositor-sized 2560×1200 windows. A process
@@ -16510,3 +16535,26 @@ exercises a presentation fault, not unacknowledged physical removal.
 Hardware DMA quiescence and reclamation, native GPU recovery and panel
 timing, independent signed review and witnessed signing custody remain
 open. The native BOOT0010 results were from the earlier de5a6ba2 image.
+
+## G0 simulated GPU removal and DMA retention
+
+The Stage 20.14 recovery gate now simulates an absent PCI function while
+QEMU keeps the underlying GPU live. The guest runs its regular removal
+and reattach logic. The 1/2/4-CPU runs each verified that the frame count
+stayed allocated at detach, the framebuffer presented, and reattachment
+published a new GPU generation. The physical-present tick stayed zero
+and its capability bit stayed clear across the transition.
+
+Workspace tests, host and relevant kernel Clippy with warnings denied,
+13 desktop harness tests and two mocked signer-adapter tests passed.
+Stage 20.14b Clippy initially lacked its required bundled app paths and
+passed after supplying the built WovenShell and hello-gui images.
+Evidence: D:/WovenHat-OS-output/g0-simulation-20261207-091504.
+The simulation changes are present in bfb87184.
+
+Native removal and confirmed post-removal DMA reclamation still need
+device-level evidence. Panel timing needs a native source or optical
+capture. Independent review and witnessed hardware key custody remain
+open. G0 remains partial.
+
+The unchanged single-output scanout pixel gate also passed on 1/2/4 CPUs.

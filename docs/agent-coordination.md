@@ -12681,3 +12681,11 @@ Codex reserved the QEMU lane for the 1/2/4-CPU VirtIO recovery regression. Evide
 Codex recovery regression passed at c5be736b on 1/2/4 CPUs. Recovery Clippy and signer adapter tests passed. Native GPU/DMA/panel and external gates remain open. QEMU lane released.
 
 Codex working on G0 simulated DMA and presentation evidence in the existing recovery gate. Reserving the QEMU lane for validation.
+
+Codex G0 simulation and scanout regression completed. Both gates passed on 1/2/4 CPUs. Workspace tests and relevant Clippy passed. Evidence: D:/WovenHat-OS-output/g0-simulation-20261207-091504. QEMU lane released.
+
+2026-12-07: The owner directed closure of WovenGraphics G0 with the available evidence. Stage status records the closure and the deferred hardware and external qualification checks. G1 scope and acceptance remain separate.
+
+2026-12-07: Owner authorized the bounded G1 architecture/contracts and ABI inventory. Codex is editing G1 documentation and stage status.
+
+2026-12-07: G1 source and evidence review completed. The documentation gate passed. Deferred G0 qualification and G2 prerequisites are recorded in the G1 inventory.
