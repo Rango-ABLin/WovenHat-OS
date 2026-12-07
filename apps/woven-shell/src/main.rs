@@ -1379,14 +1379,19 @@ impl Desktop {
         self.selected = 0;
         if self.launcher_open {
             log(&[b"woven-shell: launcher opened"]);
-        }
-        // Read recent file
-        if self.launcher_open {
-            let mut buf = [0u8; 128];
-            if let Ok(len) = libwoven::getcwd(&mut buf) {
-                // try to read the recent file
+            // Load persisted pins
+            if let Ok(desc) = libwoven::open("/tmp/.wovenhat_pins") {
+                let mut pbuf = [0u8; 256];
+                if let Ok(n) = libwoven::read(desc, &mut pbuf) {
+                    if n > 0 {
+                        if let Ok(pins_str) = core::str::from_utf8(&pbuf[..n]) {
+                            self.pinned = PinnedApps::from_setting(Some(pins_str));
+                        }
+                    }
+                }
+                let _ = libwoven::close(desc);
             }
-            // Try reading /tmp/.wovenhat_last_file
+            // Read recent file
             if let Ok(desc) = libwoven::open("/tmp/.wovenhat_last_file") {
                 let mut rbuf = [0u8; 128];
                 if let Ok(n) = libwoven::read(desc, &mut rbuf) {
