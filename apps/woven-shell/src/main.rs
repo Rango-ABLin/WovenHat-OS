@@ -2351,9 +2351,18 @@ impl Desktop {
         canvas.draw_text_system(
             search.x,
             footer_y,
-            "Enter: Open  F1: Toggle  F2: Theme  Esc: Close  Type '>': Command mode",
+            "Enter: Open  F1: Toggle  F2: Theme  P: Pin  Esc: Close  '>': Commands",
             theme_muted(),
         );
+        // App count
+        let mut buf = [0u8; 8];
+        let count_str = libwoven::format_u64(self.app_count as u64, &mut buf);
+        let count_text = core::str::from_utf8(count_str).unwrap_or("0");
+        let label = "Apps: ";
+        // Draw "Apps: N" at right side of footer
+        let right_x = panel.x + panel.width - 80;
+        canvas.draw_text_system(right_x, footer_y, label, theme_muted());
+        canvas.draw_text_system(right_x + 36, footer_y, count_text, theme_muted());
     }
 
     fn paint_overview_app(&self, canvas: &mut Canvas<'_>, cell: Area, app: usize, selected: bool) {
