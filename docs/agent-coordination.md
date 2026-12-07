@@ -12731,3 +12731,9 @@ Completed the bounded G1 increment for dynamic graphics driver registration from
 
 This entry records a bounded G1 increment completed under in-session user authorization. It does not
 claim full G0/G1 closure and carries forward the deferred acceptance requirements.
+
+Codex verified the isolated Terminal desktop journey on 1/2/4 CPUs and is checking wait behavior after the concurrent Terminal commits.
+
+Terminal isolated 1/2/4 CPU checks passed. Current app release/Clippy/host checks passed after wait and lint cleanup. Full desktop and current-image acceptance remain open. QEMU lane released.
+
+Codex is working on remaining Terminal behavior. Scope is Terminal userspace.

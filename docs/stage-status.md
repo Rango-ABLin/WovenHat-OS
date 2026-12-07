@@ -16601,3 +16601,23 @@ as it did before the change. Full desktop acceptance remains open.
 Evidence: D:/WovenHat-OS-output/terminal-transcript-20261207-094958.
 
 - 2026-12-07 OpenCode bounded G1 graphics-status slice (user-authorized to proceed; NOT full G1.0-G1.18 / NOT G1-complete): added read-only GraphicsStatus ABI path (kernel/src/graphics_core.rs, kernel/src/user_graphics.rs stats, syscall GraphicsStatus=160, libwoven wrapper + layout test, wh graphics status). Existing graphics syscalls unchanged. Local checks passed: libwoven check+layout test, kernel stage10-6 check/clippy, woven-wh x86_64-unknown-none check. Not run: QEMU acceptance for this slice / full matrix. Remaining G1 work: device manager+driver registration, contexts/queues/fences/scheduler, command submission ABI, GPU VM/DMA/IOMMU-safe abstractions, display object model, security/fuzz/stress tests, and gate evidence.
+
+## WovenTerminal shell and desktop follow-up
+
+Terminal keeps a desktop job table across commands, cleans up failed
+pipeline setup, captures foreground child stdout and stderr, and parses
+stdout and stderr redirect modes independently. Bounded conditionals,
+cursor editing, command recall, ANSI foreground colors, and sampled
+resource metrics are implemented. Child wait retries now sleep for
+one tick. The sleep builtin uses the timer.
+
+The isolated QEMU image based on ee464ae0 passed focused Terminal
+desktop checks on 1/2/4 CPUs. The image predates the latest concurrent
+Terminal additions and the final wait and lint cleanup. On the current
+source, Terminal release build, warning-denying Clippy and eight host
+tests pass. Full desktop and current-image acceptance remain open.
+Foreground execution still waits in the GUI event loop. Background
+output capture, full terminal emulation, shared clipboard and
+truncate-on-overwrite semantics remain open.
+
+Evidence: D:/WovenHat-OS-output/terminal-shell-20261207-100659.
