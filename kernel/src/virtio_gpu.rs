@@ -46,7 +46,17 @@ const CMD_CTX_ATTACH_RESOURCE: u32 = 0x0202;
 const CMD_RESOURCE_UNREF: u32 = 0x0102;
 #[cfg(feature = "stage20-14-test")]
 const CMD_RESOURCE_CREATE_3D: u32 = 0x0204;
-#[cfg(feature = "stage20-14-test")]
+
+const CMD_GET_CAPSET_INFO: u32 = 0x0108;
+const CMD_RESOURCE_CREATE_BLOB: u32 = 0x010c;
+const CMD_SET_SCANOUT_BLOB: u32 = 0x010d;
+const CMD_CTX_CREATE: u32 = 0x0200;
+const CMD_CTX_DETACH_RESOURCE: u32 = 0x0203;
+const CMD_CTX_DESTROY: u32 = 0x0201;
+const CMD_CTX_ATTACH_RESOURCE: u32 = 0x0202;
+const CMD_RESOURCE_UNREF: u32 = 0x0102;
+const CMD_SUBMIT_3D: u32 = 0x0207;
+const CMD_TRANSFER_TO_HOST_3D: u32 = 0x0209;#[cfg(feature = "stage20-14-test")]
 const CMD_SUBMIT_3D: u32 = 0x0207;
 #[cfg(feature = "stage20-14-test")]
 const CMD_TRANSFER_TO_HOST_3D: u32 = 0x0209;

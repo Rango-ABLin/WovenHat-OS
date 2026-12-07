@@ -1124,7 +1124,25 @@ impl Desktop {
             return (found, count);
         }
         let query = &self.query[..self.query_length];
+        // Command mode: query starts with '>'
+        if self.query_length > 0 && self.query[0] == b'>' {
+            return (found, 0);
+        }
+        // Two-pass: prefix matches first, then substring
         for (index, app) in self.apps[..self.app_count].iter().enumerate() {
+            if app.is_some_and(|app| {
+                let name = app.name();
+                name.len() >= query.len()
+                    && name[..query.len()].eq_ignore_ascii_case(query)
+            }) && count < MAX_APPS {
+                found[count] = index;
+                count += 1;
+            }
+        }
+        let prefix_count = count;
+        for (index, app) in self.apps[..self.app_count].iter().enumerate() {
+            if count >= MAX_APPS { break; }
+            if found[..prefix_count].contains(&index) { continue; }
             if app.is_some_and(|app| matches(app.name(), query)) {
                 found[count] = index;
                 count += 1;
