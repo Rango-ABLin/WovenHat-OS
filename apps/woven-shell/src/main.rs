@@ -5565,6 +5565,26 @@ impl Desktop {
                         self.selected = start + page_size;
                         return overview;
                     }
+                    // Click on recent file display opens WEX
+                    if self.recent_file_len > 0 {
+                        let panel = self.overview_area();
+                        let recent_y = panel.y + panel.height - 40;
+                        if y >= recent_y && y < recent_y + 16 && x >= panel.x {
+                            let mut buf = [0u8; 128];
+                            let prefix = b"woven-files --gui ";
+                            let mut l = prefix.len();
+                            buf[..prefix.len()].copy_from_slice(prefix);
+                            let mut digits = [0u8; 20];
+                            let pid_str = libwoven::format_u64(libwoven::current_pid().0, &mut digits);
+                            let pid_len = pid_str.len().min(buf.len() - l);
+                            buf[l..l + pid_len].copy_from_slice(&pid_str[..pid_len]);
+                            l += pid_len;
+                            if let Ok(spawn_cmd) = core::str::from_utf8(&buf[..l]) {
+                                let _ = libwoven::spawn(spawn_cmd);
+                            }
+                            return self.toggle_launcher();
+                        }
+                    }
                     return empty;
                 }
                 // Desktop shortcuts are below windows in the visual stack;
