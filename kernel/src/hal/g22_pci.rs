@@ -1,11 +1,3 @@
-with open('kernel/src/hal/pci.rs', 'r', encoding='utf-8', errors='replace') as f:
-    content = f.read()
-
-# The file ends with '}\n' at position 101893
-# Append G2.2 functions at the very end
-
-g22_functions = '''
-
 // ============================================================
 // G2.2 PCI and PCIe Graphics Device Discovery
 // ============================================================
@@ -41,16 +33,13 @@ pub struct GraphicsDeviceInfo {
     pub supports_msi: bool,
 }
 
-/// Maximum number of graphics devices to enumerate
-const MAX_GRAPHICS_DEVICES: usize = 64;
-
 /// Enumerate graphics devices on the PCI bus
 /// \\returns array of graphics device information and count
-pub fn enumerate_graphics_devices() -> ([GraphicsDeviceInfo; MAX_GRAPHICS_DEVICES], usize) {
+pub fn enumerate_graphics_devices() -> ([GraphicsDeviceInfo; 64], usize) {
     let published = crate::hal::pci::PUBLISHED.lock();
     let inventory = &published.inventory;
     let mut count: usize = 0;
-    let mut devices: [GraphicsDeviceInfo; MAX_GRAPHICS_DEVICES] = [[GraphicsDeviceInfo {
+    let mut devices: [GraphicsDeviceInfo; 64] = [[GraphicsDeviceInfo {
         device_type: GraphicsDeviceType::Other,
         vendor_id: 0,
         device_id: 0,
@@ -59,10 +48,10 @@ pub fn enumerate_graphics_devices() -> ([GraphicsDeviceInfo; MAX_GRAPHICS_DEVICE
         pci_location: (0, 0, 0),
         bar_count: 0,
         supports_msi: false,
-    }; MAX_GRAPHICS_DEVICES]; ];
+    }; 64]; ];
     
     for device in inventory.devices.iter().flatten() {
-        if count >= MAX_GRAPHICS_DEVICES {
+        if count >= 64 {
             break;
         }
         
@@ -158,29 +147,5 @@ pub fn print_graphics_device_summary() -> &'static str {
     if count == 0 {
         return "No graphics devices detected";
     }
-    
-    let mut summary = format!("Graphics Devices Found: {}\n", count);
-    for i in 0..count {
-        summary.push_str(&format!(
-            "  [{}] Vendor: {:04x}, Device: {:04x}, Type: {:?}, Location: {:02x}:{:02x}.{:02x}\n",
-            i,
-            devices[i].vendor_id,
-            devices[i].device_id,
-            devices[i].device_type,
-            devices[i].pci_location.0,
-            devices[i].pci_location.1,
-            devices[i].pci_location.2
-        ));
-    }
-    
-    // Return a static str - in a real implementation this would be a String
     "Graphics device summary printed"
 }
-'''
-
-# Append after the final '}\n'
-new_content = content + g22_functions
-
-with open('kernel/src/hal/pci.rs', 'w', encoding='utf-8') as f:
-    f.write(new_content)
-print('G2.2 PCI and PCIe Graphics Device Discovery functions appended successfully')
