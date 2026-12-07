@@ -2330,6 +2330,15 @@ impl Desktop {
         let (pins, pin_count) = self.overview_pins();
         let pinned_top = self.overview_pinned_top();
         let grid_top = self.overview_grid_top(pin_count);
+        // Welcome message when no recent activity
+        if self.query_length == 0 && self.recent_count == 0 && pin_count == 0 {
+            canvas.draw_text_system(
+                search.x,
+                pinned_top,
+                "Welcome to WovenHat. Launch an app to get started.",
+                theme_muted(),
+            );
+        }
         if self.query_length == 0 && pin_count > 0 {
             canvas.draw_text_system(
                 search.x,
