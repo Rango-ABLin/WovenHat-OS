@@ -87,14 +87,14 @@ Note: G2.1 Framework core complete. All 39+ functions implemented. All cargo che
 
 | G2.7 Command submission | In Progress | virtio_gpu.rs extended | submit_3d, submit_command_buffer with fence support |
 | G2.7 Synchronization | In Progress | virtio_gpu.rs extended | CommandFence, wait_for_command_completion, flush_command_queue |
-| G2.7 Queue management | In Progress | virtio_gpu.rs extended | Queue initialization, feature negotiation, indirect descriptors |
+| G2.7 Queue management | Complete | virtio_gpu.rs extended | Queue initialization, feature negotiation, indirect descriptors and interrupt handling |
 
-### G2.8-20. Remaining Work Packages
+### G2.8 Interrupts and Device Completion
 
 | WP ID | Status | Completed Files | Evidence |
 |-------|--------|-----------------|----------|
-| G2.8 Interrupts | Not started | - | - |
-| G2.9 Synchronization and Fences | Not started | - | - |
+| G2.8 Interrupts | In Progress | virtio_gpu.rs extended | InterruptFlag, CompletionStatus, InterruptController, handle_interrupt |
+| G2.9 Synchronization and Fences | In Progress | virtio_gpu.rs extended | wait_for_completion, acknowledge_interrupt, read_interrupt_status |
 | G2.10 Display Scanout | Not started | - | - |
 | G2.11 Presentation | Not started | - | - |
 | G2.12 Hardware Cursor | Not started | - | - |

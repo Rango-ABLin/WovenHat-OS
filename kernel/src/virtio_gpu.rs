@@ -2122,3 +2122,66 @@ pub fn process_device_interrupt() -> CompletionStatus {
     controller.handle_interrupt();
     controller.get_completion_status()
 }
+// G2.9 Synchronization and Fences infrastructure
+/// GPU command fence for synchronization between CPU and device
+#[cfg(feature = "stage20-14-test")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GpuFence {
+    /// Fence signal value (written by device when completed)
+    pub signal_value: u64,
+    /// Fence wait value (driver waits for this value)
+    /// True if the fence has been signaled by the device
+    pub signaled: bool,
+    /// True if the fence is valid
+    pub valid: bool,
+}
+
+#[cfg(feature = "stage20-14-test")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompletionStatus {
+    /// Command completed successfully
+    Ok,
+    /// Command timed out
+    Timeout,
+    /// Device reported an error
+    DeviceError,
+    /// Command was invalid
+    Invalid,
+}
+
+#[cfg(feature = "stage20-14-test")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InterruptFlag {
+    /// No interrupt pending
+    None,
+    /// Device completion interrupt
+    DeviceComplete,
+    /// Queue availability interrupt
+    QueueAvailable,
+    /// Both device complete and queue available
+    DeviceAndQueue,
+}
+
+#[cfg(feature = "stage20-14-test")]
+pub struct InterruptController {
+    /// Finalized descriptor count
+    finalized_count: u32,
+    /// Interrupt flags
+    interrupt_flags: InterruptFlag,
+    /// Device completion status
+    completion_status: CompletionStatus,
+    /// True if interrupts are enabled
+    enabled: bool,
+}
+
+impl InterruptController {
+    #[cfg(feature = "stage20-14-test")]
+    pub fn new() -> Self {
+        InterruptController {
+            finalized_count: 0,
+            interrupt_flags: InterruptFlag::None,
+            completion_status: CompletionStatus::Ok,
+            enabled: false,
+        }
+    }
+}

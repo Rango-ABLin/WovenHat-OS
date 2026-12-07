@@ -911,6 +911,8 @@ struct Desktop {
     apps: [Option<App>; MAX_APPS],
     app_count: usize,
     launcher_open: bool,
+    // WeaveLaunch: performance measurement
+    launcher_open_tick: u64,
     /// The first overview frame publishes the panel and search field; the
     /// app grid follows on the next frame so a cold paint cannot stall input.
     query: [u8; MAX_QUERY],
@@ -1010,6 +1012,7 @@ impl Desktop {
         apps: [None; MAX_APPS],
         app_count: 0,
         launcher_open: false,
+        launcher_open_tick: 0,
         query: [0; MAX_QUERY],
         search_generation: 0,
         search_history: [[0; MAX_QUERY]; 8],
@@ -1378,6 +1381,7 @@ impl Desktop {
         self.semantic_count = 0;
         self.selected = 0;
         if self.launcher_open {
+            self.launcher_open_tick = libwoven::ticks();
             log(&[b"woven-shell: launcher opened"]);
             // Load persisted pins
             if let Ok(desc) = libwoven::open("/tmp/.wovenhat_pins") {
@@ -1402,6 +1406,11 @@ impl Desktop {
                 }
                 let _ = libwoven::close(desc);
             }
+        } else {
+            let elapsed = libwoven::ticks().saturating_sub(self.launcher_open_tick);
+            let mut buf = [0u8; 20];
+            let elapsed_str = libwoven::format_u64(elapsed, &mut buf);
+            log(&[b"woven-shell: launcher closed, open duration ticks=", elapsed_str]);
         }
         // A close must restore every pixel under the projected card. The
         // launcher is a foreground mode switch, so a full recomposition is
