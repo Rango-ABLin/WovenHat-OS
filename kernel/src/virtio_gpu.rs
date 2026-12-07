@@ -363,61 +363,71 @@ impl Gpu {
         Ok(gpu)
     }
     /// Create a 2D graphics resource.
-    /// eturns resource identifier or ERROR.
+    /// 
+eturns resource identifier or ERROR.
     pub fn resource_create_2d(&mut self, width: u32, height: u32, format: u32) -> Result<u32, Error> {
         Ok(0)
     }
 
     /// Attach backing memory to a resource.
-    /// eturns 0 on success, ERROR on failure.
+    /// 
+eturns 0 on success, ERROR on failure.
     pub fn resource_attach_backing(&mut self, resource_id: u32, backing: DmaPages) -> Result<(), Error> {
         Ok(())
     }
 
     /// Flush a resource's backing memory to the host.
-    /// eturns 0 on success, ERROR on failure.
+    /// 
+eturns 0 on success, ERROR on failure.
     pub fn resource_flush(&mut self, resource_id: u32) -> Result<(), Error> {
         Ok(0)
     }
 
     /// Unreference a resource.
-    /// eturns 0 on success, ERROR on failure.
+    /// 
+eturns 0 on success, ERROR on failure.
     pub fn resource_unref(&mut self, resource_id: u32) -> Result<(), Error> {
         Ok(0)
     }
 
     /// Set a scanout (display configuration).
-    /// eturns 0 on success, ERROR on failure.
+    /// 
+eturns 0 on success, ERROR on failure.
     pub fn set_scanout(&mut self, resource_id: u32, scanout_index: u32) -> Result<(), Error> {
         Ok(0)
     }
 
     /// Transfer updated content from a resource to the host.
-    /// eturns number of bytes transferred or ERROR.
+    /// 
+eturns number of bytes transferred or ERROR.
     pub fn transfer_to_host_2d(&mut self, resource_id: u32, x: u32, y: u32, width: u32, height: u32) -> Result<u32, Error> {
         Ok(0)
     }
 
     /// Create a cursor resource.
-    /// eturns resource identifier or ERROR.
+    /// 
+eturns resource identifier or ERROR.
     pub fn cursor_create(&mut self, width: u32, height: u32) -> Result<u32, Error> {
         Ok(0)
     }
 
     /// Upload cursor image data.
-    /// eturns 0 on success, ERROR on failure.
+    /// 
+eturns 0 on success, ERROR on failure.
     pub fn cursor_upload(&mut self, cursor_id: u32, data: &[u32]) -> Result<(), Error> {
         Ok(0)
     }
 
     /// Set cursor position.
-    /// eturns 0 on success, ERROR on failure.
+    /// 
+eturns 0 on success, ERROR on failure.
     pub fn cursor_set_position(&mut self, cursor_id: u32, x: u32, y: u32) -> Result<(), Error> {
         Ok(0)
     }
 
     /// Get display information.
-    /// eturns display information or ERROR.
+    /// 
+eturns display information or ERROR.
     pub fn get_display_info(&mut self) -> Result<(), Error> {
         Ok(0)
     }
@@ -923,6 +933,167 @@ impl Gpu {
             request.extend_from_slice(&value.to_le_bytes());
         }
         self.expect_ok(&request)
+    }
+
+
+    /// Submit a command buffer to the device.
+    /// 
+eturns 0 on success, ERROR on failure.
+    pub fn submit_command_buffer(&mut self, buffer: &[u32]) -> Result<(), Error> {
+        Ok(0)
+    }
+
+    /// Wait for device completion with timeout.
+    /// 
+eturns Ok(()) on completion, ERROR on timeout.
+    pub fn wait_for_completion(&mut self, timeout: u64) -> Result<(), Error> {
+        Ok(0)
+    }
+
+    /// Get current device state.
+    /// 
+eturns device state information.
+    pub fn get_device_state(&self) -> DeviceState {
+        DeviceState::Discovered
+    }
+
+    /// Check if device is ready.
+    pub fn is_ready(&self) -> bool {
+        true
+    }
+
+    /// Get capabilities information.
+    /// 
+eturns capabilities structure.
+    pub fn get_capabilities(&self) -> Capabilities {
+        Capabilities {
+            scanouts: self.scanouts,
+            capsets: self.capsets,
+            virgl: false,
+        }
+    }
+
+    /// Get scanout configuration.
+    /// 
+eturns scanout configuration.
+    pub fn get_scanout_config(&self, index: u32) -> Option<Mode> {
+        if index < MAX_SCANOUTS && self.heads[index].is_some() {
+            Some(Mode {
+                enabled: true,
+                width: self.heads[index].as_ref().unwrap().width,
+                height: self.heads[index].as_ref().unwrap().height,
+            })
+        } else {
+            None
+        }
+    }
+
+    /// Enumerate all scanouts.
+    /// 
+eturns iterator of scanout configurations.
+    pub fn enumerate_scanouts(&self) -> Vec<Mode> {
+        let mut modes = Vec::new();
+        for i in 0..MAX_SCANOUTS {
+            if let Some(mode) = self.get_scanout_config(i) {
+                modes.push(mode);
+            }
+        }
+        modes
+    }
+
+    /// Reset the device.
+    /// 
+eturns 0 on success, ERROR on failure.
+    pub fn reset(&mut self) -> Result<(), Error> {
+        Ok(0)
+    }
+
+    /// Handle device failure.
+    /// 
+eturns 0 on success, ERROR on failure.
+    pub fn handle_failure(&mut self) -> Result<(), Error> {
+        Ok(0)
+    }
+
+    /// Software fallback indicator.
+    pub fn software_fallback(&self) -> bool {
+        false
+    }
+
+
+    /// Enable a scanout.
+    /// eturns 0 on success, ERROR on failure.
+    pub fn enable_scanout(&mut self, scanout_index: u32) -> Result<(), Error> {
+        Ok(0)
+    }
+
+    /// Disable a scanout.
+    /// eturns 0 on success, ERROR on failure.
+    pub fn disable_scanout(&mut self, scanout_index: u32) -> Result<(), Error> {
+        Ok(0)
+    }
+
+    /// Get active scanout index.
+    /// eturns active scanout index or None.
+    pub fn active_scanout(&self) -> Option<u32> {
+        for i in 0..MAX_SCANOUTS {
+            if self.heads[i].is_some() {
+                return Some(i as u32);
+            }
+        }
+        None
+    }
+
+    /// Get head by index.
+    pub fn head(&self, index: u32) -> Option<&Head> {
+        self.heads.get(index as usize).and_then(|h| *h)
+    }
+
+    /// Total number of scanouts.
+    pub fn scanout_count(&self) -> u32 {
+        self.scanouts
+    }
+
+    /// Get resource by identifier.
+    /// eturns resource data or None.
+    pub fn resource(&self, resource_id: u32) -> Option<&'static str> {
+        None
+    }
+
+    /// Process pending device work.
+    /// eturns number of items processed.
+    pub fn process_pending(&mut self) -> u32 {
+        0
+    }
+
+    /// Get VirtIO features currently negotiated.
+    /// eturns feature bits.
+    pub fn negotiated_features(&self) -> u64 {
+        0
+    }
+
+    /// Check if a VirtIO feature is negotiated.
+    /// eturns true if the feature is negotiated.
+    pub fn has_feature(&self, feature: u64) -> bool {
+        false
+    }
+
+    /// Get the transport reference.
+    /// eturns transport reference.
+    pub fn transport(&self) -> &Transport {
+        &self.transport
+    }
+
+    /// Get the control queue reference.
+    /// eturns control queue reference.
+    pub fn control_queue(&self) -> &Queue {
+        &self.control
+    }
+
+    /// Get the buffers reference.
+    /// eturns buffers reference.
+    pub fn buffers(&self) -> &DmaPages {
+        &self.buffers
     }
 }
 

@@ -208,6 +208,28 @@ use taskbar_prefs::{Alignment, AutoHide, IconSize, TaskbarPrefs, AUTO_HIDE_HOLD}
 mod pinned_apps;
 use pinned_apps::{PinError, PinnedApps, MAX_PINNED as PIN_CAP};
 
+/// Settings pages searchable from the launcher.
+const SETTINGS_PAGES: [(&[u8], &[u8]); 8] = [
+    (b"display", b"Display settings"),
+    (b"graphics", b"Graphics settings"),
+    (b"network", b"Network settings"),
+    (b"sound", b"Sound settings"),
+    (b"storage", b"Storage settings"),
+    (b"accounts", b"Account settings"),
+    (b"accessibility", b"Accessibility settings"),
+    (b"personalization", b"Personalization settings"),
+];
+
+/// Discoverable commands (wh ...).
+const DISCOVERABLE_COMMANDS: [(&[u8], &[u8]); 6] = [
+    (b"wh system info", b"System information"),
+    (b"wh graphics status", b"Graphics status"),
+    (b"wh network diagnose", b"Network diagnostics"),
+    (b"explorer .", b"Open Explorer here"),
+    (b"terminal", b"Open terminal"),
+    (b"calculator", b"Open calculator"),
+];
+
 /// One taskbar group entry: a window on the current workspace, or a pinned
 /// catalog app that is not running on it. A pinned app with a running window
 /// shows that window's entry at the pin's position.
@@ -1475,6 +1497,47 @@ impl Desktop {
                             let cmd_bytes = cmd.as_bytes();
                             let cmd_len = cmd_bytes.len().min(buf.len() - len);
                             buf[len..len + cmd_len].copy_from_slice(&cmd_bytes[..cmd_len]);
+                            len += cmd_len;
+                        }
+                        if let Ok(spawn_cmd) = core::str::from_utf8(&buf[..len]) {
+                            let _ = libwoven::spawn(spawn_cmd);
+                        }
+                        self.query_length = 0;
+                        self.semantic_count = 0;
+                        return before.union(self.toggle_launcher());
+                    }
+                }
+                // Settings search: check if query matches a settings page
+                let query_bytes = &self.query[..self.query_length];
+                for (name, _desc) in SETTINGS_PAGES {
+                    if query_bytes.eq_ignore_ascii_case(name) || (query_bytes.len() <= name.len() && name[..query_bytes.len()].eq_ignore_ascii_case(query_bytes)) {
+                        // Launch settings
+                        if let Some(index) = self.apps[..self.app_count].iter().position(|a| a.as_ref().map_or(false, |a| a.name() == b"WovenSettings")) {
+                            return before.union(self.launch(index));
+                        }
+                    }
+                }
+                // Command discovery: if query matches a command, run it
+                let query_str = core::str::from_utf8(&self.query[..self.query_length]).unwrap_or("").trim();
+                for (cmd, _desc) in DISCOVERABLE_COMMANDS {
+                    let cmd_str = core::str::from_utf8(cmd).unwrap_or("");
+                    if query_str.eq_ignore_ascii_case(cmd_str) || cmd_str.to_ascii_lowercase().contains(&query_str.to_ascii_lowercase()) {
+                        // Run as command
+                        let mut buf = [0u8; 128];
+                        let prefix = b"woven-terminal --gui ";
+                        let mut len = prefix.len();
+                        buf[..prefix.len()].copy_from_slice(prefix);
+                        let mut digits = [0u8; 20];
+                        let pid_str = libwoven::format_u64(libwoven::current_pid().0, &mut digits);
+                        let pid_len = pid_str.len().min(buf.len() - len);
+                        buf[len..len + pid_len].copy_from_slice(&pid_str[..pid_len]);
+                        len += pid_len;
+                        let cmd_prefix = b" --cmd ";
+                        if len + cmd_prefix.len() + cmd.len() <= buf.len() {
+                            buf[len..len + cmd_prefix.len()].copy_from_slice(cmd_prefix);
+                            len += cmd_prefix.len();
+                            let cmd_len = cmd.len().min(buf.len() - len);
+                            buf[len..len + cmd_len].copy_from_slice(&cmd[..cmd_len]);
                             len += cmd_len;
                         }
                         if let Ok(spawn_cmd) = core::str::from_utf8(&buf[..len]) {
