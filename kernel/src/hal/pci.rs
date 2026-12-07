@@ -3028,7 +3028,7 @@ pub fn enumerate_graphics_devices() -> ([GraphicsDeviceInfo; 64], usize) {
     let published = crate::hal::pci::PUBLISHED.lock();
     let inventory = &published.inventory;
     let mut count: usize = 0;
-    let mut devices: [GraphicsDeviceInfo; 64] = [const GraphicsDeviceInfo {
+    let mut devices: [GraphicsDeviceInfo; 64] = [GraphicsDeviceInfo {
         device_type: GraphicsDeviceType::Other,
         vendor_id: 0,
         device_id: 0,
@@ -3054,7 +3054,7 @@ pub fn enumerate_graphics_devices() -> ([GraphicsDeviceInfo; 64], usize) {
                 code if code == ((PCI_CLASS_DISPLAY as u32) << 8) | PCI_CLASS_VGA as u32 => {
                     GraphicsDeviceType::VGA
                 }
-                code if base_class == PCI_CLASS_DISPLAY as u32 => {
+                _code if base_class == PCI_CLASS_DISPLAY as u32 => {
                     GraphicsDeviceType::Other
                 }
                 _ => GraphicsDeviceType::Other,
@@ -3133,7 +3133,7 @@ pub fn get_vram_recommendation(info: &GraphicsDeviceInfo) -> u32 {
 /// \returns string with graphics device information
 pub fn print_graphics_device_summary() -> &'static str {
     let devices = enumerate_graphics_devices();
-    if .0.is_empty() {
+    if let ([_, 0]) = devices {
         return "No graphics devices detected";
     }
     "Graphics device summary printed"

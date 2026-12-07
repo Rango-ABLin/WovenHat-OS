@@ -221,13 +221,14 @@ const SETTINGS_PAGES: [(&[u8], &[u8]); 8] = [
 ];
 
 /// Discoverable commands (wh ...).
-const DISCOVERABLE_COMMANDS: [(&[u8], &[u8]); 6] = [
+const DISCOVERABLE_COMMANDS: [(&[u8], &[u8]); 7] = [
     (b"wh system info", b"System information"),
     (b"wh graphics status", b"Graphics status"),
     (b"wh network diagnose", b"Network diagnostics"),
     (b"explorer .", b"Open Explorer here"),
     (b"terminal", b"Open terminal"),
     (b"calculator", b"Open calculator"),
+    (b">files ", b"Search files"),
 ];
 
 /// One taskbar group entry: a window on the current workspace, or a pinned
