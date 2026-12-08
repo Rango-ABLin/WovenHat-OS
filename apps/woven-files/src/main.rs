@@ -271,6 +271,51 @@ impl Tab {
                     let _ = libwoven::write_file_all(f, p.as_bytes());
                     let _ = libwoven::close(f);
                 }
+                // Also append to recent files list (bounded, dedup)
+                {
+                    // Read existing
+                    let mut existing = [0u8; 2048];
+                    let mut existing_len = 0usize;
+                    if let Ok(f) = libwoven::open("/tmp/.wovenhat_recent_files") {
+                        if let Ok(n) = libwoven::read_all(f, &mut existing) {
+                            existing_len = n.min(2048);
+                        }
+                        let _ = libwoven::close(f);
+                    }
+                    // Check if path already in list
+                    let path_bytes = p.as_bytes();
+                    let mut already = false;
+                    let existing_str = core::str::from_utf8(&existing[..existing_len]).unwrap_or("");
+                    for line in existing_str.lines() {
+                        if line == p { already = true; break; }
+                    }
+                    if !already {
+                        // Prepend new path
+                        let mut new_buf = [0u8; 2048];
+                        let mut new_len = 0;
+                        // Write new path
+                        let plen = path_bytes.len().min(new_buf.len());
+                        new_buf[..plen].copy_from_slice(&path_bytes[..plen]);
+                        new_len += plen;
+                        if new_len < new_buf.len() { new_buf[new_len] = b'\n'; new_len += 1; }
+                        // Append existing lines (up to 7 more)
+                        let mut line_count = 1usize;
+                        for line in existing_str.lines() {
+                            if line_count >= 8 { break; }
+                            if line.is_empty() { continue; }
+                            let l = line.len().min(new_buf.len() - new_len);
+                            if l == 0 { break; }
+                            new_buf[new_len..new_len + l].copy_from_slice(&line.as_bytes()[..l]);
+                            new_len += l;
+                            if new_len < new_buf.len() { new_buf[new_len] = b'\n'; new_len += 1; }
+                            line_count += 1;
+                        }
+                        if let Ok(f) = libwoven::open_access("/tmp/.wovenhat_recent_files", 2 | 4) {
+                            let _ = libwoven::write_file_all(f, &new_buf[..new_len]);
+                            let _ = libwoven::close(f);
+                        }
+                    }
+                }
             } else { self.preview_len = 0; self.thumb_valid = false; }
         }
     }
