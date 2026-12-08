@@ -16738,3 +16738,17 @@ the same CPU counts. Evidence is in D:/WovenHat-OS-output/g2-p14-repair-20261208
 Replacement admission and BAR remapping, guest-observed PCIe removal and
 reinsertion, native GPU hotplug, IOMMU enforcement, interrupt-driven GPU
 completion, and host-side VirGL capture remain open.
+
+### P1.4 attached-GPU removal regression
+
+Removed the uncommitted retirement draft that attempted to free DMA after
+unconfirmed removal. The compositor checks the attached function before
+looking for a reattachment candidate and uses the existing acknowledged-reset
+path for retirement. The two-GPU recovery fixture hides only the attached
+function and checks that a visible spare cannot mask removal.
+
+The default build, workspace tests, host Clippy and affected kernel feature
+Clippy passed. On 1, 2 and 4 CPUs, the two-GPU fixture verified DMA retention
+on simulated removal, software fallback, and successful reattachment.
+Single-output and dual-output desktop capture also passed on all three CPU
+counts. Evidence is in D:/WovenHat-OS-output/g2-p14-dual-gpu-20261208.

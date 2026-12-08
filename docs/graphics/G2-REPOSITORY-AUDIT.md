@@ -202,3 +202,7 @@ the removal path. The repair restores attached-function checks and verifies
 that the enumerated BARs still match live configuration before probing or
 resetting the GPU. Simulated removal verifies fallback and DMA retention.
 Real PCIe replacement admission requires a separate gate.
+
+The next regression fixture keeps a spare GPU visible while simulating loss
+of the attached function. Retirement goes through the driver's acknowledged
+reset path, which retains published DMA when the attached device is absent.

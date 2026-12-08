@@ -5815,3 +5815,8 @@ is present. Probe and teardown compare the live BARs to the enumerated BARs
 before using the cached mappings. Changed BARs require fresh PCI discovery
 and admission. An attachment whose reset cannot be confirmed keeps its DMA
 pages reserved.
+
+The recovery fixture includes a second VirtIO GPU. Its test-only absence
+injection hides just the attached PCI function and keeps the other visible.
+This exercises attached-function removal, DMA retention and software fallback
+when the PCI inventory still contains a usable GPU.

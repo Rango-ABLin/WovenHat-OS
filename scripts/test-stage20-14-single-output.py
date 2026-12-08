@@ -110,6 +110,8 @@ def main():
                "-drive", f"if=none,id=boot,format=raw,readonly=on,file={build.stdout.strip()}",
                "-device", "virtio-blk-pci,drive=boot,bootindex=1", "-vga", "std",
                "-device", "virtio-gpu-pci,id=gpu0,max_outputs=1"]
+    if args.recovery:
+        command += ["-device", "virtio-gpu-pci,id=gpu-spare,max_outputs=1"]
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     errors = []
     captured = False

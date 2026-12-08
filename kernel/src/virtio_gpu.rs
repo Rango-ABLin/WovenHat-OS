@@ -9,14 +9,17 @@
 use crate::virtio_pci::{DmaPages, Error as TransportError, Queue, Transport};
 
 #[cfg(feature = "stage20-14-recovery-test")]
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(feature = "stage20-14-recovery-test")]
-static SIMULATE_ABSENT_DEVICE: AtomicBool = AtomicBool::new(false);
+static SIMULATE_ABSENT_DEVICE: AtomicU64 = AtomicU64::new(u64::MAX);
 
 #[cfg(feature = "stage20-14-recovery-test")]
-pub(crate) fn simulate_absent_device(absent: bool) {
-    SIMULATE_ABSENT_DEVICE.store(absent, Ordering::Release);
+fn pci_function_key(device: crate::hal::pci::Device) -> u64 {
+    u64::from(device.segment) << 24
+        | u64::from(device.bus) << 16
+        | u64::from(device.device) << 8
+        | u64::from(device.function)
 }
 
 const VENDOR_VIRTIO: u16 = 0x1af4;
@@ -316,6 +319,16 @@ pub struct Gpu {
 const RESPONSE_OFFSET: usize = 2 * PAGE_SIZE;
 
 impl Gpu {
+    #[cfg(feature = "stage20-14-recovery-test")]
+    pub(crate) fn simulate_absence(&self) {
+        SIMULATE_ABSENT_DEVICE.store(pci_function_key(self.pci_device), Ordering::Release);
+    }
+
+    #[cfg(feature = "stage20-14-recovery-test")]
+    pub(crate) fn clear_simulated_absence() {
+        SIMULATE_ABSENT_DEVICE.store(u64::MAX, Ordering::Release);
+    }
+
     /// Find the first virtio-gpu and bring it up.
     pub fn probe() -> Result<Self, Error> {
         let device = Self::discover()
@@ -386,7 +399,7 @@ impl Gpu {
 
     fn pci_present(device: crate::hal::pci::Device) -> bool {
         #[cfg(feature = "stage20-14-recovery-test")]
-        if SIMULATE_ABSENT_DEVICE.load(Ordering::Acquire) {
+        if SIMULATE_ABSENT_DEVICE.load(Ordering::Acquire) == pci_function_key(device) {
             return false;
         }
         let identity = crate::hal::pci::read_config_dword(device.bus, device.device, device.function, 0);

@@ -12794,3 +12794,11 @@ Codex checked G2 at 787dc3b8. P1.4 hotplug draft blocks recovery-feature compila
 Codex reserved the graphics QEMU lane to repair the P1.4 build regression and verify attached-device recovery.
 
 Codex restored attached-device recovery and added live BAR checks. Build, workspace tests, Clippy, and QEMU recovery, single-output, dual-output desktop and VirGL readback passed on 1/2/4 CPUs. Evidence is in D:/WovenHat-OS-output/g2-p14-repair-20261208. Graphics QEMU lane released.
+
+Codex checked G2 at 980c90d1 against archived acceptance and reviewed PCI rescan integration. No QEMU run or product source change.
+
+Codex reviewed the uncommitted P1.4 draft at 980c90d1. Recovery-feature Clippy reports six compile errors. The draft clears BAR state before testing it and attempts DMA release on unconfirmed removal. No QEMU lane reserved or product source edited. Evidence: D:/WovenHat-OS-output/g2-check-p14-draft-20261208.
+
+Codex reserved the graphics QEMU lane for the P1.4 draft repair and attached-GPU removal regression test.
+
+Codex repaired P1.4 retirement and verified removal of the attached function with a second GPU present. Build, workspace tests, Clippy, and QEMU recovery and scanout on 1/2/4 CPUs passed. Evidence is in D:/WovenHat-OS-output/g2-p14-dual-gpu-20261208. Graphics QEMU lane released.

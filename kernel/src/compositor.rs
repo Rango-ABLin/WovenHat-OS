@@ -970,26 +970,22 @@ pub fn poll_gpu_hotplug() -> bool {
         return false;
     }
 
-    let present = crate::virtio_gpu::Gpu::device_present();
     let mut guard = STATE.lock();
     let Some(state) = guard.as_mut() else {
         return false;
     };
-    if !state
-        .gpu
-        .as_ref()
-        .map_or(present, |outputs| outputs.gpu.is_present())
-    {
-        if state.gpu.is_some() {
-            detach_gpu(state);
-            state.gpu_recovery_attempted = true;
-            state.damage.add(state.surface.bounds());
-            state.gpu_readd_pending = true;
-            return true;
+    if let Some(outputs) = state.gpu.as_ref() {
+        if outputs.gpu.is_present() {
+            return false;
         }
-        return false;
+        // Only the attached function determines whether its DMA must be retired.
+        detach_gpu(state);
+        state.gpu_recovery_attempted = true;
+        state.damage.add(state.surface.bounds());
+        state.gpu_readd_pending = true;
+        return true;
     }
-    if state.gpu.is_some() || !state.gpu_readd_pending {
+    if !state.gpu_readd_pending || !crate::virtio_gpu::Gpu::device_present() {
         return false;
     }
     // Consume the budget under the state lock before probing. Presence
@@ -1064,18 +1060,26 @@ fn simulated_gpu_removal_self_test() -> bool {
     let frames_before = crate::memory::stats().allocated_frames;
     // Keep the emulated PCI function alive so absence cannot imply that DMA
     // stopped. The normal removal path must leave its frames reserved.
-    crate::virtio_gpu::simulate_absent_device(true);
+    {
+        let guard = STATE.lock();
+        let Some(outputs) = guard.as_ref().and_then(|state| state.gpu.as_ref()) else {
+            return false;
+        };
+        outputs.gpu.simulate_absence();
+    }
+    let spare_present = crate::virtio_gpu::Gpu::device_present();
     LAST_GPU_HOTPLUG_CHECK.store(0, Ordering::Release);
     let detached = poll_gpu_hotplug();
     let retained = crate::memory::stats().allocated_frames == frames_before;
     let fallback = present().is_ok_and(|pixels| pixels > 0);
     let removed = frame_telemetry();
-    crate::virtio_gpu::simulate_absent_device(false);
+    crate::virtio_gpu::Gpu::clear_simulated_absence();
 
     LAST_GPU_HOTPLUG_CHECK.store(0, Ordering::Release);
     let attached = poll_gpu_hotplug();
     let readded = frame_telemetry();
-    let passed = detached
+    let passed = spare_present
+        && detached
         && retained
         && fallback
         && removed.presentation_path == 0
@@ -1089,7 +1093,7 @@ fn simulated_gpu_removal_self_test() -> bool {
                 && frame.capabilities & FRAME_CAPABILITY_PHYSICAL_PRESENT == 0
         });
     crate::serial::write_line(format_args!(
-        "[S20.14R] simulated removal: detached={detached} DMA_retained={retained} fallback={fallback} reattached={attached} pass={passed}"
+        "[S20.14R] simulated removal: spare_present={spare_present} detached={detached} DMA_retained={retained} fallback={fallback} reattached={attached} pass={passed}"
     ));
     deactivate_display();
     let before_reset = crate::memory::stats().allocated_frames;

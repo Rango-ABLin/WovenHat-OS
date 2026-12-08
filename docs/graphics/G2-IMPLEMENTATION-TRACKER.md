@@ -9,7 +9,7 @@
 ### P1.4 Native GPU Hotplug and Recovery
 - **Status**: In Progress
 - **Implemented**: Poll the attached PCI function, check live BARs before using a cached mapping for probe or reset, and preserve DMA when reset cannot be confirmed.
-- **Coverage**: The recovery feature includes fault injection, simulated removal, fallback, and reattachment.
+- **Coverage**: The recovery feature includes fault injection and simulated removal with a second GPU still present. It checks fallback, DMA retention and reattachment.
 - **Open**: Rescan and admission for a replacement function, safe remapping after BAR relocation, QEMU PCIe remove/add events, and physical GPU hotplug qualification.
 
 
