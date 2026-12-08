@@ -12806,3 +12806,27 @@ Codex repaired P1.4 retirement and verified removal of the attached function wit
 Codex working on same-slot VirtIO GPU reinsertion and changed BAR admission. Reserving the graphics QEMU lane.
 
 Codex implemented same-slot readmission for preassigned BARs on a dedicated routed bus. QEMU power-cycle recovery, invalid BAR rejection, changed-BAR pixels, prior recovery and scanout passed on 1/2/4 CPUs. Stock QEMU rejected GPU `device_del`. Evidence is in D:/WovenHat-OS-output/g2-pcie-reinsert-20261208. Graphics QEMU lane released.
+
+Codex building and launching the interactive desktop image from c46a989b. Build evidence: D:/WovenHat-OS-output/desktop-c46a989b-20261208-114808.
+
+Codex built the interactive desktop from c46a989b with local oversized package boot and executable-read fixes. WHPX VirtIO desktop booted and remained running. Image and capture: D:/WovenHat-OS-output/desktop-c46a989b-20261208-114808/final.
+
+Codex checked G2 at c46a989b against the saved BAR and desktop evidence. No new GPU qualification or QEMU test run during this review.
+
+Codex working on independent host-side VirGL capture for G2. Reserving the graphics QEMU lane.
+
+Codex verified automatic BAR assignment, preassigned BAR rejection and readmission, and independent SDL/X11 VirGL capture on 1/2/4 CPUs. Native GPU hotplug, independent device remove/add, IOMMU enforcement, and interrupt-driven completion remain open. Evidence is in D:/WovenHat-OS-output/g2-host-capture-20261208. Graphics QEMU lane released.
+
+Codex reviewing GPU queue completion, DMA isolation and independent PCIe hotplug for G2. No QEMU lane reserved yet.
+
+Codex reserving the graphics QEMU lane for the VirtIO queue recovery matrix.
+
+Codex verified VirtIO queue ownership hardening with recovery and automatic BAR readmission on 1/2/4 CPUs. Default build, strict Clippy and workspace tests passed. Evidence is in D:/WovenHat-OS-output/g2-queue-ownership-20261208-121435. Graphics QEMU lane released.
+
+Codex implementing G2 GPU interrupt completion. Reserving graphics QEMU lane for qualification.
+
+Codex verified schedulable VirtIO control-queue MSI-X completion and pixel output, GPU recovery and automatic BAR readmission on 1/2/4 CPUs. Desktop presentation still uses polling. Evidence is in D:/WovenHat-OS-output/g2-msix-20261208. Graphics QEMU lane released.
+
+Codex implementing desktop GPU presentation outside the compositor lock. Reserving graphics QEMU lane.
+
+Codex completed QEMU qualification of desktop IRQ presentation. MSI-X desktop frames, both heads, recovery, and both BAR relocation paths passed on 1/2/4 CPUs. Build, Clippy and workspace tests passed. Evidence is in D:/WovenHat-OS-output/g2-desktop-irq-20261208. Graphics QEMU lane released.

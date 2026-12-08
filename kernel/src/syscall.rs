@@ -1680,6 +1680,23 @@ fn prepare_signal_delivery(frame: *const UserForkFrame) {
     frame.rdi = sig;
 }
 
+/// Read one complete executable through a single VFS description. Embedded
+/// packages can occupy the large read-only asset storage.
+fn read_executable(path: &str) -> Option<alloc::vec::Vec<u8>> {
+    let file = crate::vfs::open(path).ok()?;
+    let image = (|| {
+        let length = crate::vfs::file_size(file).ok()?;
+        if length == 0 || length > crate::config::LARGE_ASSET_CAPACITY {
+            return None;
+        }
+        let mut image = crate::heap::try_filled(0_u8, length)?;
+        let read = crate::vfs::read_at(file, 0, &mut image).ok()?;
+        (read == length).then_some(image)
+    })();
+    let _ = crate::vfs::close_open_file(file);
+    image
+}
+
 fn sys_exec(user_path: u64, length: u64) -> u64 {
     let actor = crate::task::current_process_id();
     if !crate::task::current_has(crate::capability::Capability::FileRead)
@@ -1701,16 +1718,7 @@ fn sys_exec(user_path: u64, length: u64) -> u64 {
     let Ok(path) = core::str::from_utf8(&path[..length]) else {
         return SYSCALL_ERROR;
     };
-    let Some(mut image) = crate::heap::try_filled(0_u8, crate::vfs::NODE_CAPACITY) else {
-        crate::audit::record(
-            actor,
-            crate::audit::Action::ProcessExec,
-            length as u64,
-            false,
-        );
-        return SYSCALL_ERROR;
-    };
-    let Ok(image_length) = crate::vfs::read_all(path, &mut image) else {
+    let Some(image) = read_executable(path) else {
         crate::audit::record(
             actor,
             crate::audit::Action::ProcessExec,
@@ -1720,7 +1728,7 @@ fn sys_exec(user_path: u64, length: u64) -> u64 {
         return SYSCALL_ERROR;
     };
     let Some(program) =
-        crate::userspace::load_elf_with_argv_verified(&image[..image_length], &[path])
+        crate::userspace::load_elf_with_argv_verified(&image, &[path])
     else {
         crate::audit::record(
             actor,
@@ -1845,16 +1853,7 @@ fn sys_exec_command(user_line: u64, length: u64) -> u64 {
         argv[index] = argument;
     }
 
-    let Some(mut image) = crate::heap::try_filled(0_u8, crate::vfs::NODE_CAPACITY) else {
-        crate::audit::record(
-            actor,
-            crate::audit::Action::ProcessExec,
-            length as u64,
-            false,
-        );
-        return SYSCALL_ERROR;
-    };
-    let Ok(image_length) = crate::vfs::read_all(resolved.as_str(), &mut image) else {
+    let Some(image) = read_executable(resolved.as_str()) else {
         crate::audit::record(
             actor,
             crate::audit::Action::ProcessExec,
@@ -1864,7 +1863,7 @@ fn sys_exec_command(user_line: u64, length: u64) -> u64 {
         return SYSCALL_ERROR;
     };
     let Some(program) =
-        crate::userspace::load_elf_with_argv_verified(&image[..image_length], &argv[..argc])
+        crate::userspace::load_elf_with_argv_verified(&image, &argv[..argc])
     else {
         crate::audit::record(
             actor,
@@ -1976,16 +1975,7 @@ fn sys_spawn_command(user_line: u64, length: u64) -> u64 {
         };
         argv[index] = argument;
     }
-    let Some(mut image) = crate::heap::try_filled(0_u8, crate::vfs::NODE_CAPACITY) else {
-        crate::audit::record(
-            actor,
-            crate::audit::Action::ProcessExec,
-            length as u64,
-            false,
-        );
-        return SYSCALL_ERROR;
-    };
-    let Ok(image_length) = crate::vfs::read_all(resolved.as_str(), &mut image) else {
+    let Some(image) = read_executable(resolved.as_str()) else {
         crate::audit::record(
             actor,
             crate::audit::Action::ProcessExec,
@@ -1995,7 +1985,7 @@ fn sys_spawn_command(user_line: u64, length: u64) -> u64 {
         return SYSCALL_ERROR;
     };
     let Some(program) =
-        crate::userspace::load_elf_with_argv_verified(&image[..image_length], &argv[..argc])
+        crate::userspace::load_elf_with_argv_verified(&image, &argv[..argc])
     else {
         crate::audit::record(
             actor,

@@ -8812,7 +8812,12 @@ fn install_production_system_apps() -> bool {
     };
     let mut installed = 0usize;
     for app in apps {
-        if let Err(error) = vfs::create_read_only(app.binary_path, app.image) {
+        let result = if app.image.len() > vfs::NODE_CAPACITY {
+            vfs::create_read_only_large(app.binary_path, app.image)
+        } else {
+            vfs::create_read_only(app.binary_path, app.image)
+        };
+        if let Err(error) = result {
             serial::write_line(format_args!(
                 "[APPS] binary {} failed; code={} size={}",
                 app.name,
