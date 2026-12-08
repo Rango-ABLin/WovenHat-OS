@@ -16873,3 +16873,16 @@ D:/WovenHat-OS-output/g2-dmar-20261208-125601.
 
 Translation remains unconfigured. G2.3 is open for requester resolution,
 DMA page tables, hardware enforcement, invalidation, and fault evidence.
+
+### G2.3 VT-d PCI requester routing
+
+The kernel resolves the discovered VirtIO GPU to an explicit or segment-wide
+Intel remapping unit using the published PCI ancestry. It checks reserved
+ranges separately and rejects ambiguous units. On 1, 2 and 4 CPUs, the
+Intel-IOMMU fixture resolved GPU 0000:00:04.0 to unit 0xfed90000 and both
+scanout pixel checks passed. The default build, strict host and kernel
+Clippy, and workspace tests passed. Evidence is in
+D:/WovenHat-OS-output/g2-dmar-routing-20261208-133913.
+
+The routing result is diagnostic. G2.3 remains open until hardware enforces
+the GPU's DMA mappings and the gate verifies a rejected out-of-domain DMA.

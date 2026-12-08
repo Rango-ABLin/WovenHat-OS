@@ -294,10 +294,14 @@ def main():
                 process.kill()
                 process.wait()
     log = serial.read_text(errors='replace') if serial.exists() else ''
-    if args.intel_iommu and (
-        '[IOMMU] ACPI DMAR discovered' not in log or '[IOMMU] DRHD segment=' not in log
-    ):
-        errors.append('guest did not discover the Intel VT-d unit')
+    if args.intel_iommu:
+        for marker in ('[IOMMU] ACPI DMAR discovered',
+                       '[IOMMU] DRHD segment=', '[IOMMU] GPU requester '):
+            if marker not in log:
+                errors.append(f'missing VT-d routing marker {marker!r}')
+        if not any(line.startswith('[IOMMU] GPU requester ') and ' unit=0x' in line
+                   for line in log.splitlines()):
+            errors.append('guest did not resolve the GPU requester to a VT-d unit')
     if process.returncode != 33:
         errors.append(f'exit code {process.returncode}, expected 33')
     if PASS_MARKER not in log:

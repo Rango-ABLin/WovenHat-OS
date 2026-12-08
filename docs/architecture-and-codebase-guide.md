@@ -5894,3 +5894,13 @@ G2 DMA enforcement still needs requester-to-unit resolution, permissioned
 I/O page tables, root/context programming with invalidation and verified
 teardown, and integration with GPU queue and backing allocation. AMD IVRS
 discovery and enforcement are also outside this increment.
+
+### VT-d requester routing
+
+The kernel matches a requester from the published PCI topology to explicit
+DMAR endpoint and bridge scopes before using a segment-wide unit. It
+rejects malformed scope records, ambiguous explicit ownership and
+incomplete requester paths. Reserved-memory scopes are matched separately
+and returned as firmware constraints. The resulting route provides
+discovery information. It carries no DMA mapping authority and does not
+enable translation.

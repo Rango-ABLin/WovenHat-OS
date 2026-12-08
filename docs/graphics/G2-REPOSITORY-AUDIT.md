@@ -274,3 +274,14 @@ a truncated record and a PCI device-path hop outside the valid slot range.
 The Stage 20.14 QEMU run supplies an Intel IOMMU device. Boot diagnostics
 record its DRHD base and scopes. GPU scanout continues to use the existing
 DMA path while translation is unconfigured.
+
+### VT-d requester routing checks
+
+The ACPI boot self-test covers a bridged requester with an exact
+reservation, a segment-wide fallback without reserved memory, overlapping
+explicit units, and invalid scope length. Stage 20.14's Intel IOMMU
+fixture additionally requires a successful GPU-requester-to-unit mapping,
+alongside the existing virtual scanout checks.
+
+The requester matcher uses the endpoint, PCI bridge and segment-wide
+scope definitions in the [EDK II ACPI DMAR header](https://github.com/tianocore/edk2/blob/master/MdePkg/Include/IndustryStandard/DmaRemappingReportingTable.h).

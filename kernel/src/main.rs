@@ -619,6 +619,36 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
                         range.scopes.table_address, range.scopes.offset, range.scopes.length,
                     ));
                 }
+                if let Some(offset) = physical_memory_offset {
+                    for device in (0..hardware.pci.recorded as usize)
+                        .filter_map(hal::pci::device)
+                        .filter(|device| device.vendor_id == 0x1af4 && device.device_id == 0x1050)
+                    {
+                        let requester = hal::pci::Address {
+                            segment: device.segment,
+                            bus: device.bus,
+                            device: device.device,
+                            function: device.function,
+                        };
+                        match hal::acpi::dmar_route(&dmar, requester, offset, &boot_info.memory_regions) {
+                            Ok(route) => {
+                                serial::write_line(format_args!(
+                                    "[IOMMU] GPU requester {:04x}:{:02x}:{:02x}.{} unit={:#x} reserved={} translation=unconfigured",
+                                    requester.segment, requester.bus, requester.device, requester.function,
+                                    route.unit_base, route.reserved_count,
+                                ));
+                                for (base, limit) in route.reserved.iter().flatten() {
+                                    serial::write_line(format_args!(
+                                        "[IOMMU] GPU reserved DMA base={:#x} limit={:#x}", base, limit,
+                                    ));
+                                }
+                            }
+                            Err(error) => serial::write_line(format_args!(
+                                "[IOMMU] GPU requester unresolved: {:?}", error,
+                            )),
+                        }
+                    }
+                }
             } else if summary.dmar_invalid {
                 serial::write_line(format_args!("[IOMMU] ACPI DMAR rejected translation=unconfigured"));
             }

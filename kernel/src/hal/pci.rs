@@ -1174,6 +1174,43 @@ pub fn rescan_added(
     Ok(count)
 }
 
+/// Copy a root-to-requester ancestry from one PCI topology generation.
+pub(crate) fn requester_path(
+    address: Address,
+    path: &mut [topology::FunctionAddress; topology::MAX_FUNCTIONS],
+) -> Option<usize> {
+    let published = PUBLISHED.lock();
+    if published.inventory.summary.truncated {
+        return None;
+    }
+    let address = topology::FunctionAddress {
+        segment: address.segment,
+        bus: address.bus,
+        device: address.device,
+        function: address.function,
+    };
+    let mut node = (0..topology::MAX_FUNCTIONS)
+        .filter_map(|slot| published.topology.handle_at(slot))
+        .filter_map(|handle| published.topology.snapshot(handle).ok())
+        .find(|node| node.address == address)?;
+    let mut count = 0;
+    loop {
+        *path.get_mut(count)? = node.address;
+        count += 1;
+        let Some(parent) = node.parent else { break; };
+        let next = published.topology.snapshot(parent).ok()?;
+        let bridge = next.bridge?;
+        if next.address.segment != address.segment || bridge.primary != next.address.bus
+            || bridge.secondary != node.address.bus || bridge.secondary == bridge.primary
+        {
+            return None;
+        }
+        node = next;
+    }
+    path[..count].reverse();
+    Some(count)
+}
+
 #[cfg_attr(
     not(any(not(feature = "qemu-test"), feature = "stage13-12-test")),
     expect(dead_code)

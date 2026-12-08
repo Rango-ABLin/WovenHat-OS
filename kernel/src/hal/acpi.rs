@@ -522,6 +522,121 @@ pub fn discover(
     Ok(summary)
 }
 
+/// Read-only firmware routing for a PCI requester. This does not represent
+/// a lease, an active domain or permission to map the reserved addresses.
+#[derive(Clone, Copy)]
+pub struct DmarRoute {
+    pub unit_base: u64,
+    pub reserved_count: usize,
+    pub reserved: [Option<(u64, u64)>; MAX_DMAR_RESERVED],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DmarRouteError {
+    MissingRequester,
+    NoUnit,
+    AmbiguousUnit,
+    InvalidScope,
+}
+
+pub fn dmar_route(
+    dmar: &Dmar,
+    requester: super::pci::Address,
+    physical_offset: u64,
+    regions: &[MemoryRegion],
+) -> Result<DmarRoute, DmarRouteError> {
+    let mut ancestry = [super::pci::topology::FunctionAddress::default(); super::pci::topology::MAX_FUNCTIONS];
+    let depth = super::pci::requester_path(requester, &mut ancestry)
+        .ok_or(DmarRouteError::MissingRequester)?;
+    resolve_dmar_route(dmar, &ancestry[..depth], |address, bytes| {
+        read_physical(physical_offset, address, bytes, regions)
+    })
+}
+
+fn resolve_dmar_route(
+    dmar: &Dmar,
+    ancestry: &[super::pci::topology::FunctionAddress],
+    mut read: impl FnMut(u64, &mut [u8]) -> Result<(), Error>,
+) -> Result<DmarRoute, DmarRouteError> {
+    let segment = ancestry.last().ok_or(DmarRouteError::MissingRequester)?.segment;
+    let mut explicit = None;
+    let mut fallback = None;
+    for unit in dmar.units.iter().flatten().filter(|unit| unit.segment == segment) {
+        if unit.include_all {
+            fallback = Some(unit.register_base);
+        }
+        if dmar_scope_contains(unit.scopes, ancestry, &mut read, false)?
+            && explicit.replace(unit.register_base).is_some()
+        {
+            return Err(DmarRouteError::AmbiguousUnit);
+        }
+    }
+    let mut route = DmarRoute {
+        unit_base: explicit.or(fallback).ok_or(DmarRouteError::NoUnit)?,
+        reserved_count: 0,
+        reserved: [None; MAX_DMAR_RESERVED],
+    };
+    for range in dmar.reserved.iter().flatten().filter(|range| range.segment == segment) {
+        if dmar_scope_contains(range.scopes, ancestry, &mut read, true)? {
+            route.reserved[route.reserved_count] = Some((range.base, range.inclusive_limit));
+            route.reserved_count += 1;
+        }
+    }
+    Ok(route)
+}
+
+fn dmar_scope_contains(
+    scopes: DmarScopes,
+    ancestry: &[super::pci::topology::FunctionAddress],
+    read: &mut impl FnMut(u64, &mut [u8]) -> Result<(), Error>,
+    reserved: bool,
+) -> Result<bool, DmarRouteError> {
+    const HEADER_SIZE: usize = 6;
+    let mut address = scopes.table_address.checked_add(scopes.offset as u64)
+        .ok_or(DmarRouteError::InvalidScope)?;
+    let mut remaining = scopes.length;
+    let mut matched = false;
+    while remaining != 0 {
+        let mut header = [0; HEADER_SIZE];
+        if remaining < HEADER_SIZE {
+            return Err(DmarRouteError::InvalidScope);
+        }
+        read(address, &mut header).map_err(|_| DmarRouteError::InvalidScope)?;
+        let size = usize::from(header[1]);
+        if size < HEADER_SIZE + 2 || size > remaining || !(size - HEADER_SIZE).is_multiple_of(2) {
+            return Err(DmarRouteError::InvalidScope);
+        }
+        match header[0] {
+            1 | 2 => {
+                let mut hops = [0; u8::MAX as usize - HEADER_SIZE];
+                let hops = &mut hops[..size - HEADER_SIZE];
+                let first_hop = address.checked_add(HEADER_SIZE as u64)
+                    .ok_or(DmarRouteError::InvalidScope)?;
+                read(first_hop, hops).map_err(|_| DmarRouteError::InvalidScope)?;
+                let (hops, _) = hops.as_chunks::<2>();
+                if hops.iter().any(|hop| hop[0] > 31 || hop[1] > 7) {
+                    return Err(DmarRouteError::InvalidScope);
+                }
+                if let Some(start) = ancestry.iter().position(|node| node.bus == header[5]) {
+                    let path = &ancestry[start..];
+                    let count = hops.len();
+                    // An endpoint scope ends at the requester. A bridge
+                    // scope also covers the complete subordinate hierarchy.
+                    let length_matches = if header[0] == 1 { path.len() == count }
+                        else { path.len() >= count };
+                    matched |= length_matches && path.iter().zip(hops)
+                        .all(|(node, hop)| node.device == hop[0] && node.function == hop[1]);
+                }
+            }
+            3..=5 if !reserved => {}
+            _ => return Err(DmarRouteError::InvalidScope),
+        }
+        address = address.checked_add(size as u64).ok_or(DmarRouteError::InvalidScope)?;
+        remaining -= size;
+    }
+    Ok(matched)
+}
+
 fn dmar_u16(bytes: &[u8], start: usize) -> u16 {
     u16::from_le_bytes([bytes[start], bytes[start + 1]])
 }
@@ -2012,6 +2127,54 @@ fn decode_address_space_resource(bytes: &[u8]) -> Result<Option<PciRootResource>
     }))
 }
 
+fn dmar_route_self_test() -> bool {
+    use super::pci::topology::FunctionAddress;
+
+    let bridge = FunctionAddress { bus: 0, device: 4, ..FunctionAddress::default() };
+    let endpoint = FunctionAddress { bus: 1, device: 2, ..FunctionAddress::default() };
+    let unrelated = FunctionAddress { device: 8, ..FunctionAddress::default() };
+    let mut scopes = [
+        2, 8, 0, 0, 0, 0, 4, 0, // Subtree under the primary bus bridge.
+        1, 10, 0, 0, 0, 0, 4, 0, 2, 0, // Exact endpoint reservation.
+    ];
+    let subtree = DmarScopes { table_address: 0, offset: 0, length: 8 };
+    let exact = DmarScopes { table_address: 0, offset: 8, length: 10 };
+    let mut dmar = Dmar::default();
+    let unit = DmarUnit { segment: 0, include_all: false, register_base: 0xfed9_0000, scopes: subtree };
+    dmar.units[0] = Some(unit);
+    dmar.units[1] = Some(DmarUnit {
+        register_base: 0xfeda_0000, include_all: true,
+        scopes: DmarScopes { length: 0, ..subtree }, ..unit
+    });
+    dmar.reserved[0] = Some(DmarReserved {
+        segment: 0, base: 0x1000, inclusive_limit: 0x1fff, scopes: exact,
+    });
+    let read = |data: &[u8], address: u64, bytes: &mut [u8]| {
+        let start = usize::try_from(address).map_err(|_| Error::OutOfRange)?;
+        let end = start.checked_add(bytes.len()).ok_or(Error::OutOfRange)?;
+        bytes.copy_from_slice(data.get(start..end).ok_or(Error::OutOfRange)?);
+        Ok(())
+    };
+    let resolve = |dmar: &Dmar, path: &[FunctionAddress], data: &[u8]| {
+        resolve_dmar_route(dmar, path, |address, bytes| read(data, address, bytes))
+    };
+    let explicit = resolve(&dmar, &[bridge, endpoint], &scopes).is_ok_and(|route| {
+        route.unit_base == unit.register_base && route.reserved[..route.reserved_count] == [Some((0x1000, 0x1fff))]
+    });
+    let fallback = resolve(&dmar, &[unrelated], &scopes).is_ok_and(|route| {
+        route.unit_base == 0xfeda_0000 && route.reserved_count == 0
+    });
+    dmar.units[2] = Some(DmarUnit { register_base: 0xfedb_0000, ..unit });
+    let ambiguous = matches!(
+        resolve(&dmar, &[bridge, endpoint], &scopes), Err(DmarRouteError::AmbiguousUnit)
+    );
+    dmar.units[2] = None;
+    scopes[1] = 0;
+    explicit && fallback && ambiguous && matches!(
+        resolve(&dmar, &[bridge, endpoint], &scopes), Err(DmarRouteError::InvalidScope)
+    )
+}
+
 fn dmar_self_test() -> bool {
     let mut bytes = [0u8; DMAR_HEADER_LENGTH + 24 + 32];
     bytes[SDT_HEADER_LENGTH] = 47;
@@ -2042,7 +2205,7 @@ fn dmar_self_test() -> bool {
 }
 
 pub fn self_test() -> bool {
-    if !dmar_self_test() {
+    if !dmar_self_test() || !dmar_route_self_test() {
         return false;
     }
     let mut rsdp = [0_u8; RSDP_V2_LENGTH];
