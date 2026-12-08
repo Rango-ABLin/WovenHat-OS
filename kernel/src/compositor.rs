@@ -163,6 +163,8 @@ struct State {
         feature = "stage20-14b-test"
     ))]
     gpu_readd_pending: bool,
+    #[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+    gpu_removed_endpoint: Option<crate::hal::pci::Device>,
 }
 
 /// The heads of a multi-scanout virtio-gpu, each `width` x `height`
@@ -231,6 +233,8 @@ impl State {
                 feature = "stage20-14b-test"
             ))]
             gpu_readd_pending: false,
+            #[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+            gpu_removed_endpoint: None,
         };
         // A compositor without an initial fill reads as transparent-looking
         // zeros, which the test cannot distinguish from "a client blitted
@@ -668,7 +672,13 @@ fn present_state(state: &mut State) -> Result<usize, Error> {
 ))]
 fn detach_gpu(state: &mut State) {
     if let Some(outputs) = state.gpu.take() {
-        let _ = outputs.gpu.shutdown();
+        if let Some(endpoint) = outputs.gpu.removed_endpoint() {
+            // The slot may now name a replacement. Retain the old DMA and
+            // avoid writing reset through the old attachment.
+            state.gpu_removed_endpoint = Some(endpoint);
+        } else {
+            let _ = outputs.gpu.shutdown();
+        }
     }
 }
 
@@ -837,6 +847,9 @@ fn recover_gpu_outputs_in_state(state: &mut State) -> Result<(), Error> {
     // Retire the old queues before configuring a replacement. The old DMA
     // pages stay reserved if the device does not acknowledge reset.
     detach_gpu(state);
+    if state.gpu_removed_endpoint.is_some() {
+        return Err(Error::NoDisplay);
+    }
     let gpu = crate::virtio_gpu::Gpu::probe().map_err(|_| Error::NoDisplay)?;
     state.gpu = Some(configured_gpu_outputs(gpu)?);
     state.gpu_generation = state.gpu_generation.wrapping_add(1);
@@ -863,21 +876,29 @@ pub fn attach_gpu_outputs() -> Result<usize, Error> {
         return Err(Error::AlreadyAttached);
     }
     let gpu = crate::virtio_gpu::Gpu::probe().map_err(|_| Error::NoDisplay)?;
+    install_gpu_outputs(state, gpu)
+}
+
+#[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+fn install_gpu_outputs(state: &mut State, gpu: crate::virtio_gpu::Gpu) -> Result<usize, Error> {
     let outputs = configured_gpu_outputs(gpu)?;
     let heads = outputs.heads;
     let width = ((outputs.width * heads as u32) / state.scale).clamp(1, MAX_WIDTH);
     let height = (outputs.height / state.scale).clamp(1, MAX_HEIGHT);
-    let Some(surface) = Surface::try_new(width as usize, height as usize) else {
-        let _ = outputs.gpu.shutdown();
-        return Err(Error::OutOfMemory);
-    };
-    state.surface = surface;
+    if state.surface.width() != width as usize || state.surface.height() != height as usize {
+        let Some(surface) = Surface::try_new(width as usize, height as usize) else {
+            let _ = outputs.gpu.shutdown();
+            return Err(Error::OutOfMemory);
+        };
+        state.surface = surface;
+    }
     state.damage.clear();
     state.damage.add(state.surface.bounds());
     state.gpu = Some(outputs);
     state.gpu_generation = state.gpu_generation.wrapping_add(1);
     state.gpu_recovery_attempted = false;
     state.gpu_readd_pending = false;
+    state.gpu_removed_endpoint = None;
     Ok(heads)
 }
 
@@ -978,12 +999,26 @@ pub fn poll_gpu_hotplug() -> bool {
         if outputs.gpu.is_present() {
             return false;
         }
-        // Only the attached function determines whether its DMA must be retired.
         detach_gpu(state);
         state.gpu_recovery_attempted = true;
         state.damage.add(state.surface.bounds());
         state.gpu_readd_pending = true;
         return true;
+    }
+    if let Some(previous) = state.gpu_removed_endpoint {
+        let Some((device, sizes, handle)) = crate::hal::pci::readmit_endpoint(previous) else {
+            return false;
+        };
+        state.gpu_removed_endpoint = None;
+        state.gpu_readd_pending = false;
+        let attached = crate::virtio_gpu::Gpu::initialize(device, Some(sizes))
+            .is_ok_and(|gpu| install_gpu_outputs(state, gpu).is_ok());
+        crate::serial::write_line(format_args!(
+            "[DISPLAY] PCI GPU replacement {:02x}:{:02x}.{} generation={} old_bar4={:#x} bar4={:#x} attached={}",
+            device.bus, device.device, device.function, handle.generation,
+            previous.bars[4].address, device.bars[4].address, attached
+        ));
+        return attached;
     }
     if !state.gpu_readd_pending || !crate::virtio_gpu::Gpu::device_present() {
         return false;
@@ -1191,6 +1226,62 @@ pub fn single_output_self_test() -> bool {
     if !step("single-output frame presented", presented) {
         return false;
     }
+    #[cfg(feature = "stage20-14-reinsert-test")]
+    if !pcie_reinsert_self_test() {
+        return false;
+    }
+    true
+}
+
+#[cfg(feature = "stage20-14-reinsert-test")]
+fn pcie_reinsert_self_test() -> bool {
+    let current_device = || {
+        STATE.lock().as_ref()?.gpu.as_ref().map(|output| output.gpu.pci_device())
+    };
+    let Some(old) = current_device() else { return false; };
+    let address = crate::hal::pci::Address { segment: old.segment, bus: old.bus, device: old.device, function: old.function };
+    let initial_handle = crate::hal::pci::topology_handle(address);
+    if initial_handle.is_none() { return false; }
+    let before = crate::memory::stats().allocated_frames;
+    crate::serial::write_line(format_args!(
+        "[S20.14H] remove bus={} device={} bar4={:#x}", old.bus, old.device, old.bars[4].address
+    ));
+    let wait_until = |condition: &dyn Fn() -> bool| {
+        let start = ticks();
+        while ticks().wrapping_sub(start) < 3000 {
+            poll_gpu_hotplug();
+            if condition() { return true; }
+            crate::task::yield_now();
+        }
+        false
+    };
+    if !wait_until(&|| current_device().is_none())
+        || crate::memory::stats().allocated_frames < before
+        || present().is_err() || frame_telemetry().presentation_path != 0
+    {
+        return false;
+    }
+    crate::serial::write_line(format_args!("[S20.14H] guest observed removal; fallback and DMA retention verified"));
+    if !wait_until(&|| current_device().is_some()) { return false; }
+    let Some(new) = current_device() else { return false; };
+    let handle = crate::hal::pci::topology_handle(address);
+    if new.bus != old.bus || new.device != old.device || new.function != old.function
+        || new.bars[4].address == old.bars[4].address || handle.is_none() || handle == initial_handle
+    {
+        return false;
+    }
+    {
+        let mut guard = STATE.lock();
+        let Some(state) = guard.as_mut() else { return false; };
+        let bounds = state.surface.bounds();
+        state.surface.fill_rect(bounds, crate::display::rgb(32, 196, 144));
+        state.damage.add(bounds);
+        state.next_present_tick = 0;
+    }
+    if present().is_err() || frame_telemetry().presentation_path != 1 { return false; }
+    crate::serial::write_line(format_args!("[S20.14H] replacement ready for capture bar4={:#x}", new.bars[4].address));
+    let start = ticks();
+    while ticks().wrapping_sub(start) < 200 { crate::task::yield_now(); }
     true
 }
 

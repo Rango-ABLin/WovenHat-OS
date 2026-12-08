@@ -2517,6 +2517,135 @@ pub(crate) fn bars_match(device: Device) -> bool {
     read_bars(address, device.header_type) == device.bars
 }
 
+#[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+pub(crate) fn endpoint_absent(device: Device) -> bool {
+    read_config(device_address(device), 0).is_some_and(|identity| identity as u16 == u16::MAX)
+}
+
+#[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+pub(crate) fn device_address(device: Device) -> Address {
+    Address {
+        segment: device.segment,
+        bus: device.bus,
+        device: device.device,
+        function: device.function,
+    }
+}
+
+/// Admit a preassigned replacement on a dedicated downstream bus. The caller
+/// has already observed absence and retired its old device state.
+#[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+pub(crate) fn readmit_endpoint(
+    previous: Device,
+) -> Option<(Device, [u64; 6], topology::FunctionHandle)> {
+    let address = device_address(previous);
+    let device = probe(address)?;
+    if device.vendor_id != previous.vendor_id
+        || device.device_id != previous.device_id
+        || device.header_type != 0
+        || address.function != 0
+        || device.command & 4 != 0
+        || !device.bars.iter().any(|bar| bar.valid && bar.address != 0)
+    {
+        return None;
+    }
+    let old = topology_handle(address)?;
+    let bridge_address = {
+        let published = PUBLISHED.lock();
+        let endpoint = published.topology.snapshot(old).ok()?;
+        let parent = published.topology.snapshot(endpoint.parent?).ok()?;
+        let route = parent.bridge?;
+        if endpoint.owner.is_some()
+            || route.secondary != address.bus
+            || published.inventory.devices.iter().flatten().any(|entry| {
+                entry.segment == address.segment && entry.bus == address.bus && device_address(*entry) != address
+            })
+        {
+            return None;
+        }
+        Address {
+            segment: parent.address.segment,
+            bus: parent.address.bus,
+            device: parent.address.device,
+            function: parent.address.function,
+        }
+    };
+    // Check live siblings too. The firmware aperture belongs to this endpoint
+    // only while the downstream bus has no other functions sharing it.
+    for slot in 0..32 {
+        let sibling = Address { device: slot, ..address };
+        if sibling != address && read_config(sibling, 0).is_none_or(|id| id as u16 != u16::MAX) {
+            return None;
+        }
+    }
+    let windows = {
+        let _guard = CONFIG_LOCK.lock();
+        bridge_snapshot_unlocked(bridge_address)?
+    };
+    if windows.command & 2 == 0 {
+        #[cfg(feature = "stage20-14-reinsert-test")]
+        crate::serial::write_line(format_args!("[S20.14H] parent memory decoding disabled"));
+        return None;
+    }
+    let mut sizes = [0u64; 6];
+    let mut ranges = [(0u64, 0u64); 6];
+    let mut index = 0usize;
+    while index < device.bars.len() {
+        let bar = device.bars[index];
+        if !bar.valid {
+            // A zero register may be an unassigned 32-bit BAR.
+            if probe_bar_size(address, device.header_type, index as u8).is_ok() {
+                #[cfg(feature = "stage20-14-reinsert-test")]
+                crate::serial::write_line(format_args!("[S20.14H] unassigned BAR{index}"));
+                return None;
+            }
+            index += 1;
+            continue;
+        }
+        if bar.kind == BarKind::Io || bar.address == 0 {
+            return None;
+        }
+        let size = probe_bar_size(address, device.header_type, index as u8).ok()?.size;
+        let end = bar.address.checked_add(size.checked_sub(1)?)?;
+        let low = if bar.prefetchable { windows.prefetch_low } else { windows.memory };
+        let mut base = u64::from(low & 0xfff0) << 16;
+        let mut limit = u64::from((low & 0xfff0_0000) | 0x000f_ffff);
+        if bar.prefetchable && low & 0x000f_000f == 0x0001_0001 {
+            base |= u64::from(windows.prefetch_base_upper) << 32;
+            limit |= u64::from(windows.prefetch_limit_upper) << 32;
+        }
+        if !bar.address.is_multiple_of(size)
+            || bar.address < base
+            || end > limit
+            || ranges[..index].iter().any(|&(start, stop)| start != 0 && bar.address <= stop && start <= end)
+        {
+            #[cfg(feature = "stage20-14-reinsert-test")]
+            crate::serial::write_line(format_args!("[S20.14H] BAR{index} {:#x}..{end:#x} outside usable {base:#x}..{limit:#x}", bar.address));
+            return None;
+        }
+        ranges[index] = (bar.address, end);
+        sizes[index] = size;
+        index += if bar.kind == BarKind::Memory64 { 2 } else { 1 };
+    }
+    if !bars_match(device) {
+        return None;
+    }
+    let mut published = PUBLISHED.lock();
+    let index = published.inventory.devices.iter().position(|entry| *entry == Some(previous))?;
+    let endpoint = published.topology.snapshot(old).ok()?;
+    let mut candidate = published.topology.clone();
+    candidate.teardown(old, topology::NO_OWNER).ok()?;
+    let handle = candidate
+        .insert(topology::FunctionDescriptor {
+            address: endpoint.address,
+            bridge: None,
+        })
+        .ok()?;
+    published.topology = candidate;
+    published.inventory.devices[index] = Some(device);
+    Some((device, sizes, handle))
+}
+
 fn read_bars(address: Address, header_type: u8) -> [Bar; 6] {
     let mut bars = [Bar::default(); 6];
     let count = if header_type & 0x7f == 0x00 {
@@ -2635,7 +2764,7 @@ fn read_capabilities(address: Address, status: u16, header_type: u8) -> Capabili
 mod msi;
 pub mod msix;
 pub use msi::*;
-fn read_config(address: Address, offset: u16) -> Option<u32> {
+pub(crate) fn read_config(address: Address, offset: u16) -> Option<u32> {
     let _guard = CONFIG_LOCK.lock();
     read_config_unlocked(address, offset)
 }

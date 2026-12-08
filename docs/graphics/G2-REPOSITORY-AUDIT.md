@@ -206,3 +206,8 @@ Real PCIe replacement admission requires a separate gate.
 The next regression fixture keeps a spare GPU visible while simulating loss
 of the attached function. Retirement goes through the driver's acknowledged
 reset path, which retains published DMA when the attached device is absent.
+
+Same-slot readmission now validates the replacement resources before enabling
+VirtIO memory and bus mastering. The QEMU power-cycle fixture verifies a real
+guest-visible absence and a new BAR assignment. Independent device remove/add
+still requires a hotpluggable QEMU GPU model or physical hardware.

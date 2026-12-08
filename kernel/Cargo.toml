@@ -339,6 +339,7 @@ stage20-14-test = ["qemu-test"]
 # Single-output virtio-GPU compositor qualification reuses the GPU transport
 # and presentation implementation without running the two-head gate.
 stage20-14-single-test = ["stage20-14-test"]
+stage20-14-reinsert-test = ["stage20-14-single-test"]
 # Fault-injected VirtIO presentation recovery and UEFI fallback qualification.
 stage20-14-recovery-test = ["stage20-14-test"]
 # The desktop across two monitors.

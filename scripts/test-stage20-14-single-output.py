@@ -8,6 +8,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import subprocess
@@ -20,6 +21,10 @@ PASS = "[S20.14S] single-output GPU: PASSED"
 RECOVERY_PASS = "[S20.14R] VirtIO presentation recovery: PASSED"
 COMPLETION_FAULTS_PASS = "[S20.14R] completion faults: PASSED"
 COLOURS = ((208, 64, 64), (64, 208, 112), (64, 112, 224), (224, 208, 64))
+REMOVE = re.compile(r"\[S20.14H\] remove bus=(\d+) device=(\d+) bar4=(0x[0-9a-f]+)")
+REMOVED = "[S20.14H] guest observed removal"
+REINSERT_READY = "[S20.14H] replacement ready for capture"
+BAR_REJECTED = "[S20.14H] BAR4 "
 
 
 def free_port():
@@ -45,15 +50,19 @@ def read_ppm(path):
     return int(parts[1]), int(parts[2]), data[index:]
 
 
-def qmp_session(port, deadline):
+def connect(port, deadline):
     while True:
         try:
             sock = socket.create_connection(("127.0.0.1", port), timeout=10)
-            break
+            return sock
         except OSError:
             if time.time() > deadline:
                 raise
             time.sleep(0.2)
+
+
+def qmp_session(port, deadline, event_log=None):
+    sock = connect(port, deadline)
     stream = sock.makefile("rw", encoding="utf-8", newline="\n")
     stream.readline()
 
@@ -65,6 +74,9 @@ def qmp_session(port, deadline):
         stream.flush()
         while True:
             reply = json.loads(stream.readline())
+            if event_log is not None:
+                with event_log.open("a", encoding="utf-8") as evidence:
+                    evidence.write(json.dumps({"command": name, "reply": reply}) + "\n")
             if "return" in reply:
                 return reply["return"]
             if "error" in reply:
@@ -74,15 +86,118 @@ def qmp_session(port, deadline):
     return sock, command
 
 
+class PcieFixture:
+    """Program PCI assignments from the host fixture while the guest is stopped."""
+
+    def __init__(self, stream, qmp, power_cycle):
+        self.stream = stream
+        self.qmp = qmp
+        self.power_cycle = power_cycle
+
+    def io(self, command):
+        self.stream.write(command + "\n")
+        self.stream.flush()
+        reply = self.stream.readline().split()
+        while reply and reply[0] == "IRQ":
+            reply = self.stream.readline().split()
+        if not reply or reply[0] != "OK":
+            raise RuntimeError(f"qtest {command}: {reply}")
+        return int(reply[1], 0) if len(reply) > 1 else None
+
+    def config(self, bus, slot, offset, value=None, size="l"):
+        self.io(f"outl 0xcf8 {0x80000000 | bus << 16 | slot << 11 | offset & ~3:#x}")
+        port = 0xcfc + (offset & 3)
+        if value is None:
+            return self.io(f"in{size} {port:#x}")
+        self.io(f"out{size} {port:#x} {value:#x}")
+
+    def power(self, on):
+        pointer = self.config(0, 5, 0x34) & 0xfc
+        for _ in range(48):
+            if not pointer:
+                break
+            header = self.config(0, 5, pointer)
+            if header & 0xff == 0x10:
+                offset = pointer + 0x18
+                control = self.config(0, 5, offset, size="w")
+                power = 0x100 if on else (0x500 if self.power_cycle else 0x700)
+                self.config(0, 5, offset, (control & ~0x700) | power, size="w")
+                return
+            pointer = (header >> 8) & 0xfc
+        raise RuntimeError("root port has no PCIe slot capability")
+
+    def remove(self, bus, slot):
+        self.qmp("stop")
+        try:
+            bars = [self.config(bus, slot, 0x10 + index * 4) for index in range(6)]
+            if not self.power_cycle:
+                self.qmp("device_del", id="gpu0")
+            self.power(False)
+            if self.config(bus, slot, 0) & 0xffff != 0xffff:
+                raise RuntimeError("PCIe slot did not eject its GPU")
+            return bars
+        finally:
+            self.qmp("cont")
+
+    def insert(self, bus, slot, bars, old_base):
+        self.qmp("stop")
+        try:
+            if not self.power_cycle:
+                self.qmp("device_add", driver="virtio-gpu-pci", id="gpu1", bus="gpu-port", addr="0x0", max_outputs=1)
+            self.power(True)
+            if self.config(bus, slot, 0) != 0x10501af4:
+                raise RuntimeError("replacement GPU is missing at the original PCI address")
+            self.config(bus, slot, 4, 0, size="w")
+            windows = self.config(0, 5, 0x24)
+            base = (windows & 0xfff0) << 16
+            limit = (windows & 0xfff00000) | 0xfffff
+            if windows & 0x000f000f == 0x00010001:
+                base |= self.config(0, 5, 0x28) << 32
+                limit |= self.config(0, 5, 0x2c) << 32
+            self.config(bus, slot, 0x20, 0xffffffff)
+            self.config(bus, slot, 0x24, 0xffffffff)
+            mask = (self.config(bus, slot, 0x24) << 32) | (self.config(bus, slot, 0x20) & ~0xf)
+            size = (1 << 64) - mask
+            if size == 0 or size & (size - 1):
+                raise RuntimeError(f"unexpected replacement BAR4 sizing mask {mask:#x}")
+            new_base = old_base + size if old_base + 2 * size - 1 <= limit else old_base - size
+            if new_base < base or new_base + size - 1 > limit:
+                raise RuntimeError("bridge window has no distinct BAR4 placement")
+            for index, value in enumerate(bars[:4]):
+                self.config(bus, slot, 0x10 + index * 4, value)
+            invalid_base = (limit + size) & ~(size - 1)
+            self.write_bar4(bus, slot, invalid_base, bars[4] & 0xf)
+            return invalid_base, new_base
+        finally:
+            self.qmp("cont")
+
+    def write_bar4(self, bus, slot, base, flags):
+        self.config(bus, slot, 0x20, (base & 0xffffffff) | flags)
+        self.config(bus, slot, 0x24, base >> 32)
+
+    def correct_bar(self, bus, slot, base, flags):
+        self.qmp("stop")
+        try:
+            if self.config(bus, slot, 4, size="w") & 6:
+                raise RuntimeError("guest enabled the replacement before validating BAR4")
+            self.write_bar4(bus, slot, base, flags)
+        finally:
+            self.qmp("cont")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--cpus", type=int, choices=(1, 2, 4), default=1)
     parser.add_argument("--qemu", default=shutil.which("qemu-system-x86_64") or r"C:\Program Files\qemu\qemu-system-x86_64.exe")
     parser.add_argument("--firmware", type=Path)
     parser.add_argument("--timeout", type=float, default=300)
-    parser.add_argument("--recovery", action="store_true",
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--recovery", action="store_true",
                         help="run the fault-injected VirtIO recovery gate")
+    modes.add_argument("--pcie-reinsert", action="store_true", help="verify a replacement with a changed PCI BAR")
+    modes.add_argument("--pcie-power-cycle", action="store_true", help="verify changed-BAR recovery across a PCIe slot power cycle")
     args = parser.parse_args()
+    test_pcie = args.pcie_reinsert or args.pcie_power_cycle
     root = Path(__file__).resolve().parents[1]
     qemu = Path(args.qemu)
     firmware = args.firmware or qemu.parent / "share" / "edk2-x86_64-code.fd"
@@ -90,9 +205,14 @@ def main():
         parser.error("QEMU and firmware files must exist")
     out = root / "audit-artifacts" / f"stage20.14s-{args.cpus}cpu-{time.time_ns()}"
     out.mkdir(parents=True)
+    feature = "stage20-14-single-test"
+    if args.recovery:
+        feature = "stage20-14-recovery-test"
+    if test_pcie:
+        feature = "stage20-14-reinsert-test"
     build = subprocess.run(
         ["cargo", "run", "--quiet", "--features",
-         "stage20-14-recovery-test" if args.recovery else "stage20-14-single-test",
+         feature,
          "--", "--print-image"],
         cwd=root, text=True, capture_output=True,
     )
@@ -112,6 +232,13 @@ def main():
                "-device", "virtio-gpu-pci,id=gpu0,max_outputs=1"]
     if args.recovery:
         command += ["-device", "virtio-gpu-pci,id=gpu-spare,max_outputs=1"]
+    qtest_port = None
+    if test_pcie:
+        qtest_port = free_port()
+        command[-2:] = ["-global", "ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off",
+                        "-device", "pcie-root-port,id=gpu-port,bus=pcie.0,addr=0x5,chassis=5,pref64-reserve=1M",
+                        "-device", "virtio-gpu-pci,id=gpu0,bus=gpu-port,addr=0x0,max_outputs=1",
+                        "-qtest", f"tcp:127.0.0.1:{qtest_port},server=on,wait=off", "-qtest-log", str(out / "qtest.log")]
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     errors = []
     captured = False
@@ -119,7 +246,17 @@ def main():
         process = subprocess.Popen(command, cwd=root, stdout=output, stderr=output, creationflags=flags)
         started = time.time()
         try:
-            sock, qmp = qmp_session(port, started + 30)
+            sock, qmp = qmp_session(port, started + 30, out / "qmp.jsonl" if test_pcie else None)
+            fixture_socket = None
+            fixture = None
+            removal = None
+            replacement = None
+            invalid_base = None
+            bar_corrected = False
+            replacement_captured = False
+            if qtest_port is not None:
+                fixture_socket = connect(qtest_port, started + 30)
+                fixture = PcieFixture(fixture_socket.makefile("rw", encoding="utf-8", newline="\n"), qmp, args.pcie_power_cycle)
             while process.poll() is None:
                 if time.time() - started > args.timeout:
                     errors.append("timeout")
@@ -128,8 +265,28 @@ def main():
                 if not args.recovery and not captured and READY in log:
                     captured = True
                     qmp("screendump", filename=str(out / "head0.ppm"), device="gpu0", head=0)
+                if fixture is not None:
+                    match = REMOVE.search(log)
+                    if match and removal is None:
+                        bus, slot = map(int, match.group(1, 2))
+                        old_base = int(match[3], 16)
+                        removal = (bus, slot, fixture.remove(bus, slot), old_base)
+                    if removal and REMOVED in log and replacement is None:
+                        invalid_base, replacement = fixture.insert(*removal)
+                        (out / "bar-addresses.txt").write_text(
+                            f"old BAR4={old_base:#x}\ninvalid BAR4={invalid_base:#x}\nnew BAR4={replacement:#x}\n",
+                            encoding="utf-8",
+                        )
+                    if replacement and not bar_corrected and f"{BAR_REJECTED}{invalid_base:#x}.." in log:
+                        fixture.correct_bar(bus, slot, replacement, removal[2][4] & 0xf)
+                        bar_corrected = True
+                    if bar_corrected and not replacement_captured and f"{REINSERT_READY} bar4={replacement:#x}" in log:
+                        qmp("screendump", filename=str(out / "replacement.ppm"), device="gpu0" if args.pcie_power_cycle else "gpu1", head=0)
+                        replacement_captured = True
                 time.sleep(0.2)
             sock.close()
+            if fixture_socket is not None:
+                fixture_socket.close()
         except Exception as error:  # noqa: BLE001 - recorded as a failure
             errors.append(f"QMP: {error}")
         finally:
@@ -145,6 +302,21 @@ def main():
                 errors.append(f"missing {marker!r}")
     elif PASS not in log:
         errors.append(f"missing {PASS!r}")
+    if test_pcie:
+        path = out / "replacement.ppm"
+        if not path.is_file():
+            errors.append("replacement scanout was not captured")
+        else:
+            width, height, pixels = read_ppm(path)
+            if not width or not height or pixels != bytes((32, 196, 144)) * (width * height):
+                errors.append("replacement scanout does not match the expected frame")
+    if args.pcie_reinsert:
+        trace = out / "qmp.jsonl"
+        events = []
+        if trace.is_file():
+            events = [json.loads(line)["reply"] for line in trace.read_text(encoding="utf-8").splitlines()]
+        if not any(event.get("event") == "DEVICE_DELETED" and event.get("data", {}).get("device") == "gpu0" for event in events):
+            errors.append("missing QMP DEVICE_DELETED event for gpu0")
     if not args.recovery and (not captured or not (out / "head0.ppm").exists()):
         errors.append("single-output scanout was not captured")
     elif not args.recovery:
@@ -162,6 +334,10 @@ def main():
         print("FAILED; evidence:", out, file=sys.stderr)
         return 1
     detail = "recovery verified" if args.recovery else "single-output pixels verified"
+    if args.pcie_reinsert:
+        detail = "guest-observed PCIe reinsertion and changed-BAR pixels verified"
+    if args.pcie_power_cycle:
+        detail = "PCIe slot power cycle and changed-BAR pixels verified"
     print(f"Stage 20.14S: PASS ({args.cpus} CPU, {detail}). Evidence: {out}")
     return 0
 

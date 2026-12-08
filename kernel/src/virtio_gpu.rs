@@ -306,6 +306,7 @@ impl Head {
 
 pub struct Gpu {
     pci_device: crate::hal::pci::Device,
+    pci_handle: Option<crate::hal::pci::topology::FunctionHandle>,
     transport: Transport,
     control: Queue,
     /// Request and response buffers for the control queue.
@@ -334,6 +335,29 @@ impl Gpu {
         let device = Self::discover()
             .find(|device| crate::hal::pci::bars_match(*device))
             .ok_or(Error::NotFound)?;
+        Self::initialize(device, None)
+    }
+
+    pub(crate) fn removed_endpoint(&self) -> Option<crate::hal::pci::Device> {
+        crate::hal::pci::endpoint_absent(self.pci_device).then_some(self.pci_device)
+    }
+
+    #[cfg(feature = "stage20-14-reinsert-test")]
+    pub(crate) fn pci_device(&self) -> crate::hal::pci::Device {
+        self.pci_device
+    }
+
+    pub(crate) fn initialize(
+        device: crate::hal::pci::Device,
+        bar_sizes: Option<[u64; 6]>,
+    ) -> Result<Self, Error> {
+        if !Self::pci_present(device) || !crate::hal::pci::bars_match(device) {
+            return Err(Error::NotFound);
+        }
+        let pci_handle = crate::hal::pci::topology_handle(crate::hal::pci::device_address(device));
+        if bar_sizes.is_some() && pci_handle.is_none() {
+            return Err(Error::NotFound);
+        }
         let mut transport = Transport::new(
             device,
             FEATURE_VIRGL | {
@@ -346,6 +370,7 @@ impl Gpu {
                     0
                 }
             },
+            bar_sizes,
         )?;
         let scanouts = transport.device.read32(8)?.min(MAX_SCANOUTS as u32);
         let capsets = transport.device.read32(12)?;
@@ -366,6 +391,7 @@ impl Gpu {
         }
         let gpu = Self {
             pci_device: device,
+            pci_handle,
             transport,
             control,
             buffers,
@@ -402,12 +428,17 @@ impl Gpu {
         if SIMULATE_ABSENT_DEVICE.load(Ordering::Acquire) == pci_function_key(device) {
             return false;
         }
-        let identity = crate::hal::pci::read_config_dword(device.bus, device.device, device.function, 0);
-        identity == (u32::from(DEVICE_GPU) << 16) | u32::from(VENDOR_VIRTIO)
+        crate::hal::pci::read_config(crate::hal::pci::device_address(device), 0)
+            == Some((u32::from(DEVICE_GPU) << 16) | u32::from(VENDOR_VIRTIO))
     }
 
     pub(crate) fn is_present(&self) -> bool {
-        Self::pci_present(self.pci_device) && crate::hal::pci::bars_match(self.pci_device)
+        Self::pci_present(self.pci_device)
+            && self.pci_handle.is_none_or(|handle| {
+                crate::hal::pci::topology_handle(crate::hal::pci::device_address(self.pci_device))
+                    == Some(handle)
+            })
+            && crate::hal::pci::bars_match(self.pci_device)
     }
 
     /// Confirm device quiescence and release every DMA page this GPU owns.

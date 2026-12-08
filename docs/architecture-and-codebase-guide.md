@@ -5820,3 +5820,13 @@ The recovery fixture includes a second VirtIO GPU. Its test-only absence
 injection hides just the attached PCI function and keeps the other visible.
 This exercises attached-function removal, DMA retention and software fallback
 when the PCI inventory still contains a usable GPU.
+
+After an observed config-space disappearance, VirtIO can readmit a function
+with reassigned BARs on a dedicated, already-routed downstream bus. The PCI
+HAL checks the replacement's assigned BAR sizes, alignment, bridge-window
+containment and overlap before publishing a fresh topology generation. The
+transport parses capabilities against the new BAR sizes and configures fresh
+queues. The previous attachment's DMA stays reserved after disappearance.
+
+Platform firmware or a test fixture must assign the replacement BARs. The
+driver does not move bridge windows or assign resources on a shared bus.

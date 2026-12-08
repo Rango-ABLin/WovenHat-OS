@@ -115,40 +115,46 @@ impl DmaPages {
 #[derive(Clone, Copy)]
 struct Region {
     physical: u64,
+    length: u64,
 }
 
 impl Region {
-    fn address(&self, offset: u64) -> Result<u64, Error> {
-        let physical = self.physical + offset;
+    fn address(&self, offset: u64, width: u64) -> Result<u64, Error> {
+        let physical = self.physical.checked_add(offset).ok_or(Error::MmioUnavailable)?;
+        if offset.checked_add(width).is_none_or(|end| end > self.length)
+            || !physical.is_multiple_of(width)
+        {
+            return Err(Error::MmioUnavailable);
+        }
         let page = paging::map_mmio(physical & !0xfff).map_err(|_| Error::MmioUnavailable)?;
         Ok(page + (physical & 0xfff))
     }
 
     fn read8(&self, offset: u64) -> Result<u8, Error> {
         // SAFETY: a mapped device register.
-        Ok(unsafe { ptr::read_volatile(self.address(offset)? as *const u8) })
+        Ok(unsafe { ptr::read_volatile(self.address(offset, 1)? as *const u8) })
     }
     fn read16(&self, offset: u64) -> Result<u16, Error> {
         // SAFETY: a mapped, aligned device register.
-        Ok(unsafe { ptr::read_volatile(self.address(offset)? as *const u16) })
+        Ok(unsafe { ptr::read_volatile(self.address(offset, 2)? as *const u16) })
     }
     fn read32(&self, offset: u64) -> Result<u32, Error> {
         // SAFETY: a mapped, aligned device register.
-        Ok(unsafe { ptr::read_volatile(self.address(offset)? as *const u32) })
+        Ok(unsafe { ptr::read_volatile(self.address(offset, 4)? as *const u32) })
     }
     fn write8(&self, offset: u64, value: u8) -> Result<(), Error> {
         // SAFETY: a mapped device register.
-        unsafe { ptr::write_volatile(self.address(offset)? as *mut u8, value) };
+        unsafe { ptr::write_volatile(self.address(offset, 1)? as *mut u8, value) };
         Ok(())
     }
     fn write16(&self, offset: u64, value: u16) -> Result<(), Error> {
         // SAFETY: a mapped, aligned device register.
-        unsafe { ptr::write_volatile(self.address(offset)? as *mut u16, value) };
+        unsafe { ptr::write_volatile(self.address(offset, 2)? as *mut u16, value) };
         Ok(())
     }
     fn write32(&self, offset: u64, value: u32) -> Result<(), Error> {
         // SAFETY: a mapped, aligned device register.
-        unsafe { ptr::write_volatile(self.address(offset)? as *mut u32, value) };
+        unsafe { ptr::write_volatile(self.address(offset, 4)? as *mut u32, value) };
         Ok(())
     }
     fn write64(&self, offset: u64, value: u64) -> Result<(), Error> {
@@ -221,45 +227,53 @@ impl Transport {
     /// Find the device's virtio capabilities, reset it and negotiate
     /// virtio 1.x with `wanted` device features (only those the device
     /// offers are accepted).
-    pub fn new(device: pci::Device, wanted: u64) -> Result<Self, Error> {
+    pub fn new(device: pci::Device, wanted: u64, bar_sizes: Option<[u64; 6]>) -> Result<Self, Error> {
         let address = pci::Address {
             segment: device.segment,
             bus: device.bus,
             device: device.device,
             function: device.function,
         };
-        if !pci::enable_memory_bus_master(address) {
-            return Err(Error::MmioUnavailable);
-        }
-        let read =
-            |offset: u8| pci::read_config_dword(device.bus, device.device, device.function, offset);
-        let bar_base = |bar: u8| -> Option<u64> {
-            let entry = device.bars.get(usize::from(bar))?;
-            entry.valid.then_some(entry.address)
-        };
+        let read = |offset: u16| pci::read_config(address, offset).ok_or(Error::MmioUnavailable);
         let (mut common, mut notify, mut isr, mut config) = (None, None, None, None);
         let mut multiplier = 0;
         // Capability list from the status register's capabilities bit.
-        let mut pointer = (read(0x34) & 0xfc) as u8;
+        let mut pointer = (read(0x34)? & 0xfc) as u16;
         let mut steps = 0;
-        while pointer != 0 && steps < 48 {
+        while (0x40..=0xfc).contains(&pointer) && steps < 48 {
             steps += 1;
-            let header = read(pointer);
+            let header = read(pointer)?;
             let (id, next) = (header as u8, (header >> 8) as u8);
             if id == CAP_VENDOR {
                 let cfg_type = (header >> 24) as u8;
-                let word = read(pointer + 4);
-                let bar = word as u8;
-                let offset = u64::from(read(pointer + 8));
-                if let Some(base) = bar_base(bar) {
+                let minimum = match cfg_type {
+                    CFG_COMMON => 56,
+                    CFG_NOTIFY => 2,
+                    CFG_ISR => 1,
+                    CFG_DEVICE => 16,
+                    _ => { pointer = u16::from(next & 0xfc); continue; }
+                };
+                let cap_length = if cfg_type == CFG_NOTIFY { 20 } else { 16 };
+                if (header >> 16) & 0xff < u32::from(cap_length) || pointer + cap_length > 0x100 {
+                    return Err(Error::MissingCapability);
+                }
+                let bar_index = (read(pointer + 4)? as u8) as usize;
+                let offset = u64::from(read(pointer + 8)?);
+                let length = u64::from(read(pointer + 12)?);
+                if let Some(bar) = device.bars.get(bar_index).filter(|bar| bar.valid && bar.kind != pci::BarKind::Io && bar.address != 0) {
+                    let end = offset.checked_add(length).ok_or(Error::MmioUnavailable)?;
+                    if length < minimum || bar_sizes.is_some_and(|sizes| end > sizes[bar_index]) {
+                        return Err(Error::MmioUnavailable);
+                    }
                     let region = Some(Region {
-                        physical: base + offset,
+                        physical: bar.address.checked_add(offset).ok_or(Error::MmioUnavailable)?,
+                        length,
                     });
                     match cfg_type {
                         CFG_COMMON if common.is_none() => common = region,
                         CFG_NOTIFY if notify.is_none() => {
                             notify = region;
-                            multiplier = read(pointer + 16);
+                            multiplier = read(pointer + 16)?;
                         }
                         CFG_ISR if isr.is_none() => isr = region,
                         CFG_DEVICE if config.is_none() => config = region,
@@ -267,7 +281,7 @@ impl Transport {
                     }
                 }
             }
-            pointer = next & 0xfc;
+            pointer = u16::from(next & 0xfc);
         }
         let transport = Self {
             common: common.ok_or(Error::MissingCapability)?,
@@ -277,6 +291,9 @@ impl Transport {
             device: Region2(config.ok_or(Error::MissingCapability)?),
             negotiated_features: 0,
         };
+        if !pci::enable_memory_bus_master(address) {
+            return Err(Error::MmioUnavailable);
+        }
         let common = transport.common;
         // Reset, then acknowledge.
         transport.quiesce()?;
@@ -321,18 +338,20 @@ impl Transport {
         if size != QUEUE_SIZE {
             return Err(Error::QueueUnavailable);
         }
+        let notify_off = u64::from(common.read16(0x1e)?) * u64::from(self.notify_multiplier);
+        self.notify.address(notify_off, 2)?;
+        let notify = self.notify.physical.checked_add(notify_off).ok_or(Error::MmioUnavailable)?;
         let memory = DmaPages::allocate(1)?;
         let setup = (|| {
             common.write16(0x18, size)?;
             common.write64(0x20, memory.physical + DESC_OFFSET as u64)?;
             common.write64(0x28, memory.physical + AVAIL_OFFSET as u64)?;
             common.write64(0x30, memory.physical + USED_OFFSET as u64)?;
-            let notify_off = u64::from(common.read16(0x1e)?);
             common.write16(0x1c, 1)?;
-            Ok(notify_off)
+            Ok(())
         })();
-        let notify_off = match setup {
-            Ok(offset) => offset,
+        match setup {
+            Ok(()) => {},
             Err(error) => {
                 if self.quiesce().is_ok() {
                     memory.release();
@@ -340,7 +359,6 @@ impl Transport {
                 return Err(error);
             }
         };
-        let notify = self.notify.physical + notify_off * u64::from(self.notify_multiplier);
         Ok(Queue {
             index,
             notify,

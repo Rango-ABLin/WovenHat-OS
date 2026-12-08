@@ -12802,3 +12802,7 @@ Codex reviewed the uncommitted P1.4 draft at 980c90d1. Recovery-feature Clippy r
 Codex reserved the graphics QEMU lane for the P1.4 draft repair and attached-GPU removal regression test.
 
 Codex repaired P1.4 retirement and verified removal of the attached function with a second GPU present. Build, workspace tests, Clippy, and QEMU recovery and scanout on 1/2/4 CPUs passed. Evidence is in D:/WovenHat-OS-output/g2-p14-dual-gpu-20261208. Graphics QEMU lane released.
+
+Codex working on same-slot VirtIO GPU reinsertion and changed BAR admission. Reserving the graphics QEMU lane.
+
+Codex implemented same-slot readmission for preassigned BARs on a dedicated routed bus. QEMU power-cycle recovery, invalid BAR rejection, changed-BAR pixels, prior recovery and scanout passed on 1/2/4 CPUs. Stock QEMU rejected GPU `device_del`. Evidence is in D:/WovenHat-OS-output/g2-pcie-reinsert-20261208. Graphics QEMU lane released.

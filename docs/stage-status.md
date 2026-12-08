@@ -16752,3 +16752,26 @@ Clippy passed. On 1, 2 and 4 CPUs, the two-GPU fixture verified DMA retention
 on simulated removal, software fallback, and successful reattachment.
 Single-output and dual-output desktop capture also passed on all three CPU
 counts. Evidence is in D:/WovenHat-OS-output/g2-p14-dual-gpu-20261208.
+
+### P1.4 same-slot BAR readmission
+
+After observing the PCI function disappear, the compositor retains the old
+DMA and waits for the same slot. For a compatible endpoint on a dedicated,
+already-routed downstream bus, the PCI HAL validates the assigned BARs and
+publishes a fresh topology generation. VirtIO validates the capability ranges
+against those BARs and rebuilds its queues and scanout. The desktop surface
+is preserved when the replacement has the same dimensions.
+
+The QEMU slot power-cycle gate exercises real PCI configuration disappearance,
+fallback, invalid-BAR refusal, readmission with a changed BAR, and pixel
+capture. Stock QEMU 11.1 refuses `device_del` for `virtio-gpu-pci`, so the
+separate device remove/add gate and physical hotplug qualification remain
+open. The fixture assigns the new BAR within an existing bridge window.
+
+On 1, 2 and 4 CPUs, the guest rejected BAR4 at `0xc000100000` outside the
+bridge window, admitted BAR4 at `0xc000004000` in place of `0xc000000000`,
+and presented the expected frame on PCI function `01:00.0` generation 2.
+The default build, workspace tests, host Clippy and affected kernel Clippy
+passed. The single-output, two-GPU simulated recovery and dual-output desktop
+regressions also passed on 1, 2 and 4 CPUs. Evidence is in
+D:/WovenHat-OS-output/g2-pcie-reinsert-20261208.
