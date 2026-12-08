@@ -318,7 +318,9 @@ const RESPONSE_OFFSET: usize = 2 * PAGE_SIZE;
 impl Gpu {
     /// Find the first virtio-gpu and bring it up.
     pub fn probe() -> Result<Self, Error> {
-        let device = Self::discover().ok_or(Error::NotFound)?;
+        let device = Self::discover()
+            .find(|device| crate::hal::pci::bars_match(*device))
+            .ok_or(Error::NotFound)?;
         let mut transport = Transport::new(
             device,
             FEATURE_VIRGL | {
@@ -372,13 +374,13 @@ impl Gpu {
     /// removal signal without tearing down the PCI topology (which would make
     /// a same-slot re-add invisible).
     pub fn device_present() -> bool {
-        Self::discover().is_some()
+        Self::discover().next().is_some()
     }
 
-    fn discover() -> Option<crate::hal::pci::Device> {
+    fn discover() -> impl Iterator<Item = crate::hal::pci::Device> {
         (0..crate::hal::pci::topology::MAX_FUNCTIONS)
             .filter_map(crate::hal::pci::device)
-            .find(|device| device.vendor_id == VENDOR_VIRTIO
+            .filter(|device| device.vendor_id == VENDOR_VIRTIO
                 && device.device_id == DEVICE_GPU && Self::pci_present(*device))
     }
 
@@ -392,7 +394,7 @@ impl Gpu {
     }
 
     pub(crate) fn is_present(&self) -> bool {
-        Self::pci_present(self.pci_device)
+        Self::pci_present(self.pci_device) && crate::hal::pci::bars_match(self.pci_device)
     }
 
     /// Confirm device quiescence and release every DMA page this GPU owns.

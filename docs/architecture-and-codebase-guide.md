@@ -5809,3 +5809,9 @@ a working command on a fresh attachment before the next fault.
 The compositor submits actual desktop damage through the VirtIO 2D path.
 The Stage 20.14 VirGL test renders into a dedicated 3D target and its visual
 gate samples the QEMU scanout independently of the desktop.
+
+VirtIO GPU recovery checks the attached PCI function even when another GPU
+is present. Probe and teardown compare the live BARs to the enumerated BARs
+before using the cached mappings. Changed BARs require fresh PCI discovery
+and admission. An attachment whose reset cannot be confirmed keeps its DMA
+pages reserved.

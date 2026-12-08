@@ -2501,6 +2501,22 @@ pub fn rebalance_bars(
     Ok(assignments)
 }
 
+/// Check the live BARs without changing PCI configuration or sizing a BAR.
+#[cfg(any(
+    not(feature = "qemu-test"),
+    feature = "stage20-14-test",
+    feature = "stage20-14b-test"
+))]
+pub(crate) fn bars_match(device: Device) -> bool {
+    let address = Address {
+        segment: device.segment,
+        bus: device.bus,
+        device: device.device,
+        function: device.function,
+    };
+    read_bars(address, device.header_type) == device.bars
+}
+
 fn read_bars(address: Address, header_type: u8) -> [Bar; 6] {
     let mut bars = [Bar::default(); 6];
     let count = if header_type & 0x7f == 0x00 {

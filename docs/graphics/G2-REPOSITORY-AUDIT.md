@@ -196,3 +196,9 @@ The follow-up recovery gate injects missing, wrong-descriptor, short and
 stale-fence completions at the guest's read boundary. It checks command-stream
 retirement and an acknowledged reset. Native GPU hotplug and IOMMU
 enforcement remain open qualification items.
+
+The P1.4 draft broke the kernel build and checked global GPU presence in
+the removal path. The repair restores attached-function checks and verifies
+that the enumerated BARs still match live configuration before probing or
+resetting the GPU. Simulated removal verifies fallback and DMA retention.
+Real PCIe replacement admission requires a separate gate.

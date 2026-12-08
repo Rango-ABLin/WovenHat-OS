@@ -163,15 +163,6 @@ struct State {
         feature = "stage20-14b-test"
     ))]
     gpu_readd_pending: bool,
-    /// PCI slot where the GPU is attached (bus, device, function).
-    gpu_slot: Option<(u8, u8, u8)>,
-    /// Last known BAR mapping state for hotplug detection.
-    gpu_bar_state: Option<u32>,
-    /// Tick count when GPU removal was detected.
-    gpu_removal_ticks: u64,
-    /// Generation counter for GPU reattachments; increments on each
-    /// successful reattach to distinguish replacement from prior instance.
-    gpu_replacement_generation: u32,
 }
 
 /// The heads of a multi-scanout virtio-gpu, each `width` x `height`
@@ -208,10 +199,6 @@ impl State {
             damage: Damage::new(),
             presenting: false,
             console: false,
-            gpu_slot: None,
-            gpu_bar_state: None,
-            gpu_removal_ticks: 0,
-            gpu_replacement_generation: 0,
             holder: None,
             scale: 1,
             last_present_tick: 0,
@@ -680,10 +667,6 @@ fn present_state(state: &mut State) -> Result<usize, Error> {
     feature = "stage20-14b-test"
 ))]
 fn detach_gpu(state: &mut State) {
-    // P1.4: Record removal tick and clear PCI slot
-    state.gpu_removal_ticks = crate::scheduler::ticks();
-    state.gpu_slot = None;
-    state.gpu_bar_state = None;
     if let Some(outputs) = state.gpu.take() {
         let _ = outputs.gpu.shutdown();
     }
@@ -878,22 +861,6 @@ pub fn attach_gpu_outputs() -> Result<usize, Error> {
     let state = guard.as_mut().ok_or(Error::NotReady)?;
     if state.gpu.is_some() {
         return Err(Error::AlreadyAttached);
-    // P1.4: Probe PCI slot and BAR state for hotplug detection
-    let device = (0..crate::hal::pci::topology::MAX_FUNCTIONS)
-        .filter_map(crate::hal::pci::device)
-        .find(|device| device.vendor_id == VENDOR_VIRTIO && device.device_id == DEVICE_GPU);
-    let slot = device.map(|d| (d.bus, d.device, d.function));
-    let bar_state = device.map(|d| d.bars.get(0).map_or(0, |bar| bar.address));
-    state.gpu_slot = slot;
-    state.gpu_bar_state = bar_state;
-    // P1.4: Probe PCI slot and BAR state for hotplug detection
-    let device = (0..crate::hal::pci::topology::MAX_FUNCTIONS)
-        .filter_map(crate::hal::pci::device)
-        .find(|device| device.vendor_id == VENDOR_VIRTIO && device.device_id == DEVICE_GPU);
-    let slot = device.map(|d| (d.bus, d.device, d.function));
-    let bar_state = device.map(|d| d.bars.get(0).map_or(0, |bar| bar.address));
-    state.gpu_slot = slot;
-    state.gpu_bar_state = bar_state;
     }
     let gpu = crate::virtio_gpu::Gpu::probe().map_err(|_| Error::NoDisplay)?;
     let outputs = configured_gpu_outputs(gpu)?;
@@ -1008,12 +975,12 @@ pub fn poll_gpu_hotplug() -> bool {
     let Some(state) = guard.as_mut() else {
         return false;
     };
-    if !present {
+    if !state
+        .gpu
+        .as_ref()
+        .map_or(present, |outputs| outputs.gpu.is_present())
+    {
         if state.gpu.is_some() {
-            // P1.4: Record removal tick and clear PCI slot before detach
-            state.gpu_removal_ticks = now;
-            state.gpu_slot = None;
-            state.gpu_bar_state = None;
             detach_gpu(state);
             state.gpu_recovery_attempted = true;
             state.damage.add(state.surface.bounds());
@@ -1021,16 +988,6 @@ pub fn poll_gpu_hotplug() -> bool {
             return true;
         }
         return false;
-    }
-    // P1.4: If GPU was removed and readded in the same slot, verify it's
-    // a true readd by checking the replacement generation
-    if state.gpu.is_none() && state.gpu_readd_pending {
-        // GPU is present but we just detached; allow one reattach attempt
-        state.gpu_readd_pending = false;
-        drop(guard);
-        // Check if the slot is the same as before removal
-        // (for same-slot reattach detection)
-        return attach_gpu_outputs().is_ok();
     }
     if state.gpu.is_some() || !state.gpu_readd_pending {
         return false;

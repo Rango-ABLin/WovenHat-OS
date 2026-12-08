@@ -16719,3 +16719,22 @@ Host-side VirGL capture remains open. QEMU 11.1 returned `no surface` for
 texture scanout on all three CPU counts. Native GPU hotplug, IOMMU enforcement
 and interrupt-driven completion also remain open. Logs and failure evidence
 are in D:/WovenHat-OS-output/g2-completion-20261208.
+
+## WovenGraphics G2 P1.4 — Build regression repair (2026-12-08)
+
+Removed the unreachable duplicated PCI probe and unfinished hotplug state.
+The compositor again checks the attached PCI function for removal. VirtIO
+compares live BARs against the enumerated addresses before using cached
+mappings to attach or reset the device. If the comparison or reset fails,
+the existing DMA retention rule applies.
+
+The default build, workspace tests, host Clippy and affected kernel feature
+Clippy passed. QEMU recovery passed on 1, 2 and 4 CPUs, including duplicate
+attach rejection, completion faults, DMA retention during simulated absence,
+fallback, reattachment and reclamation after acknowledged reset.
+Single-output scanout, the dual-output desktop and VirGL readback passed on
+the same CPU counts. Evidence is in D:/WovenHat-OS-output/g2-p14-repair-20261208.
+
+Replacement admission and BAR remapping, guest-observed PCIe removal and
+reinsertion, native GPU hotplug, IOMMU enforcement, interrupt-driven GPU
+completion, and host-side VirGL capture remain open.

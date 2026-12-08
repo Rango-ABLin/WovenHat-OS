@@ -8,10 +8,9 @@
 
 ### P1.4 Native GPU Hotplug and Recovery
 - **Status**: In Progress
-- **Focus**: PCI slot tracking, BAR mapping, GPU attachment/compositor fallback, reattachment with generation gating, DMA page retention until quiescence boundary
-- **Files Modified**: kernel/src/compositor.rs
-- **Test Hooks**: stage20-14-recovery-test (simulated_gpu_removal_self_test), stage20-14-test (monitor capture)
-- **Blocked**: QEMU PCIe hotplug physical hardware evidence
+- **Implemented**: Poll the attached PCI function, check live BARs before using a cached mapping for probe or reset, and preserve DMA when reset cannot be confirmed.
+- **Coverage**: The recovery feature includes fault injection, simulated removal, fallback, and reattachment.
+- **Open**: Rescan and admission for a replacement function, safe remapping after BAR relocation, QEMU PCIe remove/add events, and physical GPU hotplug qualification.
 
 
 

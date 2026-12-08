@@ -12790,3 +12790,7 @@ Codex completed WEX source audit at bf3d1b89. Release build passed; warning-deny
 Codex checking G2 source and archived acceptance evidence. No QEMU lane reserved.
 
 Codex checked G2 at 787dc3b8. P1.4 hotplug draft blocks recovery-feature compilation and does not wire slot/BAR/replacement checks into reattachment. No QEMU run. Evidence: D:/WovenHat-OS-output/g2-current-check-787dc3b8.
+
+Codex reserved the graphics QEMU lane to repair the P1.4 build regression and verify attached-device recovery.
+
+Codex restored attached-device recovery and added live BAR checks. Build, workspace tests, Clippy, and QEMU recovery, single-output, dual-output desktop and VirGL readback passed on 1/2/4 CPUs. Evidence is in D:/WovenHat-OS-output/g2-p14-repair-20261208. Graphics QEMU lane released.
