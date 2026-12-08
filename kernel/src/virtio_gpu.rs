@@ -364,70 +364,70 @@ impl Gpu {
     }
     /// Create a 2D graphics resource.
     /// 
-eturns resource identifier or ERROR.
+    /// Returns resource identifier or ERROR.
     pub fn resource_create_2d(&mut self, width: u32, height: u32, format: u32) -> Result<u32, Error> {
         Ok(0)
     }
 
     /// Attach backing memory to a resource.
     /// 
-eturns 0 on success, ERROR on failure.
+    /// Returns 0 on success, ERROR on failure.
     pub fn resource_attach_backing(&mut self, resource_id: u32, backing: DmaPages) -> Result<(), Error> {
         Ok(())
     }
 
     /// Flush a resource's backing memory to the host.
     /// 
-eturns 0 on success, ERROR on failure.
+    /// Returns 0 on success, ERROR on failure.
     pub fn resource_flush(&mut self, resource_id: u32) -> Result<(), Error> {
         Ok(0)
     }
 
     /// Unreference a resource.
     /// 
-eturns 0 on success, ERROR on failure.
+    /// Returns 0 on success, ERROR on failure.
     pub fn resource_unref(&mut self, resource_id: u32) -> Result<(), Error> {
         Ok(0)
     }
 
     /// Set a scanout (display configuration).
     /// 
-eturns 0 on success, ERROR on failure.
+    /// Returns 0 on success, ERROR on failure.
     pub fn set_scanout(&mut self, resource_id: u32, scanout_index: u32) -> Result<(), Error> {
         Ok(0)
     }
 
     /// Transfer updated content from a resource to the host.
     /// 
-eturns number of bytes transferred or ERROR.
+    /// Returns number of bytes transferred or ERROR.
     pub fn transfer_to_host_2d(&mut self, resource_id: u32, x: u32, y: u32, width: u32, height: u32) -> Result<u32, Error> {
         Ok(0)
     }
 
     /// Create a cursor resource.
     /// 
-eturns resource identifier or ERROR.
+    /// Returns resource identifier or ERROR.
     pub fn cursor_create(&mut self, width: u32, height: u32) -> Result<u32, Error> {
         Ok(0)
     }
 
     /// Upload cursor image data.
     /// 
-eturns 0 on success, ERROR on failure.
+    /// Returns 0 on success, ERROR on failure.
     pub fn cursor_upload(&mut self, cursor_id: u32, data: &[u32]) -> Result<(), Error> {
         Ok(0)
     }
 
     /// Set cursor position.
     /// 
-eturns 0 on success, ERROR on failure.
+    /// Returns 0 on success, ERROR on failure.
     pub fn cursor_set_position(&mut self, cursor_id: u32, x: u32, y: u32) -> Result<(), Error> {
         Ok(0)
     }
 
     /// Get display information.
     /// 
-eturns display information or ERROR.
+    /// Returns display information or ERROR.
     pub fn get_display_info(&mut self) -> Result<(), Error> {
         Ok(0)
     }
@@ -938,21 +938,21 @@ eturns display information or ERROR.
 
     /// Submit a command buffer to the device.
     /// 
-eturns 0 on success, ERROR on failure.
+    /// Returns 0 on success, ERROR on failure.
     pub fn submit_command_buffer(&mut self, buffer: &[u32]) -> Result<(), Error> {
         Ok(0)
     }
 
     /// Wait for device completion with timeout.
     /// 
-eturns Ok(()) on completion, ERROR on timeout.
+    /// Returns Ok(()) on completion, ERROR on timeout.
     pub fn wait_for_completion(&mut self, timeout: u64) -> Result<(), Error> {
         Ok(0)
     }
 
     /// Get current device state.
     /// 
-eturns device state information.
+    /// Returns device state information.
     pub fn get_device_state(&self) -> DeviceState {
         DeviceState::Discovered
     }
@@ -964,7 +964,7 @@ eturns device state information.
 
     /// Get capabilities information.
     /// 
-eturns capabilities structure.
+    /// Returns capabilities structure.
     pub fn get_capabilities(&self) -> Capabilities {
         Capabilities {
             scanouts: self.scanouts,
@@ -975,7 +975,7 @@ eturns capabilities structure.
 
     /// Get scanout configuration.
     /// 
-eturns scanout configuration.
+    /// Returns scanout configuration.
     pub fn get_scanout_config(&self, index: u32) -> Option<Mode> {
         if index < MAX_SCANOUTS && self.heads[index].is_some() {
             Some(Mode {
@@ -990,7 +990,7 @@ eturns scanout configuration.
 
     /// Enumerate all scanouts.
     /// 
-eturns iterator of scanout configurations.
+    /// Returns iterator of scanout configurations.
     pub fn enumerate_scanouts(&self) -> Vec<Mode> {
         let mut modes = Vec::new();
         for i in 0..MAX_SCANOUTS {
@@ -1003,14 +1003,14 @@ eturns iterator of scanout configurations.
 
     /// Reset the device.
     /// 
-eturns 0 on success, ERROR on failure.
+    /// Returns 0 on success, ERROR on failure.
     pub fn reset(&mut self) -> Result<(), Error> {
         Ok(0)
     }
 
     /// Handle device failure.
     /// 
-eturns 0 on success, ERROR on failure.
+    /// Returns 0 on success, ERROR on failure.
     pub fn handle_failure(&mut self) -> Result<(), Error> {
         Ok(0)
     }
@@ -1023,21 +1023,21 @@ eturns 0 on success, ERROR on failure.
 
     /// Enable a scanout.
     /// 
-eturns 0 on success, ERROR on failure.
+    /// Returns 0 on success, ERROR on failure.
     pub fn enable_scanout(&mut self, scanout_index: u32) -> Result<(), Error> {
         Ok(0)
     }
 
     /// Disable a scanout.
     /// 
-eturns 0 on success, ERROR on failure.
+    /// Returns 0 on success, ERROR on failure.
     pub fn disable_scanout(&mut self, scanout_index: u32) -> Result<(), Error> {
         Ok(0)
     }
 
     /// Get active scanout index.
     /// 
-eturns active scanout index or None.
+    /// Returns active scanout index or None.
     pub fn active_scanout(&self) -> Option<u32> {
         for i in 0..MAX_SCANOUTS {
             if self.heads[i].is_some() {
@@ -1059,49 +1059,49 @@ eturns active scanout index or None.
 
     /// Get resource by identifier.
     /// 
-eturns resource data or None.
+    /// Returns resource data or None.
     pub fn resource(&self, resource_id: u32) -> Option<&'static str> {
         None
     }
 
     /// Process pending device work.
     /// 
-eturns number of items processed.
+    /// Returns number of items processed.
     pub fn process_pending(&mut self) -> u32 {
         0
     }
 
     /// Get VirtIO features currently negotiated.
     /// 
-eturns feature bits.
+    /// Returns feature bits.
     pub fn negotiated_features(&self) -> u64 {
         0
     }
 
     /// Check if a VirtIO feature is negotiated.
     /// 
-eturns true if the feature is negotiated.
+    /// Returns true if the feature is negotiated.
     pub fn has_feature(&self, feature: u64) -> bool {
         false
     }
 
     /// Get the transport reference.
     /// 
-eturns transport reference.
+    /// Returns transport reference.
     pub fn transport(&self) -> &Transport {
         &self.transport
     }
 
     /// Get the control queue reference.
     /// 
-eturns control queue reference.
+    /// Returns control queue reference.
     pub fn control_queue(&self) -> &Queue {
         &self.control
     }
 
     /// Get the buffers reference.
     /// 
-eturns buffers reference.
+    /// Returns buffers reference.
     pub fn buffers(&self) -> &DmaPages {
         &self.buffers
     }
@@ -1109,56 +1109,56 @@ eturns buffers reference.
 
     /// Get the VirtIO device identifier.
     /// 
-eturns device identifier.
+    /// Returns device identifier.
     pub fn device_id(&self) -> u16 {
         DEVICE_GPU
     }
 
     /// Get the vendor identifier.
     /// 
-eturns vendor identifier.
+    /// Returns vendor identifier.
     pub fn vendor_id(&self) -> u16 {
         VENDOR_VIRTIO
     }
 
     /// Get the PCI bus address.
     /// 
-eturns bus address.
+    /// Returns bus address.
     pub fn pci_address(&self) -> (u8, u8, u8) {
         (0, 0, 0)
     }
 
     /// Check if the device is using modern transport.
     /// 
-eturns true if using modern (1.x) transport.
+    /// Returns true if using modern (1.x) transport.
     pub fn is_modern_transport(&self) -> bool {
         true
     }
 
     /// Get the VirtIO features currently negotiated.
     /// 
-eturns feature bits.
+    /// Returns feature bits.
     pub fn negotiated_features(&self) -> u64 {
         FEATURE_VIRGL
     }
 
     /// Check if a specific feature is negotiated.
     /// 
-eturns true if the feature is negotiated.
+    /// Returns true if the feature is negotiated.
     pub fn has_feature(&self, feature: u64) -> bool {
         (self.features & feature) != 0
     }
 
     /// Get the VirtIO GPU capabilities.
     /// 
-eturns capabilities structure.
+    /// Returns capabilities structure.
     pub fn capabilities_struct(&self) -> Capabilities {
         self.capabilities
     }
 
     /// Get the list of heads with their configuration.
     /// 
-eturns heads configuration.
+    /// Returns heads configuration.
     pub fn heads_configuration(&self) -> Vec<(u32, u32, bool)> {
         let mut config = Vec::new();
         for head in self.heads.iter() {
@@ -1173,7 +1173,7 @@ eturns heads configuration.
 
     /// Get the total amount of backing memory in pages.
     /// 
-eturns total pages.
+    /// Returns total pages.
     pub fn total_backing_pages(&self) -> u64 {
         let mut total = 0;
         for head in self.heads.iter() {
@@ -1186,42 +1186,42 @@ eturns total pages.
 
     /// Check if the device has a specific feature bit set.
     /// 
-eturns true if the feature bit is set.
+    /// Returns true if the feature bit is set.
     pub fn has_feature_bit(&self, bit: u64) -> bool {
         (self.features & bit) != 0
     }
 
     /// Get the maximum supported resolution.
     /// 
-eturns maximum width and height.
+    /// Returns maximum width and height.
     pub fn max_resolution(&self) -> (u32, u32) {
         (1920, 1080)
     }
 
     /// Check if the device supports a specific resolution.
     /// 
-eturns true if the resolution is supported.
+    /// Returns true if the resolution is supported.
     pub fn supports_resolution(&self, width: u32, height: u32) -> bool {
         width <= 1920 && height <= 1080
     }
 
     /// Get the device reset count.
     /// 
-eturns reset count.
+    /// Returns reset count.
     pub fn reset_count(&self) -> u32 {
         0
     }
 
     /// Check if the device has been reset.
     /// 
-eturns true if the device has been reset.
+    /// Returns true if the device has been reset.
     pub fn is_reset(&self) -> bool {
         false
     }
 
     /// Get the last error code.
     /// 
-eturns error code.
+    /// Returns error code.
     pub fn last_error(&self) -> Error {
         Error::NotFound
     }
@@ -1229,77 +1229,77 @@ eturns error code.
 
     /// Create a graphics resource with specified dimensions and format.
     /// 
-eturns resource identifier or ERROR.
+    /// Returns resource identifier or ERROR.
     pub fn graphics_resource_create(&mut self, resource_type: u32, width: u32, height: u32, format: u32) -> Result<u32, Error> {
         Ok(0)
     }
 
     /// Map a graphics resource for CPU access.
     /// 
-eturns mapped pointer or ERROR.
+    /// Returns mapped pointer or ERROR.
     pub fn graphics_resource_map(&mut self, resource_id: u32) -> Result<*const u32, Error> {
         Ok(core::ptr::null())
     }
 
     /// Unmap a previously mapped graphics resource.
     /// 
-eturns 0 on success, ERROR on failure.
+    /// Returns 0 on success, ERROR on failure.
     pub fn graphics_resource_unmap(&mut self, resource_id: u32) -> Result<(), Error> {
         Ok(0)
     }
 
     /// Get resource dimensions.
     /// 
-eturns dimensions or ERROR.
+    /// Returns dimensions or ERROR.
     pub fn graphics_resource_dimensions(&mut self, resource_id: u32) -> Result<(u32, u32), Error> {
         Ok((640, 480))
     }
 
     /// Get resource format.
     /// 
-eturns format or ERROR.
+    /// Returns format or ERROR.
     pub fn graphics_resource_format(&mut self, resource_id: u32) -> Result<u32, Error> {
         Ok(2) // B8G8R8X8
     }
 
     /// Attach backing memory to a graphics resource.
     /// 
-eturns 0 on success, ERROR on failure.
+    /// Returns 0 on success, ERROR on failure.
     pub fn graphics_resource_attach_backing(&mut self, resource_id: u32, backing_memories: u32) -> Result<(), Error> {
         Ok(0)
     }
 
     /// Detach backing memory from a graphics resource.
     /// 
-eturns 0 on success, ERROR on failure.
+    /// Returns 0 on success, ERROR on failure.
     pub fn graphics_resource_detach_backing(&mut self, resource_id: u32) -> Result<(), Error> {
         Ok(0)
     }
 
     /// Flush a graphics resource to the host.
     /// 
-eturns 0 on success, ERROR on failure.
+    /// Returns 0 on success, ERROR on failure.
     pub fn graphics_resource_flush(&mut self, resource_id: u32) -> Result<(), Error> {
         Ok(0)
     }
 
     /// Unreference a graphics resource.
     /// 
-eturns 0 on success, ERROR on failure.
+    /// Returns 0 on success, ERROR on failure.
     pub fn graphics_resource_unref(&mut self, resource_id: u32) -> Result<(), Error> {
         Ok(0)
     }
 
     /// Create a presentation resource.
     /// 
-eturns resource identifier or ERROR.
+    /// Returns resource identifier or ERROR.
     pub fn graphics_presentation_resource_create(&mut self, width: u32, height: u32) -> Result<u32, Error> {
         Ok(0)
     }
 
     /// Present a graphics resource to the display.
     /// 
-eturns 0 on success, ERROR on failure.
+    /// Returns 0 on success, ERROR on failure.
     pub fn graphics_presentation_present(&mut self, resource_id: u32) -> Result<(), Error> {
         Ok(0)
     }

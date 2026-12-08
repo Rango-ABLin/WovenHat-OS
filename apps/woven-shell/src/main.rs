@@ -915,6 +915,8 @@ struct Desktop {
     compact_view: bool,
     // WeaveLaunch: performance measurement
     launcher_open_tick: u64,
+    // WeaveLaunch: performance tracking
+    last_search_latency: u64,
     /// The first overview frame publishes the panel and search field; the
     /// app grid follows on the next frame so a cold paint cannot stall input.
     query: [u8; MAX_QUERY],
@@ -1019,6 +1021,7 @@ impl Desktop {
         launcher_open: false,
         compact_view: false,
         launcher_open_tick: 0,
+        last_search_latency: 0,
         query: [0; MAX_QUERY],
         search_generation: 0,
         search_history: [[0; MAX_QUERY]; 8],
@@ -1206,10 +1209,11 @@ impl Desktop {
     /// this boot; report it alongside the latency, since the design
     /// brief's "over 64 apps" budget assumes `MAX_APPS` (64) entries and
     /// the demo catalog fixture currently has far fewer.
-    fn log_search_latency(&self) {
+    fn log_search_latency(&mut self) {
         let start = libwoven::ticks();
         let (_, count) = self.filtered();
         let elapsed = libwoven::ticks().saturating_sub(start);
+        self.last_search_latency = elapsed;
         let mut digits = [0u8; 20];
         let elapsed_text = libwoven::format_u64(elapsed, &mut digits);
         let mut count_digits = [0u8; 20];
@@ -2601,6 +2605,14 @@ impl Desktop {
             let recent_text = core::str::from_utf8(recent_str).unwrap_or("0");
             canvas.draw_text_system(right_x - 60, footer_y, "Recent:", theme_muted());
             canvas.draw_text_system(right_x - 24, footer_y, recent_text, theme_muted());
+        }
+        // Show search latency
+        if self.last_search_latency > 0 {
+            let mut lbuf = [0u8; 8];
+            let lat_str = libwoven::format_u64(self.last_search_latency, &mut lbuf);
+            let lat_text = core::str::from_utf8(lat_str).unwrap_or("0");
+            canvas.draw_text_system(search.x + 200, footer_y, "Latency:", theme_muted());
+            canvas.draw_text_system(search.x + 260, footer_y, lat_text, theme_muted());
         }
     }
 
