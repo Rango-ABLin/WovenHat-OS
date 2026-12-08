@@ -193,6 +193,7 @@ def main():
     parser.add_argument('--firmware', type=Path)
     parser.add_argument('--image', type=Path, help='boot an already built Stage 20.14 image')
     parser.add_argument('--x11-scanout', action='store_true', help='capture SDL output on a dedicated X11 display')
+    parser.add_argument('--gpu-dma-isolation', action='store_true', help='enable the bounded VT-d GPU isolation gate')
     parser.add_argument('--intel-iommu', action='store_true',
                         help='require discovery of the emulated Intel VT-d unit')
     parser.add_argument('--timeout', type=float, default=300)
@@ -206,6 +207,8 @@ def main():
     capture.add_argument('--capture-virgl-3d', action='store_true',
                         help='require a pixel-verified VirGL-rendered green frame')
     args = parser.parse_args()
+    if args.gpu_dma_isolation and (args.virgl or args.image):
+        parser.error('GPU DMA isolation requires the built-in 2D fixture')
     if (args.capture_virgl_2d or args.capture_virgl_3d) and not args.virgl:
         parser.error('VirGL capture requires --virgl')
     if args.blob and not args.virgl:
@@ -222,7 +225,8 @@ def main():
     out = root / 'audit-artifacts' / f'stage20.14-{args.cpus}cpu-{time.time_ns()}'
     out.mkdir(parents=True)
     if args.image is None:
-        build = subprocess.run(['cargo', 'run', '--quiet', '--features', 'stage20-14-test', '--', '--print-image'],
+        feature = 'stage20-14-iommu-test' if args.gpu_dma_isolation else 'stage20-14-test'
+        build = subprocess.run(['cargo', 'run', '--quiet', '--features', feature, '--', '--print-image'],
                                cwd=root, text=True, capture_output=True)
         (out / 'build.log').write_text(build.stdout + build.stderr, encoding='utf-8')
         if build.returncode:
@@ -239,6 +243,8 @@ def main():
         display = 'sdl,gl=on'
     gpu_device = ('virtio-gpu-gl-pci,id=gpu0,max_outputs=2' + (',blob=true,hostmem=64M' if args.blob else '')
                   if args.virgl else 'virtio-gpu-pci,id=gpu0,max_outputs=2')
+    if args.gpu_dma_isolation:
+        gpu_device += ',iommu_platform=on'
     vga = 'std'
     if args.x11_scanout:
         vga = 'none'
@@ -252,7 +258,9 @@ def main():
                '-device', 'virtio-blk-pci,drive=boot,bootindex=1',
                '-vga', vga,
                '-device', gpu_device]
-    if args.intel_iommu:
+    if args.gpu_dma_isolation:
+        command += ['-device', 'intel-iommu,aw-bits=39']
+    elif args.intel_iommu:
         command += ['-device', 'intel-iommu']
     window_name = f'virgl-host-{port}'
     if args.x11_scanout:
@@ -302,6 +310,10 @@ def main():
         if not any(line.startswith('[IOMMU] GPU requester ') and ' unit=0x' in line
                    for line in log.splitlines()):
             errors.append('guest did not resolve the GPU requester to a VT-d unit')
+    if args.gpu_dma_isolation:
+        for marker in ('[IOMMU] GPU translation active', '[S20.14] VT-d rejected unmapped GPU DMA PASS'):
+            if marker not in log:
+                errors.append(f'missing GPU DMA isolation marker {marker!r}')
     if process.returncode != 33:
         errors.append(f'exit code {process.returncode}, expected 33')
     if PASS_MARKER not in log:

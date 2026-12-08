@@ -564,7 +564,7 @@ impl Gpu {
         request.extend_from_slice(&0u64.to_le_bytes());
         request.extend_from_slice(&backing.size().to_le_bytes());
         for pages in backing.chunks.iter().take(backing.count).flatten() {
-            request.extend_from_slice(&pages.physical.to_le_bytes());
+            request.extend_from_slice(&pages.device_address().to_le_bytes());
             request.extend_from_slice(&((CHUNK_PAGES * PAGE_SIZE) as u32).to_le_bytes());
             request.extend_from_slice(&0u32.to_le_bytes());
         }
@@ -782,7 +782,7 @@ impl Gpu {
         {
             return Err(Error::TooLarge);
         }
-        let physical = self.buffers.physical;
+        let device_address = self.buffers.device_address();
         let bytes = self.buffers.bytes_mut();
         bytes[..request.len()].copy_from_slice(request);
         bytes[RESPONSE_OFFSET..RESPONSE_OFFSET + 24].fill(0);
@@ -793,8 +793,8 @@ impl Gpu {
         bytes[8..16].copy_from_slice(&fence.to_le_bytes());
         let result = self.transport.exchange(
             &mut self.control,
-            (physical, request.len() as u32),
-            (physical + RESPONSE_OFFSET as u64, response_length),
+            (device_address, request.len() as u32),
+            (device_address + RESPONSE_OFFSET as u64, response_length),
         );
         let written = match result {
             Ok(written) => written,
@@ -927,7 +927,7 @@ impl Gpu {
                     return Err(error.into());
                 }
             };
-            request.extend_from_slice(&pages.physical.to_le_bytes());
+            request.extend_from_slice(&pages.device_address().to_le_bytes());
             request.extend_from_slice(&((CHUNK_PAGES * PAGE_SIZE) as u32).to_le_bytes());
             request.extend_from_slice(&0u32.to_le_bytes());
             *slot = Some(pages);
@@ -1000,7 +1000,7 @@ impl Gpu {
         let mut attach = header(CMD_RESOURCE_ATTACH_BACKING).to_vec();
         attach.extend_from_slice(&7u32.to_le_bytes());
         attach.extend_from_slice(&1u32.to_le_bytes());
-        attach.extend_from_slice(&backing.physical.to_le_bytes());
+        attach.extend_from_slice(&backing.device_address().to_le_bytes());
         attach.extend_from_slice(&((backing.pages * PAGE_SIZE) as u32).to_le_bytes());
         attach.extend_from_slice(&0u32.to_le_bytes());
         self.expect_ok(&attach)?;
@@ -1359,6 +1359,20 @@ fn scanout_self_test() -> bool {
     let start = crate::timer::ticks();
     while crate::timer::ticks().wrapping_sub(start) < 1500 {
         crate::task::yield_now();
+    }
+    #[cfg(feature = "stage20-14-iommu-test")]
+    {
+        let result = gpu.transport.exchange(
+            &mut gpu.control,
+            (crate::hal::vtd::UNMAPPED_TEST_IOVA, 24),
+            (gpu.buffers.device_address() + RESPONSE_OFFSET as u64, 24),
+        );
+        if !step(
+            "VT-d rejected unmapped GPU DMA",
+            crate::hal::vtd::observed_test_fault() && !result.is_ok_and(|written| written >= 24),
+        ) {
+            return false;
+        }
     }
     true
 }

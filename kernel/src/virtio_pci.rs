@@ -34,6 +34,8 @@ const STATUS_FAILED: u8 = 128;
 
 /// Feature bit 32: the device follows virtio 1.x.
 const FEATURE_VERSION_1: u64 = 1 << 32;
+#[cfg(feature = "stage20-14-iommu-test")]
+const FEATURE_ACCESS_PLATFORM: u64 = 1 << 33;
 
 /// Descriptors per queue: enough for a request and its response, with room.
 pub const QUEUE_SIZE: u16 = 16;
@@ -58,22 +60,33 @@ pub enum Error {
 /// frames, and only after the device has confirmed quiescence. Duplicating a
 /// handle would make double-free possible at a device-reset boundary.
 pub struct DmaPages {
-    pub physical: u64,
+    #[cfg(not(feature = "stage20-14-iommu-test"))]
+    physical: u64,
+    device_address: u64,
     pub virtual_address: u64,
     pub pages: usize,
 }
 
 impl DmaPages {
     pub fn allocate(pages: usize) -> Result<Self, Error> {
-        let frame = memory::allocate_contiguous_frames(pages).ok_or(Error::DmaUnavailable)?;
-        let physical = frame.start_address().as_u64();
+        #[cfg(feature = "stage20-14-iommu-test")]
+        let (physical, device_address) =
+            crate::hal::vtd::allocate(pages).ok_or(Error::DmaUnavailable)?;
+        #[cfg(not(feature = "stage20-14-iommu-test"))]
+        let (physical, device_address) = {
+            let frame = memory::allocate_contiguous_frames(pages).ok_or(Error::DmaUnavailable)?;
+            let physical = frame.start_address().as_u64();
+            (physical, physical)
+        };
         let virtual_address = paging::physical_memory_offset()
             .and_then(|offset| offset.checked_add(physical))
             .ok_or(Error::DmaUnavailable)?;
         // SAFETY: the frames were just allocated to this object.
         unsafe { ptr::write_bytes(virtual_address as *mut u8, 0, pages * PAGE_SIZE) };
         Ok(Self {
+            #[cfg(not(feature = "stage20-14-iommu-test"))]
             physical,
+            device_address,
             virtual_address,
             pages,
         })
@@ -85,7 +98,14 @@ impl DmaPages {
     /// before release. Handing these frames to another owner while a queued
     /// descriptor can still reference them would let the device write into
     /// memory it no longer owns.
+    pub fn device_address(&self) -> u64 {
+        self.device_address
+    }
+
     pub fn release(self) {
+        #[cfg(feature = "stage20-14-iommu-test")]
+        crate::hal::vtd::release(self.device_address, self.pages);
+        #[cfg(not(feature = "stage20-14-iommu-test"))]
         for index in 0..self.pages {
             if let Ok(frame) = x86_64::structures::paging::PhysFrame::from_start_address(
                 x86_64::PhysAddr::new(self.physical + (index as u64 * PAGE_SIZE as u64)),
@@ -313,11 +333,15 @@ impl Transport {
             common.write32(0x00, 1)?;
             low | (u64::from(common.read32(0x04)?) << 32)
         };
-        if offered & FEATURE_VERSION_1 == 0 {
+        #[cfg(feature = "stage20-14-iommu-test")]
+        let required = FEATURE_VERSION_1 | FEATURE_ACCESS_PLATFORM;
+        #[cfg(not(feature = "stage20-14-iommu-test"))]
+        let required = FEATURE_VERSION_1;
+        if offered & required != required {
             common.write8(0x14, STATUS_FAILED)?;
             return Err(Error::FeaturesRejected);
         }
-        let accepted = offered & (wanted | FEATURE_VERSION_1);
+        let accepted = offered & (wanted | required);
         common.write32(0x08, 0)?;
         common.write32(0x0c, accepted as u32)?;
         common.write32(0x08, 1)?;
@@ -352,9 +376,9 @@ impl Transport {
         let memory = DmaPages::allocate(1)?;
         let setup = (|| {
             common.write16(0x18, size)?;
-            common.write64(0x20, memory.physical + DESC_OFFSET as u64)?;
-            common.write64(0x28, memory.physical + AVAIL_OFFSET as u64)?;
-            common.write64(0x30, memory.physical + USED_OFFSET as u64)?;
+            common.write64(0x20, memory.device_address() + DESC_OFFSET as u64)?;
+            common.write64(0x28, memory.device_address() + AVAIL_OFFSET as u64)?;
+            common.write64(0x30, memory.device_address() + USED_OFFSET as u64)?;
             common.write16(0x1c, 1)?;
             Ok(())
         })();

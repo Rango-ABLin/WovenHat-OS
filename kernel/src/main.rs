@@ -637,6 +637,11 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
                                     requester.segment, requester.bus, requester.device, requester.function,
                                     route.unit_base, route.reserved_count,
                                 ));
+                                #[cfg(feature = "stage20-14-iommu-test")]
+                                if let Err(error) = hal::vtd::initialize(&dmar, &route, device, hardware.pci) {
+                                    serial::write_line(format_args!("[IOMMU] GPU isolation setup failed: {}", error));
+                                    qemu_test_exit_failure();
+                                }
                                 for (base, limit) in route.reserved.iter().flatten() {
                                     serial::write_line(format_args!(
                                         "[IOMMU] GPU reserved DMA base={:#x} limit={:#x}", base, limit,

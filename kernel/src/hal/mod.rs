@@ -1,3 +1,5 @@
+#[cfg(feature = "stage20-14-iommu-test")]
+pub mod vtd;
 pub mod acpi;
 pub mod cpu;
 pub mod pci;

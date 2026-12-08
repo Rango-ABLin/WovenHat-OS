@@ -12830,3 +12830,23 @@ Codex verified schedulable VirtIO control-queue MSI-X completion and pixel outpu
 Codex implementing desktop GPU presentation outside the compositor lock. Reserving graphics QEMU lane.
 
 Codex completed QEMU qualification of desktop IRQ presentation. MSI-X desktop frames, both heads, recovery, and both BAR relocation paths passed on 1/2/4 CPUs. Build, Clippy and workspace tests passed. Evidence is in D:/WovenHat-OS-output/g2-desktop-irq-20261208. Graphics QEMU lane released.
+
+Codex building and launching interactive QEMU for desktop MSI-X presentation. Using a separate disposable guest data image.
+
+Codex built d279828c for the interactive desktop demo, signed in as Ada, and verified GPU-presented frames on the 4-CPU guest. QEMU is open for hands-on testing. Image, serial log and captures are in D:/WovenHat-OS-output/desktop-irq-interactive-20261208-125117.
+
+Codex implementing the G2 DMA-remapping discovery increment. No QEMU lane reserved yet.
+
+Codex reserving graphics QEMU acceptance lane for VT-d discovery checks.
+
+Codex verified Intel DMAR discovery and Stage 20.14 dual-head preservation with QEMU VT-d on 1/2/4 CPUs. Translation and GPU DMA isolation remain unimplemented. Evidence is in D:/WovenHat-OS-output/g2-dmar-20261208-125601. Graphics QEMU lane released.
+
+Codex implementing G2 VT-d requester routing and reserved-range selection. No QEMU lane reserved yet.
+
+Codex reserving the graphics QEMU lane for VT-d requester routing qualification.
+
+Codex verified Intel VT-d requester routing and dual-head scanout on 1/2/4 CPUs. Evidence is in D:/WovenHat-OS-output/g2-dmar-routing-20261208-133913. Graphics QEMU lane released.
+
+Codex implementing an opt-in Intel VT-d translation gate for VirtIO GPU. No QEMU lane reserved yet.
+
+Codex reserving graphics QEMU lane for VT-d DMA enforcement.
