@@ -3000,6 +3000,7 @@ pub const PCI_CLASS_3D: u8 = 0x01;  // 3D controller
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GraphicsDeviceType {
     VirtIOGPU,
+        #[allow(clippy::upper_case_acronyms)]
     VGA,
     Other,
 }
