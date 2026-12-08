@@ -2373,6 +2373,33 @@ impl Desktop {
                     count_text,
                     theme_muted(),
                 );
+                // Show result type hint
+                let query_lower = query.to_ascii_lowercase();
+                let query_bytes = query_lower.as_bytes();
+                let mut hint = "";
+                for (name, _) in SETTINGS_PAGES {
+                    if name == query_bytes || (query_bytes.len() <= name.len() && name[..query_bytes.len()].eq_ignore_ascii_case(query_bytes)) {
+                        hint = "[Settings]";
+                        break;
+                    }
+                }
+                if hint.is_empty() {
+                    for (cmd, _) in DISCOVERABLE_COMMANDS {
+                        let cmd_str = core::str::from_utf8(cmd).unwrap_or("");
+                        if cmd_str.to_ascii_lowercase().contains(&query_lower) {
+                            hint = "[Command]";
+                            break;
+                        }
+                    }
+                }
+                if !hint.is_empty() {
+                    canvas.draw_text_system(
+                        search.x + search.width - 120,
+                        search.y + (search.height - OVERVIEW_TEXT_HEIGHT) / 2,
+                        hint,
+                        theme_accent(),
+                    );
+                }
             }
         }
 
