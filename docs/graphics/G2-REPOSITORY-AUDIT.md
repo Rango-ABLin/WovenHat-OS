@@ -211,3 +211,9 @@ Same-slot readmission now validates the replacement resources before enabling
 VirtIO memory and bus mastering. The QEMU power-cycle fixture verifies a real
 guest-visible absence and a new BAR assignment. Independent device remove/add
 still requires a hotpluggable QEMU GPU model or physical hardware.
+
+The unconfigured BAR fixture clears the QEMU endpoint BARs and changes the
+bridge prefetch window before slot power-on. QEMU exposes PCI configuration
+space again and WovenHat assigns BAR4 in the window and verifies the endpoint
+before rendering. The test passed on 1, 2 and 4 CPUs. Evidence is in
+D:/WovenHat-OS-output/g2-host-capture-20261208.

@@ -5828,5 +5828,10 @@ containment and overlap before publishing a fresh topology generation. The
 transport parses capabilities against the new BAR sizes and configures fresh
 queues. The previous attachment's DMA stays reserved after disappearance.
 
-Platform firmware or a test fixture must assign the replacement BARs. The
+Assigned replacement BARs remain supported. The
 driver does not move bridge windows or assign resources on a shared bus.
+
+For an unconfigured endpoint on a dedicated downstream bus, the HAL can
+reuse existing bridge windows to assign memory BARs while decoding and bus
+mastering are disabled. The HAL applies the same range and topology checks
+before publishing the device.

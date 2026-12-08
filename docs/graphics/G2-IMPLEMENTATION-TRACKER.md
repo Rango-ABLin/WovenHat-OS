@@ -10,9 +10,9 @@
 - **Status**: In Progress
 - **Implemented**: Poll the attached PCI function, check live BARs before using a cached mapping for probe or reset, and preserve DMA when reset cannot be confirmed.
 - **Coverage**: The recovery feature includes fault injection and simulated removal with a second GPU still present. It checks fallback, DMA retention and reattachment.
-- **Reinsertion scope**: After observed config-space absence, a compatible endpoint with preassigned BARs on a dedicated routed bus can receive a fresh topology generation and VirtIO queues.
-- **Verification**: PCIe slot power cycling, invalid BAR rejection, changed BAR admission, and replacement scanout pixels passed on 1, 2 and 4 CPUs.
-- **Open**: Physical GPU hotplug, QEMU `device_del`/`device_add` with a hotpluggable GPU model, and automatic BAR assignment for an unconfigured replacement.
+- **Reinsertion scope**: After observed config-space absence, a compatible endpoint with preassigned or entirely unconfigured memory BARs on a dedicated routed bus can receive a fresh topology generation and VirtIO queues.
+- **Verification**: PCIe slot power cycling, invalid BAR rejection, automatic memory BAR assignment, and replacement scanout pixels passed on 1, 2 and 4 CPUs.
+- **Open**: Physical GPU hotplug, QEMU `device_del`/`device_add` with a hotpluggable GPU model.
 
 
 

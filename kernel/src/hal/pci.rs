@@ -2365,7 +2365,15 @@ pub fn rebalance_bars(
             1
         };
     }
+    program_bar_plan(address, count, probes, apertures)
+}
 
+fn program_bar_plan(
+    address: Address,
+    count: usize,
+    probes: [Option<bar::Probe>; 6],
+    apertures: &mut assignment::Apertures,
+) -> Result<[Option<assignment::Assignment>; 6], RebalanceError> {
     let assignments = {
         let mut plan = assignment::Plan::new(apertures);
         let mut slot = 0usize;
@@ -2532,20 +2540,19 @@ pub(crate) fn device_address(device: Device) -> Address {
     }
 }
 
-/// Admit a preassigned replacement on a dedicated downstream bus. The caller
+/// Admit a replacement on a dedicated downstream bus. The caller
 /// has already observed absence and retired its old device state.
 #[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
 pub(crate) fn readmit_endpoint(
     previous: Device,
 ) -> Option<(Device, [u64; 6], topology::FunctionHandle)> {
     let address = device_address(previous);
-    let device = probe(address)?;
+    let mut device = probe(address)?;
     if device.vendor_id != previous.vendor_id
         || device.device_id != previous.device_id
         || device.header_type != 0
         || address.function != 0
         || device.command & 4 != 0
-        || !device.bars.iter().any(|bar| bar.valid && bar.address != 0)
     {
         return None;
     }
@@ -2587,6 +2594,10 @@ pub(crate) fn readmit_endpoint(
         crate::serial::write_line(format_args!("[S20.14H] parent memory decoding disabled"));
         return None;
     }
+    if !device.bars.iter().any(|bar| bar.valid && bar.address != 0) {
+        assign_downstream_bars(address, device, windows)?;
+        device = probe(address)?;
+    }
     let mut sizes = [0u64; 6];
     let mut ranges = [(0u64, 0u64); 6];
     let mut index = 0usize;
@@ -2607,13 +2618,7 @@ pub(crate) fn readmit_endpoint(
         }
         let size = probe_bar_size(address, device.header_type, index as u8).ok()?.size;
         let end = bar.address.checked_add(size.checked_sub(1)?)?;
-        let low = if bar.prefetchable { windows.prefetch_low } else { windows.memory };
-        let mut base = u64::from(low & 0xfff0) << 16;
-        let mut limit = u64::from((low & 0xfff0_0000) | 0x000f_ffff);
-        if bar.prefetchable && low & 0x000f_000f == 0x0001_0001 {
-            base |= u64::from(windows.prefetch_base_upper) << 32;
-            limit |= u64::from(windows.prefetch_limit_upper) << 32;
-        }
+        let (base, limit) = downstream_memory_window(windows, bar.prefetchable);
         if !bar.address.is_multiple_of(size)
             || bar.address < base
             || end > limit
@@ -2644,6 +2649,58 @@ pub(crate) fn readmit_endpoint(
     published.topology = candidate;
     published.inventory.devices[index] = Some(device);
     Some((device, sizes, handle))
+}
+
+#[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+fn downstream_memory_window(windows: BridgeRegisterSnapshot, prefetchable: bool) -> (u64, u64) {
+    let low = if prefetchable { windows.prefetch_low } else { windows.memory };
+    let mut base = u64::from(low & 0xfff0) << 16;
+    let mut limit = u64::from((low & 0xfff0_0000) | 0x000f_ffff);
+    if prefetchable && low & 0x000f_000f == 0x0001_0001 {
+        base |= u64::from(windows.prefetch_base_upper) << 32;
+        limit |= u64::from(windows.prefetch_limit_upper) << 32;
+    }
+    (base, limit)
+}
+
+#[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+fn assign_downstream_bars(address: Address, device: Device, windows: BridgeRegisterSnapshot) -> Option<()> {
+    if device.command & 7 != 0 {
+        return None;
+    }
+    let mut probes = [None; 6];
+    let mut index = 0usize;
+    while index < probes.len() {
+        match probe_bar_size(address, device.header_type, index as u8) {
+            Ok(probe) if probe.kind != bar::Kind::Io => {
+                probes[index] = Some(probe);
+                index += if probe.kind == bar::Kind::Memory64 { 2 } else { 1 };
+            }
+            Err(BarProbeError::Probe(bar::Error::InvalidMask)) if !device.bars[index].valid => {
+                index += 1;
+            }
+            _ => return None,
+        }
+    }
+    if probes.iter().all(Option::is_none) {
+        return None;
+    }
+    let range = |prefetchable| {
+        let (base, limit) = downstream_memory_window(windows, prefetchable);
+        let size = limit.checked_sub(base)?.checked_add(1)?;
+        (base != 0).then_some(resource::Range { base, size })
+    };
+    let (memory, prefetch) = (range(false), range(true));
+    if let (Some(memory), Some(prefetch)) = (memory, prefetch) {
+        if memory.base < prefetch.base.checked_add(prefetch.size)?
+            && prefetch.base < memory.base.checked_add(memory.size)?
+        {
+            return None;
+        }
+    }
+    let mut apertures = assignment::Apertures::from_ranges(&[], memory.as_slice(), prefetch.as_slice()).ok()?;
+    let _ = program_bar_plan(address, probes.len(), probes, &mut apertures).ok()?;
+    Some(())
 }
 
 fn read_bars(address: Address, header_type: u8) -> [Bar; 6] {

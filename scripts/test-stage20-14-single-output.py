@@ -24,6 +24,7 @@ COLOURS = ((208, 64, 64), (64, 208, 112), (64, 112, 224), (224, 208, 64))
 REMOVE = re.compile(r"\[S20.14H\] remove bus=(\d+) device=(\d+) bar4=(0x[0-9a-f]+)")
 REMOVED = "[S20.14H] guest observed removal"
 REINSERT_READY = "[S20.14H] replacement ready for capture"
+REINSERT_BAR = re.compile(r"\[S20.14H\] replacement ready for capture bar4=(0x[0-9a-f]+)")
 BAR_REJECTED = "[S20.14H] BAR4 "
 
 
@@ -184,6 +185,28 @@ class PcieFixture:
         finally:
             self.qmp("cont")
 
+    def leave_bars_unassigned(self, bus, slot, bars, old_base):
+        self.qmp("stop")
+        try:
+            self.power(True)
+            if self.config(bus, slot, 0) != 0x10501af4:
+                raise RuntimeError("GPU did not reappear after power-on")
+            self.config(bus, slot, 4, 0, size="w")
+            for index in range(len(bars)):
+                self.config(bus, slot, 0x10 + index * 4, 0)
+            # Reserve a different part of the dedicated port's existing
+            # aperture. Leave all endpoint BAR programming to the guest.
+            window = self.config(0, 5, 0x24)
+            limit = (self.config(0, 5, 0x2c) << 32) | (window & 0xfff00000) | 0xfffff
+            base = (old_base & ~0xfffff) + 0x100000
+            if base + 0xfffff > limit:
+                raise RuntimeError("bridge has no alternate 1 MiB prefetch aperture")
+            self.config(0, 5, 0x28, base >> 32)
+            self.config(0, 5, 0x24, (window & ~0xfff0) | ((base >> 16) & 0xfff0))
+            return base
+        finally:
+            self.qmp("cont")
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -196,8 +219,9 @@ def main():
                         help="run the fault-injected VirtIO recovery gate")
     modes.add_argument("--pcie-reinsert", action="store_true", help="verify a replacement with a changed PCI BAR")
     modes.add_argument("--pcie-power-cycle", action="store_true", help="verify changed-BAR recovery across a PCIe slot power cycle")
+    modes.add_argument("--pcie-auto-bar", action="store_true", help="verify guest assignment of unconfigured GPU BARs")
     args = parser.parse_args()
-    test_pcie = args.pcie_reinsert or args.pcie_power_cycle
+    test_pcie = args.pcie_reinsert or args.pcie_power_cycle or args.pcie_auto_bar
     root = Path(__file__).resolve().parents[1]
     qemu = Path(args.qemu)
     firmware = args.firmware or qemu.parent / "share" / "edk2-x86_64-code.fd"
@@ -236,7 +260,7 @@ def main():
     if test_pcie:
         qtest_port = free_port()
         command[-2:] = ["-global", "ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off",
-                        "-device", "pcie-root-port,id=gpu-port,bus=pcie.0,addr=0x5,chassis=5,pref64-reserve=1M",
+                        "-device", "pcie-root-port,id=gpu-port,bus=pcie.0,addr=0x5,chassis=5,pref64-reserve=4M",
                         "-device", "virtio-gpu-pci,id=gpu0,bus=gpu-port,addr=0x0,max_outputs=1",
                         "-qtest", f"tcp:127.0.0.1:{qtest_port},server=on,wait=off", "-qtest-log", str(out / "qtest.log")]
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
@@ -256,7 +280,7 @@ def main():
             replacement_captured = False
             if qtest_port is not None:
                 fixture_socket = connect(qtest_port, started + 30)
-                fixture = PcieFixture(fixture_socket.makefile("rw", encoding="utf-8", newline="\n"), qmp, args.pcie_power_cycle)
+                fixture = PcieFixture(fixture_socket.makefile("rw", encoding="utf-8", newline="\n"), qmp, not args.pcie_reinsert)
             while process.poll() is None:
                 if time.time() - started > args.timeout:
                     errors.append("timeout")
@@ -272,17 +296,27 @@ def main():
                         old_base = int(match[3], 16)
                         removal = (bus, slot, fixture.remove(bus, slot), old_base)
                     if removal and REMOVED in log and replacement is None:
-                        invalid_base, replacement = fixture.insert(*removal)
-                        (out / "bar-addresses.txt").write_text(
-                            f"old BAR4={old_base:#x}\ninvalid BAR4={invalid_base:#x}\nnew BAR4={replacement:#x}\n",
-                            encoding="utf-8",
-                        )
+                        if args.pcie_auto_bar:
+                            replacement = fixture.leave_bars_unassigned(*removal)
+                            bar_corrected = True
+                        else:
+                            invalid_base, replacement = fixture.insert(*removal)
+                            (out / "bar-addresses.txt").write_text(
+                                f"old BAR4={old_base:#x}\ninvalid BAR4={invalid_base:#x}\nnew BAR4={replacement:#x}\n",
+                                encoding="utf-8",
+                            )
                     if replacement and not bar_corrected and f"{BAR_REJECTED}{invalid_base:#x}.." in log:
                         fixture.correct_bar(bus, slot, replacement, removal[2][4] & 0xf)
                         bar_corrected = True
-                    if bar_corrected and not replacement_captured and f"{REINSERT_READY} bar4={replacement:#x}" in log:
-                        qmp("screendump", filename=str(out / "replacement.ppm"), device="gpu0" if args.pcie_power_cycle else "gpu1", head=0)
+                    ready = REINSERT_BAR.search(log)
+                    if bar_corrected and not replacement_captured and ready and int(ready[1], 16) == replacement:
+                        qmp("screendump", filename=str(out / "replacement.ppm"), device="gpu1" if args.pcie_reinsert else "gpu0", head=0)
                         replacement_captured = True
+                        if args.pcie_auto_bar:
+                            (out / "bar-addresses.txt").write_text(
+                                f"old BAR4={old_base:#x}\nguest-assigned BAR4={replacement:#x}\n",
+                                encoding="utf-8",
+                            )
                 time.sleep(0.2)
             sock.close()
             if fixture_socket is not None:
@@ -338,6 +372,8 @@ def main():
         detail = "guest-observed PCIe reinsertion and changed-BAR pixels verified"
     if args.pcie_power_cycle:
         detail = "PCIe slot power cycle and changed-BAR pixels verified"
+    if args.pcie_auto_bar:
+        detail = "guest BAR assignment and replacement pixels verified"
     print(f"Stage 20.14S: PASS ({args.cpus} CPU, {detail}). Evidence: {out}")
     return 0
 

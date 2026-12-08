@@ -16775,3 +16775,20 @@ The default build, workspace tests, host Clippy and affected kernel Clippy
 passed. The single-output, two-GPU simulated recovery and dual-output desktop
 regressions also passed on 1, 2 and 4 CPUs. Evidence is in
 D:/WovenHat-OS-output/g2-pcie-reinsert-20261208.
+
+### P1.4 automatic BAR assignment
+
+On a dedicated downstream bus with existing bridge windows, the PCI HAL can
+assign an unconfigured replacement's memory BARs after observing the original
+function disappear. It sizes the BARs with decoding and bus mastering
+disabled, plans allocations within the live bridge windows and verifies
+the programmed resources before admitting the function. It leaves bridge
+windows and shared buses under their existing ownership.
+
+QEMU slot power cycling with unassigned BARs passed on 1, 2 and 4 CPUs.
+WovenHat assigned BAR4 at `0xc000100000` and produced the expected output
+pixels. Evidence is in D:/WovenHat-OS-output/g2-host-capture-20261208.
+
+The preassigned-BAR rejection and readmission regression also passed on all
+three CPU counts. The default build, workspace tests, host Clippy, and
+kernel Clippy for the default configuration and affected stage features passed.
