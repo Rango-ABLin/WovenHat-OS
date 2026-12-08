@@ -180,4 +180,17 @@ The G1 foundation is **verified and complete**, providing a solid basis for G2 d
 
 ---
 *Repository audit complete. Proceeding to G2.1 Native GPU Driver Framework implementation.*
-PYEOF
+
+### P1 attachment and completion review follow-up
+
+The compositor serializes attachment and checks ownership before probing or
+programming hardware. Backend attachment and PCI presence are reported
+independently. Queue and scanout backing published to a device remain reserved
+unless reset is acknowledged. Synchronous control requests validate used-ring
+progress, descriptor identity, reply size and the echoed fence. An invalid
+completion retires the command stream until reset.
+
+The QEMU recovery test exercises duplicate attachment, simulated absence with
+DMA retention, software fallback, reattachment and reclamation after reset.
+Fault injection for malformed, late or timed-out completions, native GPU
+hotplug and IOMMU enforcement remain open qualification items.

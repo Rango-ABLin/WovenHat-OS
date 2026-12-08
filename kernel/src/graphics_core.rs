@@ -50,7 +50,9 @@ pub fn status() -> Status {
     let virtio_gpu_present = crate::virtio_gpu::Gpu::device_present();
     #[cfg(not(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test")))]
     let virtio_gpu_present = false;
-    let backend_kind = if virtio_gpu_present && w > 0 && h > 0 {
+    let gpu_attached = crate::compositor::frame_telemetry().capabilities
+        & crate::compositor::FRAME_CAPABILITY_GPU_ATTACHED != 0;
+    let backend_kind = if gpu_attached && w > 0 && h > 0 {
         2
     } else if w > 0 && h > 0 {
         1

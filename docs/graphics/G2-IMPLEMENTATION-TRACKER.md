@@ -54,8 +54,8 @@ Note: G2.1 Framework core complete. All 39+ functions implemented. All cargo che
 
 | WP ID | Status | Completed Files | Evidence |
 |-------|--------|-----------------|----------|
-| G2.3 DMA operations | In Progress | virtio_pci.rs enhanced | DmaPages with IOMMU safety features added |
-| G2.3 IOMMU integration | In Progress | virtio_pci.rs enhanced | Address range validation and ownership tracking |
+| G2.3 DMA operations | In Progress | virtio_pci.rs, virtio_gpu.rs | Published DMA pages stay reserved until device reset is acknowledged |
+| G2.3 IOMMU integration | Open | — | The current transport uses physical DMA addresses. Platform IOMMU enforcement remains open |
 | G2.3 Safety requirements | In Progress | virtio_pci.rs enhanced | Buffer ownership tracking, release protection |
 
 ### G2.4 VirtIO Transport Infrastructure
@@ -64,8 +64,8 @@ Note: G2.1 Framework core complete. All 39+ functions implemented. All cargo che
 |-------|--------|-----------------|----------|
 | G2.4 Queue initialization | In Progress | virtio_pci.rs extended | Queue setup with DMA pages, feature negotiation |
 | G2.4 Queue submission | In Progress | virtio_pci.rs extended | Modern VirtIO 1.x descriptor chain submission |
-| G2.4 Completion waiting | In Progress | virtio_pci.rs enhanced | Used ring polling with timeout handling |
-| G2.4 Modern transport features | Complete | virtio_pci.rs extended | FEATURE_INDIRECT_DESC, FEATURE_OUT_OF_BAND, FEATURE_RING_PACKED, FEATURE_EVENT_IDX |
+| G2.4 Completion waiting | In Progress | virtio_pci.rs, virtio_gpu.rs | Synchronous used-ring polling validates descriptor identity, length and the echoed GPU fence. Malformed and timed-out replies still need fault-injection qualification |
+| G2.4 Modern transport features | In Progress | virtio_pci.rs | VirtIO 1.x negotiation and split queues |
 
 ### G2.5 VirtIO GPU Reference Driver
 
@@ -87,7 +87,7 @@ Note: G2.1 Framework core complete. All 39+ functions implemented. All cargo che
 
 | G2.7 Command submission | In Progress | virtio_gpu.rs extended | submit_3d, submit_command_buffer with fence support |
 | G2.7 Synchronization | In Progress | virtio_gpu.rs extended | CommandFence, wait_for_command_completion, flush_command_queue |
-| G2.7 Queue management | Complete | virtio_gpu.rs extended | Queue initialization, feature negotiation, indirect descriptors and interrupt handling |
+| G2.7 Queue management | In Progress | virtio_pci.rs, virtio_gpu.rs | Synchronous split queue with direct descriptors. Interrupt-driven completion remains open |
 
 ### G2.8 Interrupts and Device Completion
 

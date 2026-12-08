@@ -12767,3 +12767,7 @@ G2 source audit at 74ec0684: stage20-14-test and stage20-14-recovery-test Clippy
 Codex owns G2 P0 build repair in virtio_gpu.rs and virtio_pci.rs and reserves the QEMU lane for Stage 20.14 validation.
 
 G2 P0 accepted after single-output, recovery and dual-output passes on 1/2/4 CPUs. Build and host evidence: D:/WovenHat-OS-output/g2-p0-repair-20261208-084931. QEMU lane released.
+
+Codex working on P1 compositor attachment and VirtIO DMA/completion fixes. Reserving graphics QEMU lane.
+
+Codex completed the bounded P1 review corrections. Default build, workspace tests, Clippy, Stage 20.14 scanout and recovery, desktop capture, and VirGL lifecycle gates passed. QEMU matrix passed on 1/2/4 CPUs. Evidence is in D:/WovenHat-OS-output/g2-p1-fix-20261208-095345. Graphics QEMU lane released.

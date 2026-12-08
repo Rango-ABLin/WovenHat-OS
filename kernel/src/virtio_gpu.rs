@@ -82,6 +82,7 @@ pub enum Error {
     Unsupported,
     Transport(TransportError),
     Device(u32),
+    InvalidCompletion,
     TooLarge,
 }
 
@@ -300,6 +301,7 @@ impl Head {
 }
 
 pub struct Gpu {
+    pci_device: crate::hal::pci::Device,
     transport: Transport,
     control: Queue,
     /// Request and response buffers for the control queue.
@@ -307,6 +309,7 @@ pub struct Gpu {
     pub scanouts: u32,
     capsets: u32,
     pub heads: [Option<Head>; MAX_SCANOUTS],
+    command_failed: bool,
 }
 
 const RESPONSE_OFFSET: usize = 2 * PAGE_SIZE;
@@ -314,10 +317,7 @@ const RESPONSE_OFFSET: usize = 2 * PAGE_SIZE;
 impl Gpu {
     /// Find the first virtio-gpu and bring it up.
     pub fn probe() -> Result<Self, Error> {
-        let device = (0..crate::hal::pci::topology::MAX_FUNCTIONS)
-            .filter_map(crate::hal::pci::device)
-            .find(|device| device.vendor_id == VENDOR_VIRTIO && device.device_id == DEVICE_GPU)
-            .ok_or(Error::NotFound)?;
+        let device = Self::discover().ok_or(Error::NotFound)?;
         let mut transport = Transport::new(
             device,
             FEATURE_VIRGL | {
@@ -331,17 +331,32 @@ impl Gpu {
                 }
             },
         )?;
-        let control = transport.queue(0)?;
-        transport.ready()?;
         let scanouts = transport.device.read32(8)?.min(MAX_SCANOUTS as u32);
         let capsets = transport.device.read32(12)?;
+        let buffers = DmaPages::allocate(4)?;
+        let control = match transport.queue(0) {
+            Ok(control) => control,
+            Err(error) => {
+                buffers.release();
+                return Err(error.into());
+            }
+        };
+        if let Err(error) = transport.ready() {
+            if transport.quiesce().is_ok() {
+                control.release();
+                buffers.release();
+            }
+            return Err(error.into());
+        }
         let gpu = Self {
+            pci_device: device,
             transport,
             control,
-            buffers: DmaPages::allocate(4)?,
+            buffers,
             scanouts,
             capsets,
             heads: [const { None }; MAX_SCANOUTS],
+            command_failed: false,
         };
         let _ = gpu.capabilities();
         Ok(gpu)
@@ -356,20 +371,27 @@ impl Gpu {
     /// removal signal without tearing down the PCI topology (which would make
     /// a same-slot re-add invisible).
     pub fn device_present() -> bool {
+        Self::discover().is_some()
+    }
+
+    fn discover() -> Option<crate::hal::pci::Device> {
+        (0..crate::hal::pci::topology::MAX_FUNCTIONS)
+            .filter_map(crate::hal::pci::device)
+            .find(|device| device.vendor_id == VENDOR_VIRTIO
+                && device.device_id == DEVICE_GPU && Self::pci_present(*device))
+    }
+
+    fn pci_present(device: crate::hal::pci::Device) -> bool {
         #[cfg(feature = "stage20-14-recovery-test")]
         if SIMULATE_ABSENT_DEVICE.load(Ordering::Acquire) {
             return false;
         }
-        (0..crate::hal::pci::topology::MAX_FUNCTIONS)
-            .filter_map(crate::hal::pci::device)
-            .find(|device| device.vendor_id == VENDOR_VIRTIO && device.device_id == DEVICE_GPU)
-            .is_some_and(|device| {
-                let identity =
-                    crate::hal::pci::read_config_dword(device.bus, device.device, device.function, 0);
-                identity != u32::MAX
-                    && identity as u16 == VENDOR_VIRTIO
-                    && (identity >> 16) as u16 == DEVICE_GPU
-            })
+        let identity = crate::hal::pci::read_config_dword(device.bus, device.device, device.function, 0);
+        identity == (u32::from(DEVICE_GPU) << 16) | u32::from(VENDOR_VIRTIO)
+    }
+
+    pub(crate) fn is_present(&self) -> bool {
+        Self::pci_present(self.pci_device)
     }
 
     /// Confirm device quiescence and release every DMA page this GPU owns.
@@ -377,7 +399,7 @@ impl Gpu {
     /// If reset cannot be confirmed, retain the frames. PCI config-space
     /// absence alone does not establish that outstanding DMA has drained.
     pub fn shutdown(self) -> bool {
-        if !Self::device_present() || self.transport.quiesce().is_err() {
+        if !self.is_present() || self.transport.quiesce().is_err() {
             return false;
         }
         for head in self.heads.into_iter().flatten() {
@@ -529,7 +551,8 @@ impl Gpu {
         let mut request = header(CMD_GET_CAPSET_INFO).to_vec();
         request.extend_from_slice(&index.to_le_bytes());
         request.extend_from_slice(&0u32.to_le_bytes());
-        match self.command(&request, 48)? {
+        // Control header, capset ID, maximum version, maximum size and padding.
+        match self.command(&request, 40)? {
             RESP_OK_CAPSET_INFO => {
                 let response = &self.buffers.bytes()[RESPONSE_OFFSET + 24..];
                 let word = |offset: usize| {
@@ -622,7 +645,7 @@ impl Gpu {
         width: u32,
         height: u32,
     ) -> Result<(), Error> {
-        if index >= self.scanouts as usize {
+        if index >= self.scanouts as usize || self.heads[index].is_some() {
             return Err(Error::NotFound);
         }
         if resource_id != 0 && (width == 0 || height == 0) {
@@ -709,25 +732,49 @@ impl Gpu {
     /// Send `request` (built in the request buffer) and return the response
     /// type; the response body stays in the response buffer.
     fn command(&mut self, request: &[u8], response_length: u32) -> Result<u32, Error> {
-        if request.len() > RESPONSE_OFFSET {
+        use core::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_FENCE: AtomicU64 = AtomicU64::new(1);
+        if self.command_failed {
+            return Err(Error::InvalidCompletion);
+        }
+        if request.len() < 24 || request.len() > RESPONSE_OFFSET
+            || !(24..=RESPONSE_OFFSET as u32).contains(&response_length)
+        {
             return Err(Error::TooLarge);
         }
         let physical = self.buffers.physical;
         let bytes = self.buffers.bytes_mut();
         bytes[..request.len()].copy_from_slice(request);
         bytes[RESPONSE_OFFSET..RESPONSE_OFFSET + 24].fill(0);
-        self.transport.exchange(
+        // A fence echoed in the response binds it to this submission even
+        // across queue resets and replacement attachments.
+        let fence = NEXT_FENCE.fetch_add(1, Ordering::Relaxed);
+        bytes[4] |= 1;
+        bytes[8..16].copy_from_slice(&fence.to_le_bytes());
+        let result = self.transport.exchange(
             &mut self.control,
             (physical, request.len() as u32),
             (physical + RESPONSE_OFFSET as u64, response_length),
-        )?;
+        );
         let response = &self.buffers.bytes()[RESPONSE_OFFSET..];
-        Ok(u32::from_le_bytes([
-            response[0],
-            response[1],
-            response[2],
-            response[3],
-        ]))
+        let written = match result {
+            Ok(written) => written,
+            Err(error) => {
+                self.command_failed = true;
+                return Err(error.into());
+            }
+        };
+        let response_type = u32::from_le_bytes(response[..4].try_into().unwrap());
+        let valid_size = if response_type < 0x1200 {
+            written == response_length
+        } else {
+            (24..=response_length).contains(&written)
+        };
+        if !valid_size || response[4] & 1 == 0 || response[8..16] != fence.to_le_bytes() {
+            self.command_failed = true;
+            return Err(Error::InvalidCompletion);
+        }
+        Ok(response_type)
     }
 
     fn expect_ok(&mut self, request: &[u8]) -> Result<(), Error> {
@@ -791,19 +838,25 @@ impl Gpu {
         request.extend_from_slice(&resource.to_le_bytes());
         request.extend_from_slice(&(chunks as u32).to_le_bytes());
         for slot in head.chunks.iter_mut().take(chunks) {
-            let pages = DmaPages::allocate(CHUNK_PAGES)?;
+            let pages = match DmaPages::allocate(CHUNK_PAGES) {
+                Ok(pages) => pages,
+                Err(error) => {
+                    head.release();
+                    return Err(error.into());
+                }
+            };
             request.extend_from_slice(&pages.physical.to_le_bytes());
             request.extend_from_slice(&((CHUNK_PAGES * PAGE_SIZE) as u32).to_le_bytes());
             request.extend_from_slice(&0u32.to_le_bytes());
             *slot = Some(pages);
         }
+        self.heads[index] = Some(head);
         self.expect_ok(&request)?;
         let mut request = header(CMD_SET_SCANOUT).to_vec();
         for value in [0, 0, width, height, index as u32, resource] {
             request.extend_from_slice(&value.to_le_bytes());
         }
         self.expect_ok(&request)?;
-        self.heads[index] = Some(head);
         Ok(())
     }
 

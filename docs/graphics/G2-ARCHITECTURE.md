@@ -210,8 +210,8 @@ VirtIO GPU Init Sequence:
 | Do not fabricate device responses | ✅ Yes |
 | Do not claim physical GPU acceleration without evidence | ✅ Yes |
 | Do not expose unrestricted GPU hardware access | ✅ Yes |
-| Do not permit arbitrary DMA access | ✅ Yes (IOMMU where available) |
-| Do not release memory while hardware may access it | ✅ Yes |
+| Do not permit arbitrary DMA access | Platform IOMMU enforcement remains open |
+| Do not release memory while hardware may access it | Published VirtIO queue and scanout pages stay reserved until an acknowledged reset. Native coverage remains open |
 | Do not signal fences before actual completion | ✅ Yes |
 | Do not expose unrestricted device command streams | ✅ Yes |
 | Do not bypass graphics resource ownership | ✅ Yes |

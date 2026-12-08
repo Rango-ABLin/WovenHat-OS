@@ -5784,3 +5784,18 @@ Disable Slot retains the affected DMA backing.
 Explorer Refresh rescans the current directory on a completed toolbar click
 or keyboard shortcut. Workspace cancellation clears the armed toolbar
 gesture before the shell sends its synthetic release.
+
+## G2 P1 VirtIO attachment and completion corrections
+
+The compositor serializes attach with recovery and reset. It checks for
+an existing attachment before probing and publishes the new surface and
+GPU together. The driver tracks the selected PCI function for removal and
+shutdown. Graphics status reports the registered presence and attached
+backend separately.
+
+Queue and scanout setup retain device-visible DMA on uncertain teardown.
+The synchronous split queue checks the used entry and reported size, and
+VirtIO GPU checks the echoed fence before accepting a response. Transport
+and invalid completion failures retire that command stream until reset.
+The transport uses physical DMA addresses. IOMMU enforcement, native
+quiescence and interrupt-driven completion need separate qualification.

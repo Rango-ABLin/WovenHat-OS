@@ -49,6 +49,7 @@ pub enum Error {
     FeaturesRejected,
     QueueUnavailable,
     Timeout,
+    InvalidCompletion,
 }
 
 /// A page of memory the device may read or write, owned by the driver.
@@ -311,12 +312,24 @@ impl Transport {
             return Err(Error::QueueUnavailable);
         }
         let memory = DmaPages::allocate(1)?;
-        common.write16(0x18, size)?;
-        common.write64(0x20, memory.physical + DESC_OFFSET as u64)?;
-        common.write64(0x28, memory.physical + AVAIL_OFFSET as u64)?;
-        common.write64(0x30, memory.physical + USED_OFFSET as u64)?;
-        let notify_off = u64::from(common.read16(0x1e)?);
-        common.write16(0x1c, 1)?;
+        let setup = (|| {
+            common.write16(0x18, size)?;
+            common.write64(0x20, memory.physical + DESC_OFFSET as u64)?;
+            common.write64(0x28, memory.physical + AVAIL_OFFSET as u64)?;
+            common.write64(0x30, memory.physical + USED_OFFSET as u64)?;
+            let notify_off = u64::from(common.read16(0x1e)?);
+            common.write16(0x1c, 1)?;
+            Ok(notify_off)
+        })();
+        let notify_off = match setup {
+            Ok(offset) => offset,
+            Err(error) => {
+                if self.quiesce().is_ok() {
+                    memory.release();
+                }
+                return Err(error);
+            }
+        };
         let notify = self.notify.physical + notify_off * u64::from(self.notify_multiplier);
         Ok(Queue {
             index,
@@ -364,6 +377,7 @@ impl Transport {
         request: (u64, u32),
         response: (u64, u32),
     ) -> Result<u32, Error> {
+        let page = paging::map_mmio(queue.notify & !0xfff).map_err(|_| Error::MmioUnavailable)?;
         queue.write_desc(0, request.0, request.1, DESC_F_NEXT, 1);
         queue.write_desc(1, response.0, response.1, DESC_F_WRITE, 0);
         let slot = usize::from(queue.next_avail % QUEUE_SIZE);
@@ -377,7 +391,6 @@ impl Transport {
         }
         queue.next_avail = queue.next_avail.wrapping_add(1);
         fence(Ordering::SeqCst);
-        let page = paging::map_mmio(queue.notify & !0xfff).map_err(|_| Error::MmioUnavailable)?;
         // SAFETY: the queue's mapped notification register.
         unsafe { ptr::write_volatile((page + (queue.notify & 0xfff)) as *mut u16, queue.index) };
         for _ in 0..POLL_LIMIT {
@@ -387,6 +400,11 @@ impl Transport {
             if used != queue.last_used {
                 let slot = usize::from(queue.last_used % QUEUE_SIZE);
                 let entry = USED_OFFSET + 4 + slot * 8;
+                if used != queue.last_used.wrapping_add(1)
+                    || bytes[entry..entry + 4] != 0u32.to_le_bytes()
+                {
+                    return Err(Error::InvalidCompletion);
+                }
                 let written = u32::from_le_bytes([
                     bytes[entry + 4],
                     bytes[entry + 5],

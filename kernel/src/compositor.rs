@@ -90,6 +90,8 @@ pub enum Error {
     /// The new surface could not be allocated; the display keeps its
     /// previous scale and geometry.
     OutOfMemory,
+    /// A GPU is already attached; call detach_gpu() first.
+    AlreadyAttached,
 }
 
 struct State {
@@ -170,6 +172,16 @@ struct State {
     feature = "stage20-14-test",
     feature = "stage20-14b-test"
 ))]
+/// Owned GPU outputs attached to the compositor surface.
+///
+/// This struct takes ownership of the following resources:
+/// - `gpu`: The VirtIO GPU device, including its control queue, command
+///   buffers, and scanout backing DMA pages. Released via `detach_gpu()`.
+/// - `heads`: Scanout head configuration count.
+/// - `width`, `height`: Framebuffer dimensions in pixels.
+/// - `virgl_context`/`virgl_resource`: VirGL rendering context and resource
+///   (Stage 20.14 test feature). Released via `gpu.detach_resource()` and
+///   `gpu.unref_resource()` during teardown.
 struct GpuOutputs {
     gpu: crate::virtio_gpu::Gpu,
     heads: usize,
@@ -661,7 +673,7 @@ fn present_state(state: &mut State) -> Result<usize, Error> {
     present_framebuffer(state)
 }
 
-/// Quiesce the attached virtio-gpu and return every page it owns.
+/// Retire the attachment. Release DMA only after the device acknowledges reset.
 #[cfg(any(
     not(feature = "qemu-test"),
     feature = "stage20-14-test",
@@ -672,7 +684,7 @@ fn detach_gpu(state: &mut State) {
         #[cfg(feature = "stage20-14-test")]
         let mut outputs = outputs;
         #[cfg(feature = "stage20-14-test")]
-        if outputs.virgl_context != 0 {
+        if outputs.virgl_context != 0 && outputs.gpu.is_present() {
             let _ = outputs.gpu.detach_resource(outputs.virgl_context, outputs.virgl_resource);
             let _ = outputs.gpu.unref_resource(outputs.virgl_resource);
             let _ = outputs.gpu.destroy_context(outputs.virgl_context);
@@ -845,52 +857,62 @@ fn present_gpu(state: &mut State) -> Result<usize, Error> {
     feature = "stage20-14b-test"
 ))]
 fn configured_gpu_outputs(mut gpu: crate::virtio_gpu::Gpu) -> Result<GpuOutputs, Error> {
-    if gpu.scanouts == 0 {
-        return Err(Error::NoDisplay);
-    }
-    let modes = gpu.display_info().map_err(|_| Error::NoDisplay)?;
-    for (index, mode) in modes.iter().enumerate().filter(|(_, mode)| mode.enabled) {
-        crate::serial::write_line(format_args!(
-            "[DISPLAY] virtio-gpu mode head={} {}x{}",
-            index, mode.width, mode.height
-        ));
-    }
-    let reported = match modes[0] {
-        mode if mode.enabled && mode.width > 0 && mode.height > 0 => (
-            mode.width.min(MAX_GPU_OUTPUT_WIDTH),
-            mode.height.min(MAX_GPU_OUTPUT_HEIGHT),
-        ),
-        _ => (1024, 768),
+    let geometry = (|| {
+        if gpu.scanouts == 0 {
+            return Err(Error::NoDisplay);
+        }
+        let modes = gpu.display_info().map_err(|_| Error::NoDisplay)?;
+        for (index, mode) in modes.iter().enumerate().filter(|(_, mode)| mode.enabled) {
+            crate::serial::write_line(format_args!(
+                "[DISPLAY] virtio-gpu mode head={} {}x{}",
+                index, mode.width, mode.height
+            ));
+        }
+        let reported = match modes[0] {
+            mode if mode.enabled && mode.width > 0 && mode.height > 0 => (
+                mode.width.min(MAX_GPU_OUTPUT_WIDTH),
+                mode.height.min(MAX_GPU_OUTPUT_HEIGHT),
+            ),
+            _ => (1024, 768),
+        };
+        // A virtio-vga device can expose a conservative 640x480 resource mode
+        // while UEFI has already established a larger, valid GOP framebuffer.
+        // For a single head, retain that firmware geometry so the GPU path does
+        // not silently shrink or stretch the desktop during handoff. Multi-head
+        // devices keep the reported per-head mode because the boot framebuffer
+        // is not a reliable geometry source for each output.
+        let (width, height) = if gpu.scanouts == 1 {
+            crate::terminal::framebuffer_info()
+                .map(|info| {
+                    (
+                        (info.width as u32).min(MAX_GPU_OUTPUT_WIDTH),
+                        (info.height as u32).min(MAX_GPU_OUTPUT_HEIGHT),
+                    )
+                })
+                .filter(|&(width, height)| width > 0 && height > 0)
+                .unwrap_or(reported)
+        } else {
+            reported
+        };
+        let heads = (gpu.scanouts as usize)
+            .min(MAX_OUTPUTS)
+            .min((MAX_WIDTH / width) as usize);
+        if heads == 0 {
+            return Err(Error::NoDisplay);
+        }
+        for head in 0..heads {
+            gpu.set_mode(head, width, height)
+                .map_err(|_| Error::NoDisplay)?;
+        }
+        Ok((heads, width, height))
+    })();
+    let (heads, width, height) = match geometry {
+        Ok(geometry) => geometry,
+        Err(error) => {
+            let _ = gpu.shutdown();
+            return Err(error);
+        }
     };
-    // A virtio-vga device can expose a conservative 640x480 resource mode
-    // while UEFI has already established a larger, valid GOP framebuffer.
-    // For a single head, retain that firmware geometry so the GPU path does
-    // not silently shrink or stretch the desktop during handoff. Multi-head
-    // devices keep the reported per-head mode because the boot framebuffer
-    // is not a reliable geometry source for each output.
-    let (width, height) = if gpu.scanouts == 1 {
-        crate::terminal::framebuffer_info()
-            .map(|info| {
-                (
-                    (info.width as u32).min(MAX_GPU_OUTPUT_WIDTH),
-                    (info.height as u32).min(MAX_GPU_OUTPUT_HEIGHT),
-                )
-            })
-            .filter(|&(width, height)| width > 0 && height > 0)
-            .unwrap_or(reported)
-    } else {
-        reported
-    };
-    let heads = (gpu.scanouts as usize)
-        .min(MAX_OUTPUTS)
-        .min((MAX_WIDTH / width) as usize);
-    if heads == 0 {
-        return Err(Error::NoDisplay);
-    }
-    for head in 0..heads {
-        gpu.set_mode(head, width, height)
-            .map_err(|_| Error::NoDisplay)?;
-    }
     Ok(GpuOutputs {
         gpu,
         heads,
@@ -909,8 +931,8 @@ fn configured_gpu_outputs(mut gpu: crate::virtio_gpu::Gpu) -> Result<GpuOutputs,
     feature = "stage20-14b-test"
 ))]
 fn recover_gpu_outputs_in_state(state: &mut State) -> Result<(), Error> {
-    // Quiesce the failed device and reclaim its pages before probing resets
-    // and reconfigures a fresh queue set.
+    // Retire the old queues before configuring a replacement. The old DMA
+    // pages stay reserved if the device does not acknowledge reset.
     detach_gpu(state);
     let gpu = crate::virtio_gpu::Gpu::probe().map_err(|_| Error::NoDisplay)?;
     state.gpu = Some(configured_gpu_outputs(gpu)?);
@@ -930,19 +952,29 @@ fn recover_gpu_outputs_in_state(state: &mut State) -> Result<(), Error> {
     feature = "stage20-14b-test"
 ))]
 pub fn attach_gpu_outputs() -> Result<usize, Error> {
+    // The compositor mutex serializes hardware initialization with recovery
+    // and reset. Verify ownership before the first device register write.
+    let mut guard = STATE.lock();
+    let state = guard.as_mut().ok_or(Error::NotReady)?;
+    if state.gpu.is_some() {
+        return Err(Error::AlreadyAttached);
+    }
     let gpu = crate::virtio_gpu::Gpu::probe().map_err(|_| Error::NoDisplay)?;
     let outputs = configured_gpu_outputs(gpu)?;
     let heads = outputs.heads;
-    let scale = {
-        let mut guard = STATE.lock();
-        let state = guard.as_mut().ok_or(Error::NotReady)?;
-        state.gpu = Some(outputs);
-        state.gpu_generation = state.gpu_generation.wrapping_add(1);
-        state.gpu_recovery_attempted = false;
-        state.gpu_readd_pending = false;
-        state.scale
+    let width = ((outputs.width * heads as u32) / state.scale).clamp(1, MAX_WIDTH);
+    let height = (outputs.height / state.scale).clamp(1, MAX_HEIGHT);
+    let Some(surface) = Surface::try_new(width as usize, height as usize) else {
+        let _ = outputs.gpu.shutdown();
+        return Err(Error::OutOfMemory);
     };
-    rescale_to(scale, None)?;
+    state.surface = surface;
+    state.damage.clear();
+    state.damage.add(state.surface.bounds());
+    state.gpu = Some(outputs);
+    state.gpu_generation = state.gpu_generation.wrapping_add(1);
+    state.gpu_recovery_attempted = false;
+    state.gpu_readd_pending = false;
     Ok(heads)
 }
 
@@ -1040,7 +1072,11 @@ pub fn poll_gpu_hotplug() -> bool {
     let Some(state) = guard.as_mut() else {
         return false;
     };
-    if !present {
+    if !state
+        .gpu
+        .as_ref()
+        .map_or(present, |outputs| outputs.gpu.is_present())
+    {
         if state.gpu.is_some() {
             detach_gpu(state);
             state.gpu_recovery_attempted = true;
@@ -1081,6 +1117,15 @@ pub fn recovery_self_test() -> bool {
     if attach_gpu_outputs().is_err() || activate_display().is_err() {
         return false;
     }
+    let before = frame_telemetry().gpu_generation;
+    let frames = crate::memory::stats().allocated_frames;
+    if attach_gpu_outputs() != Err(Error::AlreadyAttached)
+        || frame_telemetry().gpu_generation != before
+        || crate::memory::stats().allocated_frames != frames
+    {
+        return false;
+    }
+    crate::serial::write_line(format_args!("[S20.14R] duplicate attachment refused before reconfiguration"));
     INJECT_GPU_FAILURE.store(true, Ordering::Release);
     let recovered = present().is_ok_and(|pixels| pixels > 0)
         && STATE.lock().as_ref().is_some_and(|state| {
@@ -1142,8 +1187,11 @@ fn simulated_gpu_removal_self_test() -> bool {
         "[S20.14R] simulated removal: detached={detached} DMA_retained={retained} fallback={fallback} reattached={attached} pass={passed}"
     ));
     deactivate_display();
+    let before_reset = crate::memory::stats().allocated_frames;
     reset();
-    passed
+    let reclaimed = crate::memory::stats().allocated_frames < before_reset;
+    crate::serial::write_line(format_args!("[S20.14R] acknowledged reset released frames: {reclaimed}"));
+    passed && reclaimed
 }
 
 /// Stage 20.14S acceptance: exercise the production compositor through a
@@ -1823,6 +1871,14 @@ pub fn reset() {
     }
     if guard.as_ref().is_some_and(|state| state.presenting) {
         crate::terminal::set_display_owned(false);
+    }
+    #[cfg(any(
+        not(feature = "qemu-test"),
+        feature = "stage20-14-test",
+        feature = "stage20-14b-test"
+    ))]
+    if let Some(state) = guard.as_mut() {
+        detach_gpu(state);
     }
     *guard = None;
 }

@@ -16678,3 +16678,22 @@ Evidence: D:/WovenHat-OS-output/terminal-screen-20261207-145245.
 Restored the previously qualified VirtIO transport and GPU implementation and removed the unused draft PCI discovery helpers. Graphics status and device registration use the restored probe. Updated the Stage 20.14b assertion for current bottom taskbar geometry and wallpaper colors while preserving primary-only and host scanout checks.
 
 Workspace tests and warning-denying host, default kernel and Stage 20.14 feature Clippy passed. Single-output scanout, recovery with simulated DMA retention and dual-output desktop scanout each passed on 1/2/4 CPUs. Original failures and repaired run logs are in D:/WovenHat-OS-output/g2-p0-repair-20261208-084931. Later G2 work packages retain their own acceptance requirements.
+
+## WovenGraphics G2 P1 — VirtIO review corrections (2026-12-08)
+
+The compositor rejects duplicate GPU attachment before touching hardware and
+tracks which PCI function owns the active display. Backend status reports the
+active attachment separately from PCI presence. The queue checks completion
+progress, descriptor identity, response size and the echoed command fence.
+Published DMA stays reserved when reset cannot be acknowledged.
+
+The default build, workspace tests, host Clippy and affected kernel feature
+Clippy passed. The Stage 20.14 low-level two-monitor test, single-output
+capture, simulated recovery and two-monitor desktop capture passed on 1, 2
+and 4 CPUs. VirGL capability discovery, context and resource lifecycle, and
+command submission passed on the same CPU counts. VirGL visual scanout
+remains open.
+
+Native GPU hotplug, platform IOMMU enforcement, interrupt-driven completion
+and malformed or timed-out completion fault injection remain open. Evidence
+is retained in D:/WovenHat-OS-output/g2-p1-fix-20261208-095345.
