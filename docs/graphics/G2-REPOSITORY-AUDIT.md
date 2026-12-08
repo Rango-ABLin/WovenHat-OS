@@ -62,7 +62,7 @@ Located primarily in `kernel/src/`, with additional files across the repository.
 | Explorer file access | ✅ Complete |
 | WOVENLOG output | ✅ Complete |
 | Mouse reconnect on native hardware | ✅ Complete |
-| GPU hotplug and DMA safety | ✅ Complete |
+| Native GPU hotplug and DMA safety | Open for G2 qualification |
 | Frozen six-row desktop matrix | ✅ Complete |
 | Simulated GPU removal/DMA retention | ✅ Complete |
 
@@ -192,5 +192,7 @@ completion retires the command stream until reset.
 
 The QEMU recovery test exercises duplicate attachment, simulated absence with
 DMA retention, software fallback, reattachment and reclamation after reset.
-Fault injection for malformed, late or timed-out completions, native GPU
-hotplug and IOMMU enforcement remain open qualification items.
+The follow-up recovery gate injects missing, wrong-descriptor, short and
+stale-fence completions at the guest's read boundary. It checks command-stream
+retirement and an acknowledged reset. Native GPU hotplug and IOMMU
+enforcement remain open qualification items.

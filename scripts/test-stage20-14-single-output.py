@@ -18,6 +18,7 @@ import time
 READY = "[S20.14S] ready for capture"
 PASS = "[S20.14S] single-output GPU: PASSED"
 RECOVERY_PASS = "[S20.14R] VirtIO presentation recovery: PASSED"
+COMPLETION_FAULTS_PASS = "[S20.14R] completion faults: PASSED"
 COLOURS = ((208, 64, 64), (64, 208, 112), (64, 112, 224), (224, 208, 64))
 
 
@@ -122,9 +123,6 @@ def main():
                     errors.append("timeout")
                     break
                 log = serial.read_text(errors="replace") if serial.exists() else ""
-                if args.recovery and RECOVERY_PASS in log:
-                    captured = True
-                    break
                 if not args.recovery and not captured and READY in log:
                     captured = True
                     qmp("screendump", filename=str(out / "head0.ppm"), device="gpu0", head=0)
@@ -137,19 +135,15 @@ def main():
                 process.kill()
                 process.wait()
     log = serial.read_text(errors="replace") if serial.exists() else ""
-    if args.recovery and RECOVERY_PASS in log:
-        captured = True
-    if not args.recovery and process.returncode != 33:
+    if process.returncode != 33:
         errors.append(f"exit code {process.returncode}, expected 33")
     if args.recovery:
-        if RECOVERY_PASS not in log:
-            errors.append(f"missing {RECOVERY_PASS!r}")
+        for marker in (COMPLETION_FAULTS_PASS, RECOVERY_PASS):
+            if marker not in log:
+                errors.append(f"missing {marker!r}")
     elif PASS not in log:
         errors.append(f"missing {PASS!r}")
-    if args.recovery:
-        if not captured:
-            errors.append("recovery gate did not complete")
-    elif not captured or not (out / "head0.ppm").exists():
+    if not args.recovery and (not captured or not (out / "head0.ppm").exists()):
         errors.append("single-output scanout was not captured")
     elif not args.recovery:
         width, height, pixels = read_ppm(out / "head0.ppm")

@@ -47,9 +47,9 @@ const CMD_RESOURCE_UNREF: u32 = 0x0102;
 #[cfg(feature = "stage20-14-test")]
 const CMD_RESOURCE_CREATE_3D: u32 = 0x0204;
 #[cfg(feature = "stage20-14-test")]
-const CMD_SUBMIT_3D: u32 = 0x0207;
+const CMD_TRANSFER_FROM_HOST_3D: u32 = 0x0206;
 #[cfg(feature = "stage20-14-test")]
-const CMD_TRANSFER_TO_HOST_3D: u32 = 0x0209;
+const CMD_SUBMIT_3D: u32 = 0x0207;
 const RESP_OK_NODATA: u32 = 0x1100;
 const RESP_OK_DISPLAY_INFO: u32 = 0x1101;
 #[cfg(feature = "stage20-14-test")]
@@ -203,7 +203,7 @@ impl VirglStream {
         resource_id: u32,
         format: u32,
     ) -> Result<(), Error> {
-        self.command(1, 8, &[surface_handle, resource_id, format, 0, 1])
+        self.command(1, 8, &[surface_handle, resource_id, format, 0, 0])
     }
 
     pub fn set_framebuffer_color(&mut self, surface_handle: u32) -> Result<(), Error> {
@@ -211,7 +211,8 @@ impl VirglStream {
     }
 
     pub fn clear_color(&mut self, rgba: [u32; 4]) -> Result<(), Error> {
-        self.command(7, 0, &[1, rgba[0], rgba[1], rgba[2], rgba[3], 0, 0, 0])
+        const CLEAR_COLOR0: u32 = 1 << 2;
+        self.command(7, 0, &[CLEAR_COLOR0, rgba[0], rgba[1], rgba[2], rgba[3], 0, 0, 0])
     }
 
     pub fn destroy_surface(&mut self, surface_handle: u32) -> Result<(), Error> {
@@ -658,34 +659,6 @@ impl Gpu {
         self.expect_ok(&request)
     }
 
-    /// Transfer a rectangle from the resource's backing pages to the host.
-    #[cfg(feature = "stage20-14-test")]
-    pub fn transfer_to_host_3d(
-        &mut self,
-        resource_id: u32,
-        x: u32,
-        y: u32,
-        width: u32,
-        height: u32,
-        stride: u32,
-    ) -> Result<(), Error> {
-        if !self.capabilities().virgl {
-            return Err(Error::Unsupported);
-        }
-        let mut request = header(CMD_TRANSFER_TO_HOST_3D).to_vec();
-        // box: x, y, z, w, h, d
-        for value in [x, y, 0u32, width, height, 1u32] {
-            request.extend_from_slice(&value.to_le_bytes());
-        }
-        // offset, level, stride, layer_stride
-        request.extend_from_slice(&0u64.to_le_bytes());
-        for value in [0u32, stride, 0u32] {
-            request.extend_from_slice(&value.to_le_bytes());
-        }
-        request.extend_from_slice(&resource_id.to_le_bytes());
-        self.expect_ok(&request)
-    }
-
     /// Detach a resource from a VIRGL context.
     #[cfg(feature = "stage20-14-test")]
     pub fn detach_resource(&mut self, context_id: u32, resource_id: u32) -> Result<(), Error> {
@@ -756,7 +729,6 @@ impl Gpu {
             (physical, request.len() as u32),
             (physical + RESPONSE_OFFSET as u64, response_length),
         );
-        let response = &self.buffers.bytes()[RESPONSE_OFFSET..];
         let written = match result {
             Ok(written) => written,
             Err(error) => {
@@ -764,17 +736,60 @@ impl Gpu {
                 return Err(error.into());
             }
         };
+        if !(24..=response_length).contains(&written) {
+            self.command_failed = true;
+            return Err(Error::InvalidCompletion);
+        }
+        let response = &self.buffers.bytes()[RESPONSE_OFFSET..];
         let response_type = u32::from_le_bytes(response[..4].try_into().unwrap());
-        let valid_size = if response_type < 0x1200 {
-            written == response_length
+        let echoed_fence = u64::from_le_bytes(response[8..16].try_into().unwrap());
+        #[cfg(feature = "stage20-14-recovery-test")]
+        let echoed_fence = if self.control.completion_fault
+            == Some(crate::virtio_pci::CompletionFault::StaleFence)
+        {
+            fence.wrapping_sub(1)
         } else {
-            (24..=response_length).contains(&written)
+            echoed_fence
         };
-        if !valid_size || response[4] & 1 == 0 || response[8..16] != fence.to_le_bytes() {
+        let valid_size = response_type >= 0x1200 || written == response_length;
+        if !valid_size || response[4] & 1 == 0 || echoed_fence != fence {
             self.command_failed = true;
             return Err(Error::InvalidCompletion);
         }
         Ok(response_type)
+    }
+
+    #[cfg(feature = "stage20-14-recovery-test")]
+    pub(crate) fn completion_fault_self_test() -> bool {
+        use crate::virtio_pci::CompletionFault;
+
+        for (fault, expected) in [
+            (CompletionFault::Missing, Error::Transport(TransportError::Timeout)),
+            (
+                CompletionFault::WrongDescriptor,
+                Error::Transport(TransportError::InvalidCompletion),
+            ),
+            (CompletionFault::ShortReply, Error::InvalidCompletion),
+            (CompletionFault::StaleFence, Error::InvalidCompletion),
+        ] {
+            let Ok(mut gpu) = Self::probe() else {
+                return false;
+            };
+            let healthy = gpu.display_info().is_ok();
+            gpu.control.completion_fault = Some(fault);
+            let error = gpu.display_info().err();
+            gpu.control.completion_fault = None;
+            let retired = gpu.display_info().err() == Some(Error::InvalidCompletion);
+            let reset = gpu.shutdown();
+            if !healthy || error != Some(expected) || !retired || !reset {
+                crate::serial::write_line(format_args!(
+                    "[S20.14R] {fault:?}: healthy={healthy} error={error:?} retired={retired} reset={reset}"
+                ));
+                return false;
+            }
+        }
+        crate::serial::write_line(format_args!("[S20.14R] completion faults: PASSED"));
+        true
     }
 
     fn expect_ok(&mut self, request: &[u8]) -> Result<(), Error> {
@@ -895,11 +910,43 @@ impl Gpu {
         request.extend_from_slice(&resource.to_le_bytes());
         request.extend_from_slice(&0u32.to_le_bytes());
         self.expect_ok(&request)?;
+        self.flush_resource_rect(resource, x, y, width, height)
+    }
+
+    fn flush_resource_rect(
+        &mut self,
+        resource: u32,
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+    ) -> Result<(), Error> {
         let mut request = header(CMD_RESOURCE_FLUSH).to_vec();
         for value in [x, y, width, height, resource, 0] {
             request.extend_from_slice(&value.to_le_bytes());
         }
         self.expect_ok(&request)
+    }
+
+    #[cfg(feature = "stage20-14-test")]
+    fn virgl_readback(&mut self, backing: &DmaPages, width: u32, height: u32) -> Result<(), Error> {
+        let mut attach = header(CMD_RESOURCE_ATTACH_BACKING).to_vec();
+        attach.extend_from_slice(&7u32.to_le_bytes());
+        attach.extend_from_slice(&1u32.to_le_bytes());
+        attach.extend_from_slice(&backing.physical.to_le_bytes());
+        attach.extend_from_slice(&((backing.pages * PAGE_SIZE) as u32).to_le_bytes());
+        attach.extend_from_slice(&0u32.to_le_bytes());
+        self.expect_ok(&attach)?;
+
+        let mut transfer = header_with_context(CMD_TRANSFER_FROM_HOST_3D, 1).to_vec();
+        for value in [0u32, 0, 0, width, height, 1] {
+            transfer.extend_from_slice(&value.to_le_bytes());
+        }
+        transfer.extend_from_slice(&0u64.to_le_bytes());
+        for value in [7u32, 0, width * 4, width * height * 4] {
+            transfer.extend_from_slice(&value.to_le_bytes());
+        }
+        self.expect_ok(&transfer)
     }
 }
 
@@ -1027,9 +1074,9 @@ pub fn self_test() -> bool {
             resource_id: 7,
             target: 2,
             format: 1,
-            bind: 1,
-            width: 64,
-            height: 64,
+            bind: (1 << 1) | (1 << 18), // VirGL render target and scanout.
+            width: WIDTH,
+            height: HEIGHT,
         }) {
             let _ = gpu.destroy_context(1);
             return step(&alloc::format!("VIRGL resource create: {error:?}"), false);
@@ -1060,21 +1107,58 @@ pub fn self_test() -> bool {
             let _ = gpu.destroy_context(1);
             return step(&alloc::format!("VIRGL command submit: {error:?}"), false);
         }
-        if let Err(error) = gpu.detach_resource(1, 7) {
-            let _ = gpu.unref_resource(7);
-            let _ = gpu.destroy_context(1);
-            return step(&alloc::format!("VIRGL resource detach: {error:?}"), false);
+        const RENDER_BYTES: usize = WIDTH as usize * HEIGHT as usize * 4;
+        let Ok(backing) = DmaPages::allocate(RENDER_BYTES.div_ceil(PAGE_SIZE)) else {
+            let _ = gpu.shutdown();
+            return step("VIRGL readback allocation", false);
+        };
+        let readback = gpu.virgl_readback(&backing, WIDTH, HEIGHT);
+        let pixels_match = readback.is_ok()
+            && backing.bytes()[..RENDER_BYTES]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|pixel| *pixel == [0, 255, 0, 255]);
+        if !pixels_match {
+            if gpu.shutdown() {
+                backing.release();
+            }
+            return step(&alloc::format!("VIRGL readback: {readback:?}, green pixels={pixels_match}"), false);
         }
-        if let Err(error) = gpu.unref_resource(7) {
-            let _ = gpu.destroy_context(1);
-            return step(&alloc::format!("VIRGL resource release: {error:?}"), false);
+        crate::serial::write_line(format_args!("[S20.14] VIRGL readback pixels: PASSED"));
+        match gpu.set_scanout_resource(0, 7, WIDTH, HEIGHT)
+            .and_then(|()| gpu.flush_resource_rect(7, 0, 0, WIDTH, HEIGHT))
+        {
+            Ok(()) => {
+                crate::serial::write_line(format_args!(
+                    "[S20.14] VIRGL 3D scanout ready {}x{}", WIDTH, HEIGHT
+                ));
+                let start = crate::timer::ticks();
+                while crate::timer::ticks().wrapping_sub(start) < 1500 {
+                    x86_64::instructions::hlt();
+                }
+            }
+            Err(error) => crate::serial::write_line(format_args!(
+                "[S20.14] VIRGL 3D scanout unavailable: {error:?}"
+            )),
         }
-        if let Err(error) = gpu.destroy_context(1) {
-            return step(&alloc::format!("VIRGL context destroy: {error:?}"), false);
+        let _ = gpu.set_scanout_resource(0, 0, 0, 0);
+        let cleanup = gpu.detach_resource(1, 7)
+            .and_then(|()| gpu.unref_resource(7))
+            .and_then(|()| gpu.destroy_context(1));
+        let reset = gpu.shutdown();
+        if reset {
+            backing.release();
+        }
+        if cleanup.is_err() || !reset {
+            return step(&alloc::format!("VIRGL teardown: {cleanup:?}, reset={reset}"), false);
         }
         crate::serial::write_line(format_args!(
             "[S20.14] VIRGL context/resource/command lifecycle PASS"
         ));
+        let Ok(mut gpu) = Gpu::probe() else {
+            return step("VIRGL reprobe for 2D scanout", false);
+        };
         // Exercise the conventional 2D resource path on the GL-capable
         // device as a separate visible-scanout probe. This does not claim
         // that the 3D resource can be scanned out; it verifies that a

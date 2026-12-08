@@ -81,9 +81,8 @@ impl DmaPages {
 
     /// Return the backing frames to the allocator.
     ///
-    /// The caller must already have confirmed device quiescence: a reset
-    /// status acknowledged by the device, or a removed device whose BAR no
-    /// longer responds. Handing these frames to another owner while a queued
+    /// Once published, the pages require an acknowledged device reset
+    /// before release. Handing these frames to another owner while a queued
     /// descriptor can still reference them would let the device write into
     /// memory it no longer owns.
     pub fn release(self) {
@@ -165,6 +164,17 @@ pub struct Queue {
     memory: DmaPages,
     next_avail: u16,
     last_used: u16,
+    #[cfg(feature = "stage20-14-recovery-test")]
+    pub(crate) completion_fault: Option<CompletionFault>,
+}
+
+#[cfg(feature = "stage20-14-recovery-test")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CompletionFault {
+    Missing,
+    WrongDescriptor,
+    ShortReply,
+    StaleFence,
 }
 
 const DESC_OFFSET: usize = 0;
@@ -337,6 +347,8 @@ impl Transport {
             memory,
             next_avail: 0,
             last_used: 0,
+            #[cfg(feature = "stage20-14-recovery-test")]
+            completion_fault: None,
         })
     }
 
@@ -393,24 +405,44 @@ impl Transport {
         fence(Ordering::SeqCst);
         // SAFETY: the queue's mapped notification register.
         unsafe { ptr::write_volatile((page + (queue.notify & 0xfff)) as *mut u16, queue.index) };
+        let used_ring = (queue.memory.virtual_address as usize + USED_OFFSET) as *const u8;
         for _ in 0..POLL_LIMIT {
-            fence(Ordering::Acquire);
-            let bytes = queue.memory.bytes();
-            let used = u16::from_le_bytes([bytes[USED_OFFSET + 2], bytes[USED_OFFSET + 3]]);
+            // SAFETY: the used ring is mapped DMA memory, and the index and
+            // element fields are naturally aligned at their fixed offsets.
+            let used = u16::from_le(unsafe { used_ring.add(2).cast::<u16>().read_volatile() });
+            #[cfg(feature = "stage20-14-recovery-test")]
+            if queue.completion_fault == Some(CompletionFault::Missing) {
+                core::hint::spin_loop();
+                continue;
+            }
             if used != queue.last_used {
+                fence(Ordering::Acquire);
                 let slot = usize::from(queue.last_used % QUEUE_SIZE);
-                let entry = USED_OFFSET + 4 + slot * 8;
-                if used != queue.last_used.wrapping_add(1)
-                    || bytes[entry..entry + 4] != 0u32.to_le_bytes()
-                {
+                let entry = 4 + slot * 8;
+                // SAFETY: the slot is within the mapped ring and the device
+                // published it before advancing the index.
+                let descriptor = u32::from_le(unsafe {
+                    used_ring.add(entry).cast::<u32>().read_volatile()
+                });
+                #[cfg(feature = "stage20-14-recovery-test")]
+                let descriptor = if queue.completion_fault == Some(CompletionFault::WrongDescriptor) {
+                    1
+                } else {
+                    descriptor
+                };
+                if used != queue.last_used.wrapping_add(1) || descriptor != 0 {
                     return Err(Error::InvalidCompletion);
                 }
-                let written = u32::from_le_bytes([
-                    bytes[entry + 4],
-                    bytes[entry + 5],
-                    bytes[entry + 6],
-                    bytes[entry + 7],
-                ]);
+                // SAFETY: this is the second aligned word in that entry.
+                let written = u32::from_le(unsafe {
+                    used_ring.add(entry + 4).cast::<u32>().read_volatile()
+                });
+                #[cfg(feature = "stage20-14-recovery-test")]
+                let written = if queue.completion_fault == Some(CompletionFault::ShortReply) {
+                    0
+                } else {
+                    written
+                };
                 queue.last_used = queue.last_used.wrapping_add(1);
                 return Ok(written);
             }

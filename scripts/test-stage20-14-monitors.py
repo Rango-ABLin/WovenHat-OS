@@ -23,6 +23,8 @@ import time
 READY = '[S20.14] ready for capture'
 VIRGL_READY = '[S20.14] VIRGL context/resource/command lifecycle PASS'
 VIRGL_2D_READY = '[S20.14] VIRGL 2D scanout ready'
+VIRGL_3D_READY = '[S20.14] VIRGL 3D scanout ready'
+VIRGL_READBACK_PASS = '[S20.14] VIRGL readback pixels: PASSED'
 PASS_MARKER = '[S20.14] two monitors: PASSED'
 WIDTH, HEIGHT = 640, 400
 
@@ -115,11 +117,18 @@ def main():
                         help='use QEMU virtio-gpu-gl-pci and exercise VIRGL discovery')
     parser.add_argument('--blob', action='store_true',
                         help='also enable QEMU resource-blob probing (experimental)')
-    parser.add_argument('--capture-virgl-2d', action='store_true',
+    capture = parser.add_mutually_exclusive_group()
+    capture.add_argument('--capture-virgl-2d', action='store_true',
                         help='capture and verify the conventional 2D scanout on a GL-capable device')
+    capture.add_argument('--capture-virgl-3d', action='store_true',
+                        help='require a pixel-verified VirGL-rendered green frame')
     args = parser.parse_args()
-    if args.capture_virgl_2d and not args.virgl:
-        parser.error('--capture-virgl-2d requires --virgl')
+    if (args.capture_virgl_2d or args.capture_virgl_3d) and not args.virgl:
+        parser.error('VirGL capture requires --virgl')
+    if args.blob and not args.virgl:
+        parser.error('--blob requires --virgl')
+    if args.capture_virgl_3d and args.blob:
+        parser.error('--capture-virgl-3d uses a conventional 3D resource')
     root = Path(__file__).resolve().parents[1]
     qemu = Path(args.qemu)
     firmware = args.firmware or qemu.parent / 'share' / 'edk2-x86_64-code.fd'
@@ -160,12 +169,19 @@ def main():
                     errors.append('timeout')
                     break
                 log = serial.read_text(errors='replace') if serial.exists() else ''
-                ready = (VIRGL_2D_READY if args.capture_virgl_2d else VIRGL_READY) if args.virgl else READY
+                ready = VIRGL_READY if args.virgl else READY
+                if args.capture_virgl_2d:
+                    ready = VIRGL_2D_READY
+                if args.capture_virgl_3d:
+                    ready = VIRGL_3D_READY
                 if not captured and ready in log:
                     captured = True
-                    if not args.virgl or args.capture_virgl_2d:
-                        for head in (0, 1):
-                            qmp('screendump', filename=str(out / f'head{head}.ppm'), device='gpu0', head=head)
+                    if not args.virgl or args.capture_virgl_2d or args.capture_virgl_3d:
+                        for head in ((0,) if args.capture_virgl_3d else (0, 1)):
+                            try:
+                                qmp('screendump', filename=str(out / f'head{head}.ppm'), device='gpu0', head=head)
+                            except RuntimeError as error:
+                                errors.append(str(error))
                 time.sleep(0.2)
             sock.close()
         except Exception as error:  # noqa: BLE001 - recorded as a failure
@@ -182,6 +198,8 @@ def main():
     if args.virgl:
         if VIRGL_READY not in log:
             errors.append(f'missing {VIRGL_READY!r}')
+        if not args.blob and VIRGL_READBACK_PASS not in log:
+            errors.append(f'missing {VIRGL_READBACK_PASS!r}')
         if args.capture_virgl_2d:
             if VIRGL_2D_READY not in log:
                 errors.append(f'missing {VIRGL_2D_READY!r}')
@@ -190,6 +208,14 @@ def main():
                 errors += head_errors(0, path)
             else:
                 errors.append('no capture of VIRGL 2D head 0')
+        if args.capture_virgl_3d:
+            path = out / 'head0.ppm'
+            if VIRGL_3D_READY not in log or not path.exists():
+                errors.append('no capture of VIRGL 3D head 0')
+            else:
+                width, height, pixels = read_ppm(path)
+                if (width, height) != (WIDTH, HEIGHT) or pixels != b'\x00\xff\x00' * (WIDTH * HEIGHT):
+                    errors.append(f'VIRGL 3D capture {width}x{height} differs from the green render target')
     elif captured:
         for head in (0, 1):
             path = out / f'head{head}.ppm'
@@ -205,7 +231,12 @@ def main():
         print('FAILED; evidence:', out, file=sys.stderr)
         return 1
     mode = 'VIRGL discovery + ' if args.virgl else ''
-    detail = 'VIRGL capability/context lifecycle verified' if args.virgl else 'both heads verified pixel for pixel'
+    if args.capture_virgl_3d:
+        detail = 'VIRGL-rendered scanout verified pixel for pixel'
+    elif args.blob:
+        detail = 'VIRGL blob lifecycle verified'
+    else:
+        detail = 'VIRGL lifecycle and rendered pixels verified' if args.virgl else 'both heads verified pixel for pixel'
     print(f'Stage 20.14: PASS ({mode}{args.cpus} CPU, {detail}). Evidence: {out}')
     return 0
 

@@ -12771,3 +12771,7 @@ G2 P0 accepted after single-output, recovery and dual-output passes on 1/2/4 CPU
 Codex working on P1 compositor attachment and VirtIO DMA/completion fixes. Reserving graphics QEMU lane.
 
 Codex completed the bounded P1 review corrections. Default build, workspace tests, Clippy, Stage 20.14 scanout and recovery, desktop capture, and VirGL lifecycle gates passed. QEMU matrix passed on 1/2/4 CPUs. Evidence is in D:/WovenHat-OS-output/g2-p1-fix-20261208-095345. Graphics QEMU lane released.
+
+Codex reserved the graphics QEMU lane for G2 VirtIO completion fault qualification.
+
+Codex completed the G2 completion-fault and VirGL readback increment. Stage 20.14 scanout, recovery, desktop capture and VirGL readback passed on 1/2/4 CPUs. VirGL host capture hit QEMU's `no surface` error. Evidence is in D:/WovenHat-OS-output/g2-completion-20261208. Graphics QEMU lane released.

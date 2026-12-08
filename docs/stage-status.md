@@ -16697,3 +16697,25 @@ remains open.
 Native GPU hotplug, platform IOMMU enforcement, interrupt-driven completion
 and malformed or timed-out completion fault injection remain open. Evidence
 is retained in D:/WovenHat-OS-output/g2-p1-fix-20261208-095345.
+
+## WovenGraphics G2 — Completion faults and VirGL scanout (2026-12-08)
+
+The recovery gate now requires a clean guest debug exit and a completion
+fault marker. The test exercises a missing completion, the wrong descriptor,
+a short reply and a stale fence. A rejected reply retires the queue and every
+case requires an acknowledged reset before the next attachment.
+
+VirtIO used-ring reads use volatile loads and acquire ordering. The desktop
+uses its damage-driven 2D path. The VirGL harness separately requires the
+host scanout to match a green render target pixel for pixel when requested.
+
+The default build, workspace tests, host Clippy and affected kernel feature
+Clippy passed. On 1, 2 and 4 CPUs, QEMU passed completion fault recovery,
+single-output scanout, low-level and desktop two-output scanout, and VirGL
+lifecycle and render-target readback. VirGL readback matched all 640×400
+pixels and the device accepted scanout and flush in every run.
+
+Host-side VirGL capture remains open. QEMU 11.1 returned `no surface` for
+texture scanout on all three CPU counts. Native GPU hotplug, IOMMU enforcement
+and interrupt-driven completion also remain open. Logs and failure evidence
+are in D:/WovenHat-OS-output/g2-completion-20261208.

@@ -179,18 +179,11 @@ struct State {
 ///   buffers, and scanout backing DMA pages. Released via `detach_gpu()`.
 /// - `heads`: Scanout head configuration count.
 /// - `width`, `height`: Framebuffer dimensions in pixels.
-/// - `virgl_context`/`virgl_resource`: VirGL rendering context and resource
-///   (Stage 20.14 test feature). Released via `gpu.detach_resource()` and
-///   `gpu.unref_resource()` during teardown.
 struct GpuOutputs {
     gpu: crate::virtio_gpu::Gpu,
     heads: usize,
     width: u32,
     height: u32,
-    #[cfg(feature = "stage20-14-test")]
-    virgl_context: u32,
-    #[cfg(feature = "stage20-14-test")]
-    virgl_resource: u32,
 }
 
 /// Monitors the compositor drives at most.
@@ -641,12 +634,6 @@ fn present_state(state: &mut State) -> Result<usize, Error> {
         feature = "stage20-14b-test"
     ))]
     if state.gpu.is_some() {
-        // Try VirGL 3D acceleration first when available.
-        #[cfg(feature = "stage20-14-test")]
-        if let Some(written) = present_virgl(state) {
-            state.presentation_path = 2; // 2 = virgl
-            return Ok(written);
-        }
         // A transient device/queue failure must not strand the desktop with
         // an owned but unusable scanout. Reprobe and rebuild the bounded
         // resources once, then retry the same damage without clearing it.
@@ -681,14 +668,6 @@ fn present_state(state: &mut State) -> Result<usize, Error> {
 ))]
 fn detach_gpu(state: &mut State) {
     if let Some(outputs) = state.gpu.take() {
-        #[cfg(feature = "stage20-14-test")]
-        let mut outputs = outputs;
-        #[cfg(feature = "stage20-14-test")]
-        if outputs.virgl_context != 0 && outputs.gpu.is_present() {
-            let _ = outputs.gpu.detach_resource(outputs.virgl_context, outputs.virgl_resource);
-            let _ = outputs.gpu.unref_resource(outputs.virgl_resource);
-            let _ = outputs.gpu.destroy_context(outputs.virgl_context);
-        }
         let _ = outputs.gpu.shutdown();
     }
 }
@@ -709,70 +688,6 @@ fn has_gpu(state: &State) -> bool {
 )))]
 fn has_gpu(_state: &State) -> bool {
     false
-}
-
-/// VirGL 3D-accelerated presentation: when the device supports VirGL, creates
-/// a 3D resource and submits a clear command for full-frame damage, falling
-/// back to None so the 2D path is used.
-#[cfg(all(
-    feature = "stage20-14-test",
-    any(
-        not(feature = "qemu-test"),
-        feature = "stage20-14-test",
-        feature = "stage20-14b-test"
-    )
-))]
-fn present_virgl(state: &mut State) -> Option<usize> {
-    let scale = state.scale.max(1);
-    let outputs = state.gpu.as_mut()?;
-    if !outputs.gpu.capabilities().virgl {
-        return None;
-    }
-    // Only accelerate full-frame damage; partial damage uses 2D transfer.
-    let full_frame = state.damage.regions().iter().all(|r| {
-        r.x <= 0
-            && r.y <= 0
-            && (r.width as u32) * scale >= outputs.width
-            && (r.height as u32) * scale >= outputs.height
-    }) && !state.damage.regions().is_empty();
-    if !full_frame {
-        return None;
-    }
-    // Lazily create VirGL context + 3D resource.
-    if outputs.virgl_context == 0 {
-        if outputs.gpu.create_context(1, b"wovenhat").is_err() {
-            return None;
-        }
-        let desc = crate::virtio_gpu::Resource3dDesc {
-            context_id: 1,
-            resource_id: 100,
-            target: 2, // TEXTURE_2D
-            format: 1, // B8G8R8X8
-            bind: 1,   // RENDER_TARGET
-            width: outputs.width,
-            height: outputs.height,
-        };
-        if outputs.gpu.create_resource_3d(desc).is_err() {
-            let _ = outputs.gpu.destroy_context(1);
-            return None;
-        }
-        if outputs.gpu.attach_resource(1, 100).is_err() {
-            let _ = outputs.gpu.unref_resource(100);
-            let _ = outputs.gpu.destroy_context(1);
-            return None;
-        }
-        outputs.virgl_context = 1;
-        outputs.virgl_resource = 100;
-        // Bind 3D resource to scanout 0.
-        let _ = outputs.gpu.set_scanout_resource(0, 100, outputs.width, outputs.height);
-    }
-    // Submit a clear command.
-    let mut stream = crate::virtio_gpu::VirglStream::new();
-    let _ = stream.clear_color([0x00000000, 0, 0, 0]);
-    if outputs.gpu.submit_3d(1, stream.as_slice()).is_err() {
-        return None;
-    }
-    Some((outputs.width * outputs.height) as usize)
 }
 
 /// Scale each damaged region into the heads it covers, then transfer and
@@ -839,14 +754,6 @@ fn present_gpu(state: &mut State) -> Result<usize, Error> {
                 .map_err(|_| Error::NoDisplay)?;
             written += ((hx1 - hx0) * (y1 - y0)) as usize;
         }
-    }
-    // When VirGL is available, also submit a bounded NOP to exercise the 3D
-    // submission path during presentation (keeps the context active).
-    #[cfg(feature = "stage20-14-test")]
-    if outputs.gpu.capabilities().virgl {
-        let mut stream = crate::virtio_gpu::VirglStream::new();
-        let _ = stream.nop();
-        let _ = outputs.gpu.submit_3d(1, stream.as_slice());
     }
     Ok(written)
 }
@@ -918,10 +825,6 @@ fn configured_gpu_outputs(mut gpu: crate::virtio_gpu::Gpu) -> Result<GpuOutputs,
         heads,
         width,
         height,
-        #[cfg(feature = "stage20-14-test")]
-        virgl_context: 0,
-        #[cfg(feature = "stage20-14-test")]
-        virgl_resource: 0,
     })
 }
 
@@ -1146,7 +1049,9 @@ pub fn recovery_self_test() -> bool {
         });
     deactivate_display();
     reset();
-    recovered && fell_back && simulated_gpu_removal_self_test()
+    recovered && fell_back
+        && crate::virtio_gpu::Gpu::completion_fault_self_test()
+        && simulated_gpu_removal_self_test()
 }
 
 #[cfg(feature = "stage20-14-recovery-test")]

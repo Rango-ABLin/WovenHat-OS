@@ -5799,3 +5799,13 @@ VirtIO GPU checks the echoed fence before accepting a response. Transport
 and invalid completion failures retire that command stream until reset.
 The transport uses physical DMA addresses. IOMMU enforcement, native
 quiescence and interrupt-driven completion need separate qualification.
+
+The VirtIO poller reads the used-ring index through a volatile load and
+acquires the device publication before reading its descriptor and byte count.
+The recovery feature can mask or alter guest observations of a real QEMU
+completion. Each case requires queue retirement, an acknowledged reset and
+a working command on a fresh attachment before the next fault.
+
+The compositor submits actual desktop damage through the VirtIO 2D path.
+The Stage 20.14 VirGL test renders into a dedicated 3D target and its visual
+gate samples the QEMU scanout independently of the desktop.
