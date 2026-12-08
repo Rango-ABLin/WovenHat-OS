@@ -1,0 +1,85 @@
+Return code: 101
+STDERR:
+warning: patch `bootloader-x86_64-common v0.11.17 (C:\Users\banda\Documents\GitHub\WovenHat-OS\vendor\bootloader-x86_64-common)` was not used in the crate graph
+help: Check that the patched package version and available features are compatible
+      with the dependency requirements. If the patch has a different version from
+      what is locked in the Cargo.lock file, run `cargo update` to use the new
+      version. This may also occur with an optional dependency that is not enabled.
+    Checking wovenhat-kernel v0.8.0 (C:\Users\banda\Documents\GitHub\WovenHat-OS\kernel)
+error[E0124]: field `gpu_slot` is already declared
+   --> kernel\src\compositor.rs:176:5
+    |
+167 |     gpu_slot: Option<(u8, u8, u8)>,
+    |     ------------------------------ `gpu_slot` first declared here
+...
+176 |     gpu_slot: Option<(u8, u8, u8)>,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ field already declared
+
+error[E0124]: field `gpu_bar_state` is already declared
+   --> kernel\src\compositor.rs:178:5
+    |
+169 |     gpu_bar_state: Option<u32>,
+    |     -------------------------- `gpu_bar_state` first declared here
+...
+178 |     gpu_bar_state: Option<u32>,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^ field already declared
+
+error[E0124]: field `gpu_removal_ticks` is already declared
+   --> kernel\src\compositor.rs:180:5
+    |
+171 |     gpu_removal_ticks: u64,
+    |     ---------------------- `gpu_removal_ticks` first declared here
+...
+180 |     gpu_removal_ticks: u64,
+    |     ^^^^^^^^^^^^^^^^^^^^^^ field already declared
+
+error[E0124]: field `gpu_replacement_generation` is already declared
+   --> kernel\src\compositor.rs:183:5
+    |
+174 |     gpu_replacement_generation: u32,
+    |     ------------------------------- `gpu_replacement_generation` first declared here
+...
+183 |     gpu_replacement_generation: u32,
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ field already declared
+
+error[E0062]: field `gpu_slot` specified more than once
+   --> kernel\src\compositor.rs:224:13
+    |
+220 |             gpu_slot: None,
+    |             -------------- first use of `gpu_slot`
+...
+224 |             gpu_slot: None,
+    |             ^^^^^^^^ used more than once
+
+error[E0062]: field `gpu_bar_state` specified more than once
+   --> kernel\src\compositor.rs:225:13
+    |
+221 |             gpu_bar_state: None,
+    |             ------------------- first use of `gpu_bar_state`
+...
+225 |             gpu_bar_state: None,
+    |             ^^^^^^^^^^^^^ used more than once
+
+error[E0062]: field `gpu_removal_ticks` specified more than once
+   --> kernel\src\compositor.rs:226:13
+    |
+222 |             gpu_removal_ticks: 0,
+    |             -------------------- first use of `gpu_removal_ticks`
+...
+226 |             gpu_removal_ticks: 0,
+    |             ^^^^^^^^^^^^^^^^^ used more than once
+
+error[E0062]: field `gpu_replacement_generation` specified more than once
+   --> kernel\src\compositor.rs:227:13
+    |
+223 |             gpu_replacement_generation: 0,
+    |             ----------------------------- first use of `gpu_replacement_generation`
+...
+227 |             gpu_replacement_generation: 0,
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^ used more than once
+
+Some errors have detailed explanations: E0062, E0124.
+For more information about an error, try `rustc --explain E0062`.
+error: could not compile `wovenhat-kernel` (bin "wovenhat-kernel") due to 8 previous errors
+
+STDOUT:

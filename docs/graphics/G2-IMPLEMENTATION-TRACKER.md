@@ -6,6 +6,15 @@
 
 ## Register Overview
 
+### P1.4 Native GPU Hotplug and Recovery
+- **Status**: In Progress
+- **Focus**: PCI slot tracking, BAR mapping, GPU attachment/compositor fallback, reattachment with generation gating, DMA page retention until quiescence boundary
+- **Files Modified**: kernel/src/compositor.rs
+- **Test Hooks**: stage20-14-recovery-test (simulated_gpu_removal_self_test), stage20-14-test (monitor capture)
+- **Blocked**: QEMU PCIe hotplug physical hardware evidence
+
+
+
 | Status | Count | Percentage |
 |--------|-------|------------|
 | **Not Started** | 78 | 65% |

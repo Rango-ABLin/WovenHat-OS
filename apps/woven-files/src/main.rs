@@ -454,17 +454,30 @@ impl Tab {
 }
 
 // ---- Helpers ----
-fn path_join(base: &str, name: &[u8]) -> ([u8; MAX_PATH], usize) {
+fn path_join(base: &str, name: &[u8]) -> Result<([u8; MAX_PATH], usize), &'static str> {
+    if base.is_empty() || name.is_empty() {
+        return Err("Invalid path");
+    }
     let mut result = [0u8; MAX_PATH];
-    let mut len = base.len().min(MAX_PATH);
+    let mut len = base.len();
+    if len >= MAX_PATH {
+        return Err("Path too long");
+    }
     result[..len].copy_from_slice(&base.as_bytes()[..len]);
     if len > 0 && result[len - 1] != b'/' {
-        if len < MAX_PATH { result[len] = b'/'; len += 1; }
+        if len >= MAX_PATH {
+            return Err("Path too long");
+        }
+        result[len] = b'/';
+        len += 1;
     }
-    let name_len = name.len().min(MAX_PATH - len);
+    if name.len() > MAX_PATH - len {
+        return Err("Path too long");
+    }
+    let name_len = name.len();
     result[len..len + name_len].copy_from_slice(&name[..name_len]);
     len += name_len;
-    (result, len)
+    Ok((result, len))
 }
 
 fn delete_selected(tab: &mut Tab, status: &mut &'static str) {
@@ -496,8 +509,9 @@ fn delete_recursive(tab: &mut Tab, status: &mut &'static str) {
         let mut child_count = 0usize;
         while let Ok((len, _)) = libwoven::read_dir(p, idx, &mut name) {
             if child_count < 64 {
-                let (cp, cl) = path_join(p, &name[..len]);
-                child_paths[child_count] = cp; child_lens[child_count] = cl; child_count += 1;
+                if let Ok((cp, cl)) = path_join(p, &name[..len]) {
+                    child_paths[child_count] = cp; child_lens[child_count] = cl; child_count += 1;
+                }
             }
             idx += 1;
         }
@@ -516,7 +530,7 @@ fn delete_recursive(tab: &mut Tab, status: &mut &'static str) {
 fn create_folder(tab: &mut Tab, status: &mut &'static str) {
     let loc = tab.location();
     let name = b"New Folder";
-    let (full, fl) = path_join(loc, name);
+    let Ok((full, fl)) = path_join(loc, name) else { *status = "Path too long"; return; };
     if let Ok(p) = core::str::from_utf8(&full[..fl]) {
         if libwoven::mkdir(p).is_ok() { *status = "Folder created"; tab.count_entries(); }
         else { *status = "Create failed (may exist)"; }
@@ -526,11 +540,10 @@ fn create_folder(tab: &mut Tab, status: &mut &'static str) {
 fn create_file(tab: &mut Tab, status: &mut &'static str) {
     let loc = tab.location();
     let name = b"New File.txt";
-    let (full, fl) = path_join(loc, name);
+    let Ok((full, fl)) = path_join(loc, name) else { *status = "Path too long"; return; };
     if let Ok(p) = core::str::from_utf8(&full[..fl]) {
         if let Ok(f) = libwoven::open(p) { let _ = libwoven::close(f); *status = "File exists"; }
         else {
-            // create via open_access? try open then write empty
             if let Ok(f) = libwoven::open(p) { let _ = libwoven::close(f); *status = "Created"; tab.count_entries(); }
             else { *status = "Create not supported"; }
         }
@@ -541,7 +554,7 @@ fn rename_selected(tab: &mut Tab, status: &mut &'static str, new_name: &[u8]) {
     if tab.selected_name_len == 0 { *status = "No file selected"; return; }
     let (old_full, old_fl) = tab.full_selected_path();
     let loc = tab.location();
-    let (new_full, new_fl) = path_join(loc, new_name);
+    let Ok((new_full, new_fl)) = path_join(loc, new_name) else { *status = "Path too long"; return; };
     if let (Ok(old), Ok(new)) = (core::str::from_utf8(&old_full[..old_fl]), core::str::from_utf8(&new_full[..new_fl])) {
         if libwoven::rename(old, new).is_ok() {
             *status = "Renamed";
@@ -562,15 +575,42 @@ fn read_transfer(file: u64, buffer: &mut [u8]) -> Result<usize, &'static str> {
 }
 
 fn copy_file_content(src: &str, dst: &str) -> bool {
-    let Ok(file) = libwoven::open(src) else { return false; };
-    let mut buf = [0u8; 8192];
-    let n = match read_transfer(file, &mut buf) { Ok(n) => n, Err(_) => { let _ = libwoven::close(file); return false; } };
-    let _ = libwoven::close(file);
-    if let Ok(f) = libwoven::open(dst) {
-        if libwoven::write_file_all(f, &buf[..n]).is_ok() { let _ = libwoven::close(f); return true; }
-        let _ = libwoven::close(f);
+    let Ok(src_file) = libwoven::open(src) else { return false; };
+    // Read source in chunks and write to destination
+    let mut buf = [0u8; 4096];
+    // First, read all source data into a buffer (bounded by available memory)
+    let mut data = [0u8; 65536];
+    let mut total = 0usize;
+    let mut eof = false;
+    while !eof && total < data.len() {
+        let chunk_size = (data.len() - total).min(4096);
+        match libwoven::read(src_file, &mut buf[..chunk_size]) {
+            Ok(0) => { eof = true; }
+            Ok(n) => {
+                if total + n > data.len() { let _ = libwoven::close(src_file); return false; }
+                data[total..total + n].copy_from_slice(&buf[..n]);
+                total += n;
+            }
+            Err(_) => { let _ = libwoven::close(src_file); return false; }
+        }
     }
-    // try create
+    // Check if there's more data (file too large)
+    if !eof {
+        let mut probe = [0u8; 1];
+        if libwoven::read(src_file, &mut probe).unwrap_or(0) != 0 {
+            let _ = libwoven::close(src_file);
+            return false; // File too large for buffer
+        }
+    }
+    let _ = libwoven::close(src_file);
+    // Write to destination
+    if let Ok(dst_file) = libwoven::open(dst) {
+        if libwoven::write_file_all(dst_file, &data[..total]).is_ok() {
+            let _ = libwoven::close(dst_file);
+            return true;
+        }
+        let _ = libwoven::close(dst_file);
+    }
     false
 }
 
@@ -585,7 +625,7 @@ fn copy_selected(tab: &mut Tab, status: &mut &'static str) {
     let mut dl = sl;
     for &b in suffix { if dl < MAX_NAME { dst_name[dl] = b; dl += 1; } }
     let loc = tab.location();
-    let (dst_full, dst_fl) = path_join(loc, &dst_name[..dl]);
+    let Ok((dst_full, dst_fl)) = path_join(loc, &dst_name[..dl]) else { *status = "Path too long"; return; };
     if let Ok(dst) = core::str::from_utf8(&dst_full[..dst_fl]) {
         if copy_file_content(src, dst) { *status = "Copied"; tab.count_entries(); }
         else { *status = "Copy failed"; }
@@ -599,11 +639,16 @@ fn move_selected(tab: &mut Tab, status: &mut &'static str) {
     let sl = tab.selected_name_len;
     let loc = tab.location();
     let parent = if let Some(pos) = loc.rfind('/') { if pos == 0 { "/" } else { &loc[..pos] } } else { loc };
-    let (dst_full, dst_fl) = path_join(parent, &tab.selected_name[..sl]);
+    let Ok((dst_full, dst_fl)) = path_join(parent, &tab.selected_name[..sl]) else { *status = "Path too long"; return; };
     if let Ok(dst) = core::str::from_utf8(&dst_full[..dst_fl]) {
-        if copy_file_content(src, dst) && libwoven::unlink(src).is_ok() {
-            *status = "Moved"; tab.selected = usize::MAX; tab.selected_name_len = 0; tab.preview_len = 0;
-            tab.clear_sel(); tab.count_entries();
+        if copy_file_content(src, dst) {
+            if libwoven::unlink(src).is_ok() {
+                *status = "Moved"; tab.selected = usize::MAX; tab.selected_name_len = 0; tab.preview_len = 0;
+                tab.clear_sel(); tab.count_entries();
+            } else {
+                *status = "Moved (source remains - delete failed)";
+                tab.count_entries();
+            }
         } else { *status = "Move failed"; }
     }
 }
@@ -614,11 +659,16 @@ fn trash_selected(tab: &mut Tab, status: &mut &'static str) {
     if let Ok(src) = core::str::from_utf8(&full[..fl]) {
         let _ = libwoven::mkdir("/mnt/.trash");
         let sl = tab.selected_name_len;
-        let (dst_full, dst_fl) = path_join("/mnt/.trash", &tab.selected_name[..sl]);
+        let Ok((dst_full, dst_fl)) = path_join("/mnt/.trash", &tab.selected_name[..sl]) else { *status = "Path too long"; return; };
         if let Ok(dst) = core::str::from_utf8(&dst_full[..dst_fl]) {
-            if copy_file_content(src, dst) && libwoven::unlink(src).is_ok() {
-                *status = "Moved to trash"; tab.selected = usize::MAX; tab.selected_name_len = 0; tab.preview_len = 0;
-                tab.clear_sel(); tab.count_entries();
+            if copy_file_content(src, dst) {
+                if libwoven::unlink(src).is_ok() {
+                    *status = "Moved to trash"; tab.selected = usize::MAX; tab.selected_name_len = 0; tab.preview_len = 0;
+                    tab.clear_sel(); tab.count_entries();
+                } else {
+                    *status = "Copied to trash (source remains)";
+                    tab.count_entries();
+                }
             } else { *status = "Trash failed"; }
         }
     }
@@ -630,7 +680,7 @@ fn restore_trash(tab: &mut Tab, status: &mut &'static str) {
     let (full, fl) = tab.full_selected_path();
     if let Ok(src) = core::str::from_utf8(&full[..fl]) {
         let sl = tab.selected_name_len;
-        let (dst_full, dst_fl) = path_join("/mnt", &tab.selected_name[..sl]);
+        let Ok((dst_full, dst_fl)) = path_join("/mnt", &tab.selected_name[..sl]) else { *status = "Path too long"; return; };
         if let Ok(dst) = core::str::from_utf8(&dst_full[..dst_fl]) {
             if copy_file_content(src, dst) && libwoven::unlink(src).is_ok() {
                 *status = "Restored"; tab.selected = usize::MAX; tab.selected_name_len = 0; tab.preview_len = 0;
@@ -1049,29 +1099,14 @@ fn write(path: &[u8], text: &[u8]) -> i32 {
 }
 fn copy_file(src: &[u8], dst: &[u8]) -> i32 {
     let (Ok(src), Ok(dst)) = (core::str::from_utf8(src), core::str::from_utf8(dst)) else { return 2; };
-    let Ok(file) = libwoven::open(src) else { return 1; };
-    let mut buf = [0u8; 8192];
-    let n = match read_transfer(file, &mut buf) { Ok(n) => n, Err(_) => { let _ = libwoven::close(file); return 1; } };
-    let _ = libwoven::close(file);
-    if let Ok(f) = libwoven::open(dst) {
-        if libwoven::write_file_all(f, &buf[..n]).is_ok() { let _ = libwoven::close(f); return 0; }
-        let _ = libwoven::close(f);
-    }
-    1
+    if copy_file_content(src, dst) { 0 } else { 1 }
 }
 fn move_file(src: &[u8], dst: &[u8]) -> i32 {
     let (Ok(src), Ok(dst)) = (core::str::from_utf8(src), core::str::from_utf8(dst)) else { return 2; };
-    let Ok(file) = libwoven::open(src) else { return 1; };
-    let mut buf = [0u8; 8192];
-    let n = match read_transfer(file, &mut buf) { Ok(n) => n, Err(_) => { let _ = libwoven::close(file); return 1; } };
-    let _ = libwoven::close(file);
-    if let Ok(f) = libwoven::open(dst) {
-        if libwoven::write_file_all(f, &buf[..n]).is_ok() {
-            let _ = libwoven::close(f); let _ = libwoven::unlink(src); return 0;
-        }
-        let _ = libwoven::close(f);
-    }
-    1
+    if copy_file_content(src, dst) {
+        let _ = libwoven::unlink(src);
+        0
+    } else { 1 }
 }
 fn search(path: &[u8], query: &[u8]) -> i32 {
     let (Ok(path), Ok(query)) = (core::str::from_utf8(path), core::str::from_utf8(query)) else { return 2; };
@@ -1311,10 +1346,11 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                                     if src.is_empty() { continue; }
                                     // derive name
                                     let name = src.rsplit('/').next().unwrap_or(src);
-                                    let (dst_full, dst_fl) = path_join(tab.location(), name.as_bytes());
-                                    if let Ok(dst) = core::str::from_utf8(&dst_full[..dst_fl]) {
-                                        if copy_file_content(src, dst) {
-                                            status = "Pasted";
+                                    if let Ok((dst_full, dst_fl)) = path_join(tab.location(), name.as_bytes()) {
+                                        if let Ok(dst) = core::str::from_utf8(&dst_full[..dst_fl]) {
+                                            if copy_file_content(src, dst) {
+                                                status = "Pasted";
+                                            }
                                         }
                                     }
                                 }

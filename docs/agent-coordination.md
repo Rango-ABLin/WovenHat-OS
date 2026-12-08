@@ -12775,3 +12775,14 @@ Codex completed the bounded P1 review corrections. Default build, workspace test
 Codex reserved the graphics QEMU lane for G2 VirtIO completion fault qualification.
 
 Codex completed the G2 completion-fault and VirGL readback increment. Stage 20.14 scanout, recovery, desktop capture and VirGL readback passed on 1/2/4 CPUs. VirGL host capture hit QEMU's `no surface` error. Evidence is in D:/WovenHat-OS-output/g2-completion-20261208. Graphics QEMU lane released.
+
+Codex auditing WEX implementation and existing acceptance evidence. No QEMU lane reserved.
+
+Codex completed WEX source audit at bf3d1b89. Release build passed; warning-denying app Clippy failed. Evidence: D:/WovenHat-OS-output/wex-audit-20261208. No QEMU run or product source change.
+
+## P1.4 Native GPU Hotplug and Recovery
+- Started: 2026-12-08
+- Status: In progress - enhancing hotplug with PCI slot tracking, BAR state, and reattachment generation gating
+- Blocks: QEMU PCIe hotplug test evidence collection
+- Dependencies: P1.1 (AlreadyAttached validation), P1.2 (DMA reclamation model), P1.3 (command generation tracking)
+- Evidence: D:/WovenHat-OS-output/g2-p1-20261208-hotplug
