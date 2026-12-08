@@ -2346,14 +2346,19 @@ impl Desktop {
         let (pins, pin_count) = self.overview_pins();
         let pinned_top = self.overview_pinned_top();
         let grid_top = self.overview_grid_top(pin_count);
-        // Welcome message when no recent activity
-        if self.query_length == 0 && self.recent_count == 0 && pin_count == 0 {
-            canvas.draw_text_system(
-                search.x,
-                pinned_top,
-                "Welcome to WovenHat. Launch an app to get started.",
-                theme_muted(),
-            );
+        // Tips section when no recent activity
+        if self.query_length == 0 && self.recent_count == 0 {
+            let tips_top = if pin_count > 0 {
+                pinned_top + pin_count.div_ceil(self.overview_cols()) as i32 * (OVERVIEW_CELL_HEIGHT + OVERVIEW_CELL_GAP) + 20
+            } else {
+                pinned_top
+            };
+            if tips_top + 40 < grid_top {
+                canvas.draw_text_system(search.x, tips_top - 16, "Tips", theme_accent());
+                canvas.draw_text_system(search.x, tips_top, "Press F2 to switch themes", theme_muted());
+                canvas.draw_text_system(search.x, tips_top + 16, "Type '>' for command mode", theme_muted());
+                canvas.draw_text_system(search.x, tips_top + 32, "Press 'V' to toggle view", theme_muted());
+            }
         }
         if self.query_length == 0 && pin_count > 0 {
             canvas.draw_text_system(

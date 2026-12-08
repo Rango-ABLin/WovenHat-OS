@@ -12759,3 +12759,7 @@ Codex working on Terminal display mode, clipboard integration, and the existing 
 Codex reserved the QEMU lane for isolated Terminal alternate screen, clipboard and redirection verification. Evidence: D:/WovenHat-OS-output/terminal-screen-20261207-145245.
 
 2026-12-08: Prior authenticated clipboard run stopped at desktop image loading. Codex reserved QEMU for an isolated retry with the earlier shell ELF.
+
+Codex auditing G2 source and evidence. No QEMU lane reserved for the source audit.
+
+G2 source audit at 74ec0684: stage20-14-test and stage20-14-recovery-test Clippy both failed before QEMU. Tracker completion claims exceed current implementation. QEMU and OVMF are installed. Evidence: D:/WovenHat-OS-output/g2-audit-20261208-081153.
