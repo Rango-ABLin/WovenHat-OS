@@ -5670,6 +5670,40 @@ impl Desktop {
                             return self.toggle_launcher();
                         }
                     }
+                    // Click on recent files list opens WEX
+                    if self.recent_files_count > 0 {
+                        let panel = self.overview_area();
+                        let rf_y = panel.y + panel.height - 56;
+                        if y >= rf_y && y < rf_y + 16 && x >= panel.x {
+                            // Determine which file was clicked based on x position
+                            let mut x_pos = panel.x + 90;
+                            for i in 0..self.recent_files_count.min(4) {
+                                let mut flen = 0;
+                                while flen < 128 && self.recent_files[i][flen] != 0 { flen += 1; }
+                                if flen == 0 { continue; }
+                                let name = core::str::from_utf8(&self.recent_files[i][..flen]).unwrap_or("");
+                                let name_only = name.rsplit('/').next().unwrap_or(name);
+                                let item_width = (name_only.len() as i32 + 2) * 8;
+                                if x >= x_pos && x < x_pos + item_width {
+                                    // Open WEX
+                                    let mut buf = [0u8; 128];
+                                    let prefix = b"woven-files --gui ";
+                                    let mut l = prefix.len();
+                                    buf[..prefix.len()].copy_from_slice(prefix);
+                                    let mut digits = [0u8; 20];
+                                    let pid_str = libwoven::format_u64(libwoven::current_pid().0, &mut digits);
+                                    let pid_len = pid_str.len().min(buf.len() - l);
+                                    buf[l..l + pid_len].copy_from_slice(&pid_str[..pid_len]);
+                                    l += pid_len;
+                                    if let Ok(spawn_cmd) = core::str::from_utf8(&buf[..l]) {
+                                        let _ = libwoven::spawn(spawn_cmd);
+                                    }
+                                    return self.toggle_launcher();
+                                }
+                                x_pos += item_width;
+                            }
+                        }
+                    }
                     return empty;
                 }
                 // Desktop shortcuts are below windows in the visual stack;
