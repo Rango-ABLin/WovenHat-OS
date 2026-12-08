@@ -236,3 +236,11 @@ The harness validates the full 640×400 X11 window against the expected RGB
 values, the guest readback marker and the debug exit status. The Windows
 QMP texture capture reported no surface. The Windows VNC texture capture
 returned black pixels. Those results remain in the evidence directory.
+
+### GPU queue ownership follow-up
+
+The queue refuses a new submission while a request is outstanding. The used
+index must identify exactly the one published request before its descriptor
+and length are read. Existing fence checks and reset-based DMA retention
+remain in force. The submission and completion routines remain private to the
+bounded-polling exchange path.

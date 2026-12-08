@@ -5840,3 +5840,15 @@ The host-side VirGL test reads the QEMU SDL client window on an isolated
 X11 display. It uses the VirGL GPU as the primary VGA device so SDL can
 initialize the renderer against that display. A full RGB comparison checks
 the scanout independently of the guest readback and fence checks.
+
+The synchronous VirtIO transport separates descriptor publication from used
+ring consumption. A new submission requires all published requests to have
+completed. The consumer validates the device's used index against both the
+previous completion and the published available index before reading the
+entry. An invalid completion or timeout still requires GPU command-stream
+retirement and acknowledged reset.
+
+An interrupt-driven path needs a task-context GPU owner outside the
+compositor's preemption lock. That owner must arm a generation-owned vector
+before notifying the queue, recheck the ring before blocking, and retire the
+vector and its waiter during teardown. The queue still uses bounded polling.

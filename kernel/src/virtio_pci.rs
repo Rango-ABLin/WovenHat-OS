@@ -407,6 +407,27 @@ impl Transport {
         request: (u64, u32),
         response: (u64, u32),
     ) -> Result<u32, Error> {
+        self.submit(queue, request, response)?;
+        for _ in 0..POLL_LIMIT {
+            if let Some(written) = Self::try_complete(queue)? {
+                return Ok(written);
+            }
+            core::hint::spin_loop();
+        }
+        Err(Error::Timeout)
+    }
+
+    fn submit(
+        &self,
+        queue: &mut Queue,
+        request: (u64, u32),
+        response: (u64, u32),
+    ) -> Result<(), Error> {
+        // This queue shares one descriptor chain and one response buffer.
+        // A timed-out request still owns both until reset.
+        if queue.next_avail != queue.last_used {
+            return Err(Error::InvalidCompletion);
+        }
         let page = paging::map_mmio(queue.notify & !0xfff).map_err(|_| Error::MmioUnavailable)?;
         queue.write_desc(0, request.0, request.1, DESC_F_NEXT, 1);
         queue.write_desc(1, response.0, response.1, DESC_F_WRITE, 0);
@@ -423,49 +444,52 @@ impl Transport {
         fence(Ordering::SeqCst);
         // SAFETY: the queue's mapped notification register.
         unsafe { ptr::write_volatile((page + (queue.notify & 0xfff)) as *mut u16, queue.index) };
-        let used_ring = (queue.memory.virtual_address as usize + USED_OFFSET) as *const u8;
-        for _ in 0..POLL_LIMIT {
-            // SAFETY: the used ring is mapped DMA memory, and the index and
-            // element fields are naturally aligned at their fixed offsets.
-            let used = u16::from_le(unsafe { used_ring.add(2).cast::<u16>().read_volatile() });
-            #[cfg(feature = "stage20-14-recovery-test")]
-            if queue.completion_fault == Some(CompletionFault::Missing) {
-                core::hint::spin_loop();
-                continue;
-            }
-            if used != queue.last_used {
-                fence(Ordering::Acquire);
-                let slot = usize::from(queue.last_used % QUEUE_SIZE);
-                let entry = 4 + slot * 8;
-                // SAFETY: the slot is within the mapped ring and the device
-                // published it before advancing the index.
-                let descriptor = u32::from_le(unsafe {
-                    used_ring.add(entry).cast::<u32>().read_volatile()
-                });
-                #[cfg(feature = "stage20-14-recovery-test")]
-                let descriptor = if queue.completion_fault == Some(CompletionFault::WrongDescriptor) {
-                    1
-                } else {
-                    descriptor
-                };
-                if used != queue.last_used.wrapping_add(1) || descriptor != 0 {
-                    return Err(Error::InvalidCompletion);
-                }
-                // SAFETY: this is the second aligned word in that entry.
-                let written = u32::from_le(unsafe {
-                    used_ring.add(entry + 4).cast::<u32>().read_volatile()
-                });
-                #[cfg(feature = "stage20-14-recovery-test")]
-                let written = if queue.completion_fault == Some(CompletionFault::ShortReply) {
-                    0
-                } else {
-                    written
-                };
-                queue.last_used = queue.last_used.wrapping_add(1);
-                return Ok(written);
-            }
-            core::hint::spin_loop();
+        Ok(())
+    }
+
+    fn try_complete(queue: &mut Queue) -> Result<Option<u32>, Error> {
+        #[cfg(feature = "stage20-14-recovery-test")]
+        if queue.completion_fault == Some(CompletionFault::Missing) {
+            return Ok(None);
         }
-        Err(Error::Timeout)
+        let used_ring = (queue.memory.virtual_address as usize + USED_OFFSET) as *const u8;
+        // SAFETY: the used ring is mapped DMA memory and the index is aligned.
+        let used = u16::from_le(unsafe { used_ring.add(2).cast::<u16>().read_volatile() });
+        if used == queue.last_used {
+            return Ok(None);
+        }
+        if used != queue.last_used.wrapping_add(1) || used != queue.next_avail {
+            return Err(Error::InvalidCompletion);
+        }
+
+        fence(Ordering::Acquire);
+        let slot = usize::from(queue.last_used % QUEUE_SIZE);
+        let entry = 4 + slot * 8;
+        // SAFETY: this entry is within the mapped ring and the device published
+        // it before advancing the used index.
+        let descriptor = u32::from_le(unsafe {
+            used_ring.add(entry).cast::<u32>().read_volatile()
+        });
+        #[cfg(feature = "stage20-14-recovery-test")]
+        let descriptor = if queue.completion_fault == Some(CompletionFault::WrongDescriptor) {
+            1
+        } else {
+            descriptor
+        };
+        if descriptor != 0 {
+            return Err(Error::InvalidCompletion);
+        }
+        // SAFETY: this is the aligned length field in the same used entry.
+        let written = u32::from_le(unsafe {
+            used_ring.add(entry + 4).cast::<u32>().read_volatile()
+        });
+        #[cfg(feature = "stage20-14-recovery-test")]
+        let written = if queue.completion_fault == Some(CompletionFault::ShortReply) {
+            0
+        } else {
+            written
+        };
+        queue.last_used = used;
+        Ok(Some(written))
     }
 }

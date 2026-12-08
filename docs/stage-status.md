@@ -16804,3 +16804,19 @@ D:/WovenHat-OS-output/g2-host-capture-20261208.
 
 Independent PCIe device remove/add, physical GPU hotplug, IOMMU-backed DMA
 isolation, and interrupt-driven GPU completion remain open.
+
+### P1 GPU queue ownership
+
+The VirtIO transport now validates the used index against the submitted
+request before reading its descriptor and length. It refuses to reuse the
+descriptor chain while an earlier request is outstanding. The GPU retains
+its existing timeout, command-stream retirement and acknowledged-reset
+behavior. The completion path still uses bounded polling.
+
+The default build, workspace tests, strict host Clippy and strict kernel
+Clippy for the default, Stage 20.14, recovery, and dual-head configurations
+passed. The recovery fixture passed on 1, 2 and 4 CPUs. Logs are in
+D:/WovenHat-OS-output/g2-queue-ownership-20261208-121435.
+
+The automatic changed-BAR readmission and replacement pixel regression
+also passed on 1, 2 and 4 CPUs.
