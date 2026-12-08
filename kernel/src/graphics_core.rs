@@ -47,7 +47,7 @@ pub fn status() -> Status {
     let scale = crate::compositor::scale().unwrap_or(0);
     let stats = crate::user_graphics::stats();
     #[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
-    let virtio_gpu_present = crate::virtio_gpu::device_present();
+    let virtio_gpu_present = crate::virtio_gpu::Gpu::device_present();
     #[cfg(not(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test")))]
     let virtio_gpu_present = false;
     let backend_kind = if virtio_gpu_present && w > 0 && h > 0 {

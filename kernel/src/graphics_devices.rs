@@ -296,7 +296,7 @@ pub fn register_builtin_drivers() {
 pub fn bootstrap_from_runtime() {
     let (w, h) = crate::compositor::dimensions().unwrap_or((0, 0));
     #[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
-    let virtio_present = crate::virtio_gpu::device_present();
+    let virtio_present = crate::virtio_gpu::Gpu::device_present();
     #[cfg(not(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test")))]
     let virtio_present = false;
 

@@ -16672,3 +16672,9 @@ journey on /tmp. VT compatibility and PTY negotiation are incomplete.
 Native WovenFS truncation was built but has no native runtime evidence.
 
 Evidence: D:/WovenHat-OS-output/terminal-screen-20261207-145245.
+
+## WovenGraphics G2 P0 — Accepted (2026-12-08)
+
+Restored the previously qualified VirtIO transport and GPU implementation and removed the unused draft PCI discovery helpers. Graphics status and device registration use the restored probe. Updated the Stage 20.14b assertion for current bottom taskbar geometry and wallpaper colors while preserving primary-only and host scanout checks.
+
+Workspace tests and warning-denying host, default kernel and Stage 20.14 feature Clippy passed. Single-output scanout, recovery with simulated DMA retention and dual-output desktop scanout each passed on 1/2/4 CPUs. Original failures and repaired run logs are in D:/WovenHat-OS-output/g2-p0-repair-20261208-084931. Later G2 work packages retain their own acceptance requirements.

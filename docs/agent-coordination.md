@@ -12763,3 +12763,7 @@ Codex reserved the QEMU lane for isolated Terminal alternate screen, clipboard a
 Codex auditing G2 source and evidence. No QEMU lane reserved for the source audit.
 
 G2 source audit at 74ec0684: stage20-14-test and stage20-14-recovery-test Clippy both failed before QEMU. Tracker completion claims exceed current implementation. QEMU and OVMF are installed. Evidence: D:/WovenHat-OS-output/g2-audit-20261208-081153.
+
+Codex owns G2 P0 build repair in virtio_gpu.rs and virtio_pci.rs and reserves the QEMU lane for Stage 20.14 validation.
+
+G2 P0 accepted after single-output, recovery and dual-output passes on 1/2/4 CPUs. Build and host evidence: D:/WovenHat-OS-output/g2-p0-repair-20261208-084931. QEMU lane released.

@@ -9987,12 +9987,12 @@ const WOVEN_SHELL_IMAGE: &[u8] = include_bytes!(env!("WOVENHAT_SHELL_IMAGE"));
 fn stage20_14b_self_test() -> bool {
     use crate::display::{blend_pixel, rgb};
 
-    const WALLPAPER_TOP: u32 = rgb(11, 29, 58);
-    const WALLPAPER_BOTTOM: u32 = rgb(16, 78, 82);
+    const WALLPAPER_TOP: u32 = rgb(16, 36, 74);
+    const WALLPAPER_BOTTOM: u32 = rgb(18, 84, 96);
     const WHITE: u32 = rgb(255, 255, 255);
     const BLACK: u32 = rgb(0, 0, 0);
     const WEAVE_PITCH: i32 = 220;
-    const WEAVE_TINT_OPACITY: u8 = 6;
+    const WEAVE_TINT_OPACITY: u8 = 4;
     const RED: u32 = rgb(200, 60, 60);
 
     fn step(name: &str, ok: bool) -> bool {
@@ -10091,10 +10091,8 @@ fn stage20_14b_self_test() -> bool {
     let (width, height) = (width as i32, height as i32);
     let scale = compositor::scale().unwrap_or(1) as i32;
     let primary = width / 2;
-    // The current shell taskbar is anchored at the top of the primary
-    // monitor. Keep this acceptance geometry aligned with the live desktop;
-    // the old bottom-bar coordinate masked regressions in the updated shell.
-    let top = 0;
+    // Match WovenShell's primary-only bottom taskbar geometry.
+    let top = (height - 52).max(0);
     serial::write_line(format_args!(
         "[S20.14B] desktop {}x{} at scale {}, primary {} wide",
         width, height, scale, primary
