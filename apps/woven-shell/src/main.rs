@@ -936,6 +936,9 @@ struct Desktop {
     // WeaveLaunch: recent file for "Continue working"
     recent_file: [u8; 128],
     recent_file_len: usize,
+    // WeaveLaunch: recent files list
+    recent_files: [[u8; 128]; 8],
+    recent_files_count: usize,
 }
 
 impl Desktop {
@@ -1030,6 +1033,8 @@ impl Desktop {
         recent_count: 0,
         recent_file: [0; 128],
         recent_file_len: 0,
+        recent_files: [[0; 128]; 8],
+        recent_files_count: 0,
     };
 
     fn screen(&self) -> Area {
@@ -1409,7 +1414,31 @@ impl Desktop {
                 }
                 let _ = libwoven::close(desc);
             }
-        } else {
+            // Read recent files list
+            if let Ok(desc) = libwoven::open("/tmp/.wovenhat_recent_files") {
+                let mut rbuf = [0u8; 2048];
+                if let Ok(n) = libwoven::read(desc, &mut rbuf) {
+                    if n > 0 {
+                        let mut idx = 0usize;
+                        let mut count = 0usize;
+                        let mut line_start = 0usize;
+                        while idx <= n && count < 8 {
+                            if idx == n || rbuf[idx] == b'\n' {
+                                let line_len = idx - line_start;
+                                if line_len > 0 && line_len <= 128 {
+                                    self.recent_files[count][..line_len].copy_from_slice(&rbuf[line_start..line_start + line_len]);
+                                    for j in line_len..128 { self.recent_files[count][j] = 0; }
+                                    count += 1;
+                                }
+                                line_start = idx + 1;
+                            }
+                            idx += 1;
+                        }
+                        self.recent_files_count = count;
+                    }
+                }
+                let _ = libwoven::close(desc);
+            }
             let elapsed = libwoven::ticks().saturating_sub(self.launcher_open_tick);
             let mut buf = [0u8; 20];
             let elapsed_str = libwoven::format_u64(elapsed, &mut buf);
@@ -2405,7 +2434,26 @@ impl Desktop {
                 canvas.draw_text_system(search.x + 70, y, path, theme_text());
             }
         }
-        // Show recent searches when query is empty
+        // Show recent files list
+        if self.query_length == 0 && self.recent_files_count > 0 {
+            let y = panel.y + panel.height - 56;
+            canvas.draw_text_system(search.x, y, "Recent files:", theme_muted());
+            let mut x = search.x + 90;
+            for i in 0..self.recent_files_count.min(4) {
+                // find length of this file path
+                let mut flen = 0;
+                while flen < 128 && self.recent_files[i][flen] != 0 { flen += 1; }
+                if flen > 0 {
+                    if let Ok(path) = core::str::from_utf8(&self.recent_files[i][..flen]) {
+                        // show just filename
+                        let name = path.rsplit('/').next().unwrap_or(path);
+                        canvas.draw_text_system(x, y, name, theme_text());
+                        x += (name.len() as i32 + 2) * 8;
+                        if x > panel.x + panel.width - 40 { break; }
+                    }
+                }
+            }
+        }
         if self.query_length == 0 && self.search_history_count > 0 {
             let y = panel.y + panel.height - 24;
             canvas.draw_text_system(search.x, y, "Recent searches:", theme_muted());
