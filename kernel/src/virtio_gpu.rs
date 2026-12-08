@@ -351,6 +351,14 @@ impl Gpu {
         device: crate::hal::pci::Device,
         bar_sizes: Option<[u64; 6]>,
     ) -> Result<Self, Error> {
+        Self::initialize_transport(device, bar_sizes, crate::task::device_event_waiter().is_some())
+    }
+
+    fn initialize_transport(
+        device: crate::hal::pci::Device,
+        bar_sizes: Option<[u64; 6]>,
+        completion_irq: bool,
+    ) -> Result<Self, Error> {
         if !Self::pci_present(device) || !crate::hal::pci::bars_match(device) {
             return Err(Error::NotFound);
         }
@@ -382,8 +390,12 @@ impl Gpu {
                 return Err(error.into());
             }
         };
+        if completion_irq {
+            transport.install_completion_irq(device, &control);
+        }
         if let Err(error) = transport.ready() {
             if transport.quiesce().is_ok() {
+                transport.release_completion_irq();
                 control.release();
                 buffers.release();
             }
@@ -449,6 +461,7 @@ impl Gpu {
         if !self.is_present() || self.transport.quiesce().is_err() {
             return false;
         }
+        self.transport.release_completion_irq();
         for head in self.heads.into_iter().flatten() {
             head.release();
         }
@@ -1014,6 +1027,56 @@ fn header_with_context(command: u32, context_id: u32) -> [u8; 24] {
 /// heads from the host (QMP screendump) and checks every pixel.
 #[cfg(feature = "stage20-14-test")]
 pub fn self_test() -> bool {
+    use core::sync::atomic::{AtomicU8, Ordering};
+
+    static RESULT: AtomicU8 = AtomicU8::new(0);
+    static GPU: crate::irq_lock::IrqMutex<Option<Gpu>> = crate::irq_lock::IrqMutex::with_rank(None, 0);
+    fn worker() -> ! {
+        let gpu = GPU.lock().take();
+        if let Some(mut gpu) = gpu {
+            let before = gpu.transport.completion_irq_count();
+            let passed = before.is_some()
+                && gpu.display_info().is_ok()
+                && gpu.transport.completion_irq_count() != before;
+            *GPU.lock() = Some(gpu);
+            RESULT.store(if passed { 1 } else { 2 }, Ordering::Release);
+        } else {
+            RESULT.store(2, Ordering::Release);
+        }
+        crate::task::exit_current_task();
+    }
+
+    let Some(device) = Gpu::discover().find(|device| crate::hal::pci::bars_match(*device)) else {
+        return false;
+    };
+    let Ok(gpu) = Gpu::initialize_transport(device, None, true) else {
+        return false;
+    };
+    *GPU.lock() = Some(gpu);
+    if crate::task::spawn("virtio-gpu-irq", worker).is_err() {
+        let gpu = GPU.lock().take();
+        if let Some(gpu) = gpu {
+            let _ = gpu.shutdown();
+        }
+        return false;
+    }
+    let deadline = crate::timer::ticks().saturating_add(300);
+    while RESULT.load(Ordering::Acquire) == 0 && crate::timer::ticks() < deadline {
+        crate::task::yield_now();
+    }
+    let completed = RESULT.load(Ordering::Acquire) == 1;
+    let gpu = GPU.lock().take();
+    let irq_ok = gpu.is_some_and(Gpu::shutdown) && completed;
+    crate::serial::write_line(format_args!(
+        "[S20.14] control queue MSI-X completion {}",
+        if irq_ok { "PASS" } else { "FAIL" }
+    ));
+    irq_ok && scanout_self_test()
+}
+
+#[cfg(feature = "stage20-14-test")]
+#[inline(never)]
+fn scanout_self_test() -> bool {
     fn step(name: &str, ok: bool) -> bool {
         crate::serial::write_line(format_args!(
             "[S20.14] {} {}",

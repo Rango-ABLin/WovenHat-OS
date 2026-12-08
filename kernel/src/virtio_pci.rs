@@ -9,8 +9,8 @@
 //! - device-specific configuration.
 //!
 //! This module finds those regions, negotiates `VIRTIO_F_VERSION_1`, and sets
-//! up split virtqueues that complete requests synchronously with a bounded
-//! poll.
+//! up split virtqueues. Schedulable task owners can wait for MSI-X; other
+//! callers use the bounded polling path.
 
 use core::{
     ptr,
@@ -204,7 +204,11 @@ impl Queue {
     }
 }
 
+const GPU_IRQ_OWNER: u32 = u32::from_le_bytes(*b"VGPU");
+
 pub struct Transport {
+    completion_irq: Option<pci::msix::MsixLease>,
+    irq_wait_enabled: bool,
     common: Region,
     notify: Region,
     notify_multiplier: u32,
@@ -284,6 +288,8 @@ impl Transport {
             pointer = u16::from(next & 0xfc);
         }
         let transport = Self {
+            completion_irq: None,
+            irq_wait_enabled: false,
             common: common.ok_or(Error::MissingCapability)?,
             notify: notify.ok_or(Error::MissingCapability)?,
             notify_multiplier: multiplier,
@@ -370,6 +376,54 @@ impl Transport {
         })
     }
 
+    /// Install a single MSI-X vector for the already-configured control queue.
+    pub fn install_completion_irq(&mut self, device: pci::Device, queue: &Queue) {
+        use pci::msix::{self, LifecycleError};
+        let Some(function) = pci::topology_handle(pci::device_address(device)) else {
+            return;
+        };
+        let Ok(capability) = msix::capability(device) else {
+            return;
+        };
+        if pci::claim_function(function, GPU_IRQ_OWNER).is_err() {
+            return;
+        }
+        let Ok(bar) = pci::lease_bar(function, GPU_IRQ_OWNER, capability.table.bir) else {
+            let _ = pci::release_function(function, GPU_IRQ_OWNER);
+            return;
+        };
+        let lease = match msix::enable_owned(function, bar, GPU_IRQ_OWNER, crate::smp::bsp_apic_id(), 0) {
+            Ok(lease) => lease,
+            Err(LifecycleError::ActivationRetained { lease, .. }) => {
+                self.completion_irq = Some(lease);
+                return;
+            }
+            Err(_) => {
+                let _ = pci::release_bar_lease(bar, GPU_IRQ_OWNER);
+                let _ = pci::release_function(function, GPU_IRQ_OWNER);
+                return;
+            }
+        };
+        self.completion_irq = Some(lease);
+        self.irq_wait_enabled = (|| {
+            self.common.write16(0x16, queue.index)?;
+            self.common.write16(0x1a, lease.entry)?;
+            self.common.read16(0x1a)
+        })() == Ok(lease.entry);
+    }
+
+    /// Called only after a successful reset of the same live PCI function.
+    pub fn release_completion_irq(&self) {
+        let Some(lease) = self.completion_irq else {
+            return;
+        };
+        if pci::msix::disable_owned(lease, GPU_IRQ_OWNER).is_ok()
+            && pci::release_bar_lease(lease.bar, GPU_IRQ_OWNER).is_ok()
+        {
+            let _ = pci::release_function(lease.function, GPU_IRQ_OWNER);
+        }
+    }
+
     /// Tell the device the driver is ready.
     pub fn ready(&self) -> Result<(), Error> {
         let status = STATUS_ACKNOWLEDGE | STATUS_DRIVER | STATUS_FEATURES_OK | STATUS_DRIVER_OK;
@@ -407,6 +461,16 @@ impl Transport {
         request: (u64, u32),
         response: (u64, u32),
     ) -> Result<u32, Error> {
+        if self.irq_wait_enabled {
+            if let (Some(lease), Some(waiter)) = (self.completion_irq, crate::task::device_event_waiter()) {
+                let vector = lease.vector.vector;
+                if crate::interrupts::set_pci_vector_waiter(vector, waiter) {
+                    let result = self.exchange_with_irq(queue, request, response, vector);
+                    let _ = crate::interrupts::clear_pci_vector_waiter(vector, waiter);
+                    return result;
+                }
+            }
+        }
         self.submit(queue, request, response)?;
         for _ in 0..POLL_LIMIT {
             if let Some(written) = Self::try_complete(queue)? {
@@ -415,6 +479,40 @@ impl Transport {
             core::hint::spin_loop();
         }
         Err(Error::Timeout)
+    }
+
+    #[cfg(feature = "stage20-14-test")]
+    pub(crate) fn completion_irq_count(&self) -> Option<u64> {
+        self.completion_irq
+            .filter(|_| self.irq_wait_enabled)
+            .map(|lease| crate::interrupts::pci_device_irq_count(lease.vector.vector))
+    }
+
+    fn exchange_with_irq(
+        &self,
+        queue: &mut Queue,
+        request: (u64, u32),
+        response: (u64, u32),
+        vector: u8,
+    ) -> Result<u32, Error> {
+        let deadline = crate::timer::ticks().saturating_add(100);
+        let mut observed = crate::interrupts::pci_device_irq_count(vector);
+        self.submit(queue, request, response)?;
+        loop {
+            let delivered = crate::interrupts::pci_device_irq_count(vector);
+            if delivered != observed {
+                observed = delivered;
+                if let Some(written) = Self::try_complete(queue)? {
+                    return Ok(written);
+                }
+            }
+            if crate::timer::ticks() >= deadline {
+                return Err(Error::Timeout);
+            }
+            // The waiter was registered before the kick. The scheduler
+            // latches a signal that arrives between the check and the wait.
+            crate::task::wait_for_event_until(deadline);
+        }
     }
 
     fn submit(

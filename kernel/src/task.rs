@@ -6674,6 +6674,17 @@ pub fn current_kernel_stack_contains(address: u64, length: usize) -> bool {
             .is_some_and(|finish| finish <= end)
 }
 
+#[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+pub(crate) fn device_event_waiter() -> Option<TaskId> {
+    if !crate::irq_lock::pager_entry_allowed()
+        || LOCAL_PREEMPT_DEPTH[crate::smp::lock_cpu_index()].load(Ordering::Acquire) != 0
+        || FILE_IO_DEPTH[crate::smp::lock_cpu_index()].load(Ordering::Acquire) != 0
+    {
+        return None;
+    }
+    current_task_id_if_running().filter(|id| *id != KERNEL_TASK_ID)
+}
+
 pub fn current_task_id_if_running() -> Option<TaskId> {
     let scheduler = SCHEDULER.lock();
     if scheduler.task_count == 0 {

@@ -503,7 +503,7 @@ impl From<super::vector::Error> for LifecycleError {
 /// Complete one-vector MSI-X activation transaction. Vector ownership is
 /// retained on every failure after the device could have observed the vector.
 #[cfg_attr(
-    not(any(not(feature = "qemu-test"), feature = "stage13-12-test")),
+    not(any(not(feature = "qemu-test"), feature = "stage13-12-test", feature = "stage20-14-test", feature = "stage20-14b-test")),
     expect(dead_code)
 )]
 pub fn enable_owned(
@@ -686,7 +686,7 @@ fn clear_function_mask(device: Device) -> Result<(), Error> {
 /// Quiesce the function before recycling its interrupt vector. Failure keeps
 /// the lease live and the vector unavailable for reuse.
 #[cfg_attr(
-    not(any(not(feature = "qemu-test"), feature = "stage13-12-test")),
+    not(any(not(feature = "qemu-test"), feature = "stage13-12-test", feature = "stage20-14-test", feature = "stage20-14b-test")),
     expect(dead_code)
 )]
 pub fn disable_owned(lease: MsixLease, owner: u32) -> Result<(), LifecycleError> {

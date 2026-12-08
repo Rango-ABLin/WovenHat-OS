@@ -16820,3 +16820,20 @@ D:/WovenHat-OS-output/g2-queue-ownership-20261208-121435.
 
 The automatic changed-BAR readmission and replacement pixel regression
 also passed on 1, 2 and 4 CPUs.
+
+### P1 GPU control-queue MSI-X
+
+VirtIO GPU commands from a schedulable owner can complete through a leased
+MSI-X vector and the scheduler's event latch. The waiter is armed before
+notification, and interrupt delivery precedes used-ring validation. The
+Stage 20.14 guest required this path for a real GPU command, then reset
+the temporary attachment and verified both heads pixel for pixel. This
+passed on 1, 2 and 4 CPUs.
+
+The desktop still uses bounded polling while the compositor holds its
+preemption lock. G2.8 remains open for interrupt-driven desktop presentation.
+Evidence is in D:/WovenHat-OS-output/g2-msix-20261208.
+
+The GPU fault-recovery and automatic BAR readmission regressions also
+passed on 1, 2 and 4 CPUs. Default build, strict kernel and host Clippy and
+workspace tests passed.

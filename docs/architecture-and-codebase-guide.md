@@ -5851,4 +5851,17 @@ retirement and acknowledged reset.
 An interrupt-driven path needs a task-context GPU owner outside the
 compositor's preemption lock. That owner must arm a generation-owned vector
 before notifying the queue, recheck the ring before blocking, and retire the
-vector and its waiter during teardown. The queue still uses bounded polling.
+vector and its waiter during teardown.
+
+The VirtIO control queue can use a generation-owned MSI-X lease for a
+schedulable owner. The transport publishes the waiter before notifying the
+device. It validates the used ring after observing interrupt delivery,
+blocks through the scheduler event latch, and retires the command stream
+if its deadline expires. Acknowledged reset precedes MSI-X and BAR release.
+Unconfirmed teardown retains the interrupt and DMA resources.
+
+The compositor still holds its preemption lock across GPU commands. Its
+presentation path and early-boot callers retain bounded polling. Stage
+20.14 runs the timed MSI-X exchange in a scheduler task with no compositor
+lock. The boot task configures and retires that temporary attachment and
+then runs the existing two-head pixel test.

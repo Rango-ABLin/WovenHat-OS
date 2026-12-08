@@ -1229,7 +1229,7 @@ pub(crate) fn function_device(
 }
 
 #[cfg_attr(
-    not(any(not(feature = "qemu-test"), feature = "stage13-12-test")),
+    not(any(not(feature = "qemu-test"), feature = "stage13-12-test", feature = "stage20-14-test", feature = "stage20-14b-test")),
     expect(dead_code)
 )]
 pub fn claim_function(handle: topology::FunctionHandle, owner: u32) -> Result<(), topology::Error> {
@@ -1257,7 +1257,7 @@ pub fn topology_owner(handle: topology::FunctionHandle) -> Result<u32, topology:
 }
 
 #[cfg_attr(
-    not(any(not(feature = "qemu-test"), feature = "stage13-12-test")),
+    not(any(not(feature = "qemu-test"), feature = "stage13-12-test", feature = "stage20-14-test", feature = "stage20-14b-test")),
     expect(dead_code)
 )]
 pub fn release_function(
@@ -1268,7 +1268,7 @@ pub fn release_function(
 }
 
 #[cfg_attr(
-    not(any(not(feature = "qemu-test"), feature = "stage13-12-test")),
+    not(any(not(feature = "qemu-test"), feature = "stage13-12-test", feature = "stage20-14-test", feature = "stage20-14b-test")),
     expect(dead_code)
 )]
 pub fn lease_bar(
@@ -1325,7 +1325,7 @@ pub fn validate_bar_lease(lease: topology::MmioLease, owner: u32) -> bool {
 }
 
 #[cfg_attr(
-    not(any(not(feature = "qemu-test"), feature = "stage13-12-test")),
+    not(any(not(feature = "qemu-test"), feature = "stage13-12-test", feature = "stage20-14-test", feature = "stage20-14b-test")),
     expect(dead_code)
 )]
 pub fn release_bar_lease(lease: topology::MmioLease, owner: u32) -> Result<(), topology::Error> {

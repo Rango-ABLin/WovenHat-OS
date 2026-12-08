@@ -244,3 +244,14 @@ index must identify exactly the one published request before its descriptor
 and length are read. Existing fence checks and reset-based DMA retention
 remain in force. The submission and completion routines remain private to the
 bounded-polling exchange path.
+
+### VirtIO control-queue MSI-X
+
+The Stage 20.14 worker requires a valid display-info response and delivery
+of an interrupt on the queue's owned MSI-X vector. It returns the attachment
+to the boot task for reset before the pixel test starts. The first run
+delivered the IRQ but hit a stack canary when the worker also performed
+scanout setup. The fixture now moves only the command exchange onto the
+worker. The failure evidence remains in
+audit-artifacts/stage20.14-1cpu-1796725519237741600 and
+audit-artifacts/stage20.14-1cpu-1796725565436006500.

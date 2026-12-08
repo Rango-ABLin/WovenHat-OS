@@ -19,7 +19,7 @@ pub const SPURIOUS_VECTOR: u8 = 0xff;
 static IDS: [AtomicU32; MAX_CPUS] = [const { AtomicU32::new(u32::MAX) }; MAX_CPUS];
 
 /// The boot CPU's local APIC ID, the destination for device interrupts.
-#[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
+#[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test", feature = "stage20-14-test", feature = "stage20-14b-test"))]
 pub fn bsp_apic_id() -> u32 {
     IDS[0].load(Ordering::Acquire)
 }

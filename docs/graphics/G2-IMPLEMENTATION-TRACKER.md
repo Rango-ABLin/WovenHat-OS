@@ -103,7 +103,7 @@ Note: G2.1 Framework core complete. All 39+ functions implemented. All cargo che
 
 | WP ID | Status | Completed Files | Evidence |
 |-------|--------|-----------------|----------|
-| G2.8 Interrupts | Open | — | GPU queue completion still uses bounded polling |
+| G2.8 Interrupts | In Progress | virtio_pci.rs, virtio_gpu.rs | Scheduled GPU commands can use MSI-X completion. The compositor presentation path still uses bounded polling |
 | G2.9 Synchronization and Fences | In Progress | virtio_gpu.rs | Monotonic per-request fence IDs and echoed-fence validation in the synchronous queue |
 | G2.10 Display Scanout | Complete | virtio_gpu.rs extended | set_scanout, get_display_info, mode validation |
 | G2.11 Presentation | In Progress | virtio_gpu.rs extended | framebuffer flip, damage tracking, present |

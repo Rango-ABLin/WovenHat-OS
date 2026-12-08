@@ -46,7 +46,7 @@ fn dispatch_pci_device_vector(vector: u8) {
 
 /// Wake `task` whenever `vector` fires. One waiter per vector; a vector
 /// outside the PCI range, or one that already has a waiter, is refused.
-#[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
+#[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test", feature = "stage20-14-test", feature = "stage20-14b-test"))]
 pub fn set_pci_vector_waiter(vector: u8, task: task::TaskId) -> bool {
     if !(PCI_VECTOR_FIRST..=PCI_VECTOR_LAST).contains(&vector) {
         return false;
@@ -58,7 +58,7 @@ pub fn set_pci_vector_waiter(vector: u8, task: task::TaskId) -> bool {
 
 /// Remove `task` as the waiter of `vector`; another task's registration is
 /// left alone.
-#[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test"))]
+#[cfg(any(not(feature = "qemu-test"), feature = "stage13-12-test", feature = "stage20-14-test", feature = "stage20-14b-test"))]
 pub fn clear_pci_vector_waiter(vector: u8, task: task::TaskId) -> bool {
     if !(PCI_VECTOR_FIRST..=PCI_VECTOR_LAST).contains(&vector) {
         return false;
@@ -72,7 +72,10 @@ pub fn clear_pci_vector_waiter(vector: u8, task: task::TaskId) -> bool {
 #[cfg(any(
     feature = "stage13-13-test",
     feature = "stage13-15-test",
-    feature = "stage13-16-test"
+    feature = "stage13-16-test",
+    not(feature = "qemu-test"),
+    feature = "stage20-14-test",
+    feature = "stage20-14b-test"
 ))]
 pub fn pci_device_irq_count(vector: u8) -> u64 {
     if !(PCI_VECTOR_FIRST..=PCI_VECTOR_LAST).contains(&vector) {
