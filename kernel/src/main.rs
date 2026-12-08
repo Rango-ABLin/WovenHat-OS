@@ -600,6 +600,28 @@ fn kernel_main(boot_info: &'static mut BootInfo) -> ! {
                 summary.numa_domains,
                 summary.truncated as u8,
             ));
+            if let Some(dmar) = summary.dmar {
+                serial::write_line(format_args!(
+                    "[IOMMU] ACPI DMAR discovered address_bits={} flags={:#x} other_records={} translation=unconfigured",
+                    dmar.address_bits, dmar.flags, dmar.other_records,
+                ));
+                for unit in dmar.units.iter().flatten() {
+                    serial::write_line(format_args!(
+                        "[IOMMU] DRHD segment={} base={:#x} include_all={} scopes={:#x}+{}:{}",
+                        unit.segment, unit.register_base, unit.include_all,
+                        unit.scopes.table_address, unit.scopes.offset, unit.scopes.length,
+                    ));
+                }
+                for range in dmar.reserved.iter().flatten() {
+                    serial::write_line(format_args!(
+                        "[IOMMU] RMRR segment={} base={:#x} limit={:#x} scopes={:#x}+{}:{}",
+                        range.segment, range.base, range.inclusive_limit,
+                        range.scopes.table_address, range.scopes.offset, range.scopes.length,
+                    ));
+                }
+            } else if summary.dmar_invalid {
+                serial::write_line(format_args!("[IOMMU] ACPI DMAR rejected translation=unconfigured"));
+            }
             if let Some(tpm2) = summary.tpm2 {
                 serial::write_line(format_args!(
                     "[TPM] ACPI TPM2 present control={:#x} start_method={}",

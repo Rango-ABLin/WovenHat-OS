@@ -16856,3 +16856,20 @@ passed on 1, 2 and 4 CPUs. Both changed-BAR modes required an active MSI-X
 lease on the old GPU. Strict host and affected kernel Clippy, workspace tests,
 and the default build passed. The run logs are in
 D:/WovenHat-OS-output/g2-desktop-irq-20261208.
+
+### G2.3 Intel VT-d firmware discovery
+
+The kernel parses ACPI DMAR unit descriptors and reserved DMA windows with
+bounded record and scope validation. Its boot self-test covers a valid
+unit and reservation, truncated data and a malformed PCI slot in a scope.
+The optional Stage 20.14 flag `--intel-iommu` requires a guest DMAR and
+DRHD discovery marker.
+
+QEMU with an emulated Intel IOMMU reported a 48-bit host address width
+and a DRHD at 0xfed90000 on 1, 2 and 4 CPUs. Both scanouts still passed
+pixel comparison in all three runs. Default build, strict Clippy and
+workspace tests passed. Evidence is in
+D:/WovenHat-OS-output/g2-dmar-20261208-125601.
+
+Translation remains unconfigured. G2.3 is open for requester resolution,
+DMA page tables, hardware enforcement, invalidation, and fault evidence.

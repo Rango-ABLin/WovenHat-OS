@@ -15,6 +15,9 @@ const MCFG_ALLOCATION_LENGTH: usize = 16;
 pub const MAX_MCFG_ALLOCATIONS: usize = 8;
 const MAX_AML_TABLES: usize = 16;
 const TPM2_TABLE_LENGTH: usize = SDT_HEADER_LENGTH + 16;
+const DMAR_HEADER_LENGTH: usize = SDT_HEADER_LENGTH + 12;
+const MAX_DMAR_UNITS: usize = 8;
+const MAX_DMAR_RESERVED: usize = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Error {
@@ -233,6 +236,41 @@ struct AmlTable {
     length: usize,
 }
 
+/// A checksummed VT-d table. These descriptors convey firmware topology
+/// only and are never evidence that hardware translation is active.
+#[derive(Clone, Copy, Default)]
+pub struct Dmar {
+    pub address_bits: u8,
+    pub flags: u8,
+    pub units: [Option<DmarUnit>; MAX_DMAR_UNITS],
+    pub reserved: [Option<DmarReserved>; MAX_DMAR_RESERVED],
+    pub other_records: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct DmarUnit {
+    pub segment: u16,
+    pub register_base: u64,
+    pub include_all: bool,
+    pub scopes: DmarScopes,
+}
+
+#[derive(Clone, Copy)]
+pub struct DmarReserved {
+    pub segment: u16,
+    pub base: u64,
+    pub inclusive_limit: u64,
+    pub scopes: DmarScopes,
+}
+
+/// Validated range of device-scope records relative to the original table.
+#[derive(Clone, Copy)]
+pub struct DmarScopes {
+    pub table_address: u64,
+    pub offset: usize,
+    pub length: usize,
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct Summary {
     pub revision: u8,
@@ -274,6 +312,8 @@ pub struct Summary {
     pub pci_root_resource_count: usize,
     pub truncated: bool,
     pub tpm2: Option<Tpm2Info>,
+    pub dmar: Option<Dmar>,
+    pub dmar_invalid: bool,
 }
 
 pub fn discover(
@@ -403,6 +443,19 @@ pub fn discover(
                     summary.truncated = true;
                 }
             }
+            b"DMAR" => {
+                if summary.dmar.is_some() || summary.dmar_invalid {
+                    summary.dmar = None;
+                    summary.dmar_invalid = true;
+                } else {
+                    summary.dmar = parse_dmar(table_address, table.length, |offset, buffer| {
+                        let address = table_address.checked_add(offset as u64)
+                            .ok_or(Error::AddressOverflow)?;
+                        read_physical(physical_offset, address, buffer, regions)
+                    }).ok();
+                    summary.dmar_invalid = summary.dmar.is_none();
+                }
+            }
             b"TPM2" => {
                 let mut tpm2 = [0_u8; TPM2_TABLE_LENGTH];
                 read_physical(physical_offset, table_address, &mut tpm2, regions)?;
@@ -467,6 +520,122 @@ pub fn discover(
     summary.power.s3 = find_sleep(3);
     *POWER.lock() = Some(summary.power);
     Ok(summary)
+}
+
+fn dmar_u16(bytes: &[u8], start: usize) -> u16 {
+    u16::from_le_bytes([bytes[start], bytes[start + 1]])
+}
+
+fn parse_dmar(
+    table_address: u64,
+    length: usize,
+    mut read: impl FnMut(usize, &mut [u8]) -> Result<(), Error>,
+) -> Result<Dmar, Error> {
+    if !(DMAR_HEADER_LENGTH..=MAX_TABLE_LENGTH).contains(&length) {
+        return Err(Error::InvalidLength);
+    }
+    let mut header = [0; 2];
+    read(SDT_HEADER_LENGTH, &mut header)?;
+    if !(31..=63).contains(&header[0]) {
+        return Err(Error::OutOfRange);
+    }
+    let mut result = Dmar {
+        address_bits: header[0] + 1,
+        flags: header[1],
+        ..Dmar::default()
+    };
+    let mut offset = DMAR_HEADER_LENGTH;
+    while offset < length {
+        let mut record_header = [0; 4];
+        if length - offset < record_header.len() {
+            return Err(Error::InvalidLength);
+        }
+        read(offset, &mut record_header)?;
+        let kind = dmar_u16(&record_header, 0);
+        let size = usize::from(dmar_u16(&record_header, 2));
+        if size < record_header.len() || size > length - offset {
+            return Err(Error::InvalidLength);
+        }
+        let end = offset + size;
+        match kind {
+            0 => {
+                const FIXED: usize = 16;
+                if size < FIXED { return Err(Error::InvalidLength); }
+                let mut fields = [0; FIXED];
+                read(offset, &mut fields)?;
+                let register_base = read_u64(&fields, 8);
+                let segment = dmar_u16(&fields, 6);
+                let include_all = fields[4] & 1 != 0;
+                if register_base == 0 || !register_base.is_multiple_of(4096)
+                    || result.units.iter().flatten().any(|unit| {
+                        unit.register_base == register_base
+                            || (include_all && unit.include_all && unit.segment == segment)
+                    })
+                {
+                    return Err(Error::OutOfRange);
+                }
+                let scopes = {
+                    validate_dmar_scopes(&mut read, offset + FIXED, end)?;
+                    DmarScopes { table_address, offset: offset + FIXED, length: size - FIXED }
+                };
+                let slot = result.units.iter_mut().find(|slot| slot.is_none())
+                    .ok_or(Error::OutOfRange)?;
+                *slot = Some(DmarUnit { segment, register_base, include_all, scopes });
+            }
+            1 => {
+                const FIXED: usize = 24;
+                if size <= FIXED { return Err(Error::InvalidLength); }
+                let mut fields = [0; FIXED];
+                read(offset, &mut fields)?;
+                let base = read_u64(&fields, 8);
+                let inclusive_limit = read_u64(&fields, 16);
+                if base > inclusive_limit || !base.is_multiple_of(4096)
+                    || inclusive_limit & 4095 != 4095
+                {
+                    return Err(Error::OutOfRange);
+                }
+                validate_dmar_scopes(&mut read, offset + FIXED, end)?;
+                let slot = result.reserved.iter_mut().find(|slot| slot.is_none())
+                    .ok_or(Error::OutOfRange)?;
+                *slot = Some(DmarReserved {
+                    segment: dmar_u16(&fields, 6),
+                    base,
+                    inclusive_limit,
+                    scopes: DmarScopes { table_address, offset: offset + FIXED, length: size - FIXED },
+                });
+            }
+            _ => result.other_records += 1,
+        }
+        offset = end;
+    }
+    if result.units[0].is_none() {
+        return Err(Error::Missing);
+    }
+    Ok(result)
+}
+
+fn validate_dmar_scopes(
+    read: &mut impl FnMut(usize, &mut [u8]) -> Result<(), Error>,
+    mut offset: usize,
+    end: usize,
+) -> Result<(), Error> {
+    const FIXED: usize = 6;
+    while offset < end {
+        if end - offset < FIXED { return Err(Error::InvalidLength); }
+        let mut header = [0; FIXED];
+        read(offset, &mut header)?;
+        let size = usize::from(header[1]);
+        if size < FIXED + 2 || size > end - offset || !(size - FIXED).is_multiple_of(2) {
+            return Err(Error::InvalidLength);
+        }
+        for path in (offset + FIXED..offset + size).step_by(2) {
+            let mut hop = [0; 2];
+            read(path, &mut hop)?;
+            if hop[0] > 31 || hop[1] > 7 { return Err(Error::OutOfRange); }
+        }
+        offset += size;
+    }
+    Ok(())
 }
 
 fn parse_tpm2(bytes: &[u8; TPM2_TABLE_LENGTH]) -> Option<Tpm2Info> {
@@ -1843,7 +2012,39 @@ fn decode_address_space_resource(bytes: &[u8]) -> Result<Option<PciRootResource>
     }))
 }
 
+fn dmar_self_test() -> bool {
+    let mut bytes = [0u8; DMAR_HEADER_LENGTH + 24 + 32];
+    bytes[SDT_HEADER_LENGTH] = 47;
+    let unit = DMAR_HEADER_LENGTH;
+    bytes[unit + 2] = 24;
+    bytes[unit + 4] = 1;
+    bytes[unit + 8..unit + 16].copy_from_slice(&0xfed9_0000u64.to_le_bytes());
+    bytes[unit + 16..unit + 24].copy_from_slice(&[1, 8, 0, 0, 0, 0, 2, 0]);
+    let reserved = unit + 24;
+    bytes[reserved] = 1;
+    bytes[reserved + 2] = 32;
+    bytes[reserved + 8..reserved + 16].copy_from_slice(&0x1000u64.to_le_bytes());
+    bytes[reserved + 16..reserved + 24].copy_from_slice(&0x1fffu64.to_le_bytes());
+    bytes[reserved + 24..reserved + 32].copy_from_slice(&[1, 8, 0, 0, 0, 0, 2, 0]);
+    let parse = |input: &[u8]| {
+        parse_dmar(0x1000, input.len(), |offset, output| {
+            output.copy_from_slice(input.get(offset..offset + output.len()).ok_or(Error::OutOfRange)?);
+            Ok(())
+        })
+    };
+    let Ok(decoded) = parse(&bytes) else { return false; };
+    let valid = decoded.address_bits == 48
+        && decoded.units[0].is_some_and(|unit| unit.include_all && unit.register_base == 0xfed9_0000)
+        && decoded.reserved[0].is_some_and(|range| range.base == 0x1000 && range.inclusive_limit == 0x1fff);
+    let rejects_truncation = parse(&bytes[..bytes.len() - 1]).is_err();
+    bytes[unit + 22] = 32;
+    valid && rejects_truncation && parse(&bytes).is_err()
+}
+
 pub fn self_test() -> bool {
+    if !dmar_self_test() {
+        return false;
+    }
     let mut rsdp = [0_u8; RSDP_V2_LENGTH];
     rsdp[..8].copy_from_slice(b"RSD PTR ");
     rsdp[15] = 2;

@@ -266,3 +266,11 @@ frame at the new BAR. Initial desktop qualification hit a stack canary
 when the complete GPU attachment moved by value through presentation.
 Heap-owning the attachment removed that stack pressure. The first failure
 remains in audit-artifacts/stage20.14b-1cpu-1796726208812687900.
+
+### DMA remapping discovery
+
+The ACPI boot self-test validates a DMAR unit and reserved range, then rejects
+a truncated record and a PCI device-path hop outside the valid slot range.
+The Stage 20.14 QEMU run supplies an Intel IOMMU device. Boot diagnostics
+record its DRHD base and scopes. GPU scanout continues to use the existing
+DMA path while translation is unconfigured.

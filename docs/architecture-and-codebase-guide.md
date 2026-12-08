@@ -5879,3 +5879,18 @@ PCIe removal, old DMA backing and its IRQ vector stay reserved until there
 is a quiescence guarantee. Same-slot readmission advances the PCI
 generation and retires the old BAR lease and software interrupt-mode claim.
 Early boot and hardware without usable MSI-X retain bounded fallback.
+
+### Intel VT-d discovery
+
+ACPI discovery retains checksummed DMAR hardware-unit records and reserved
+DMA ranges. It validates record and device-scope bounds, PCI path hop
+indices, register alignment and reserved range alignment. The scan uses
+fixed capacity and retains device scope offsets within the validated
+firmware table. Boot diagnostics explicitly report translation as
+unconfigured. Firmware descriptions convey no authority to use an
+IOMMU register range or to publish a translated DMA address.
+
+G2 DMA enforcement still needs requester-to-unit resolution, permissioned
+I/O page tables, root/context programming with invalidation and verified
+teardown, and integration with GPU queue and backing allocation. AMD IVRS
+discovery and enforcement are also outside this increment.

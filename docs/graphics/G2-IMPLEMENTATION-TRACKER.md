@@ -65,7 +65,7 @@ Note: G2.1 Framework core complete. All 39+ functions implemented. All cargo che
 | WP ID | Status | Completed Files | Evidence |
 |-------|--------|-----------------|----------|
 | G2.3 DMA operations | In Progress | virtio_pci.rs, virtio_gpu.rs | Published DMA pages stay reserved until device reset is acknowledged |
-| G2.3 IOMMU integration | Open | — | The current transport uses physical DMA addresses. Platform IOMMU enforcement remains open |
+| G2.3 IOMMU integration | Open | — | Intel ACPI DMAR discovery is implemented. The transport still uses physical DMA addresses and platform enforcement remains open |
 | G2.3 Safety requirements | In Progress | virtio_pci.rs enhanced | Buffer ownership tracking, release protection |
 
 ### G2.4 VirtIO Transport Infrastructure

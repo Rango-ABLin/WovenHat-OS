@@ -193,6 +193,8 @@ def main():
     parser.add_argument('--firmware', type=Path)
     parser.add_argument('--image', type=Path, help='boot an already built Stage 20.14 image')
     parser.add_argument('--x11-scanout', action='store_true', help='capture SDL output on a dedicated X11 display')
+    parser.add_argument('--intel-iommu', action='store_true',
+                        help='require discovery of the emulated Intel VT-d unit')
     parser.add_argument('--timeout', type=float, default=300)
     parser.add_argument('--virgl', action='store_true',
                         help='use QEMU virtio-gpu-gl-pci and exercise VIRGL discovery')
@@ -250,6 +252,8 @@ def main():
                '-device', 'virtio-blk-pci,drive=boot,bootindex=1',
                '-vga', vga,
                '-device', gpu_device]
+    if args.intel_iommu:
+        command += ['-device', 'intel-iommu']
     window_name = f'virgl-host-{port}'
     if args.x11_scanout:
         command += ['-name', window_name]
@@ -290,6 +294,10 @@ def main():
                 process.kill()
                 process.wait()
     log = serial.read_text(errors='replace') if serial.exists() else ''
+    if args.intel_iommu and (
+        '[IOMMU] ACPI DMAR discovered' not in log or '[IOMMU] DRHD segment=' not in log
+    ):
+        errors.append('guest did not discover the Intel VT-d unit')
     if process.returncode != 33:
         errors.append(f'exit code {process.returncode}, expected 33')
     if PASS_MARKER not in log:
