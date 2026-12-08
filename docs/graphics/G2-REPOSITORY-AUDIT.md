@@ -217,3 +217,22 @@ bridge prefetch window before slot power-on. QEMU exposes PCI configuration
 space again and WovenHat assigns BAR4 in the window and verifies the endpoint
 before rendering. The test passed on 1, 2 and 4 CPUs. Evidence is in
 D:/WovenHat-OS-output/g2-host-capture-20261208.
+
+### Reproducing host-side VirGL scanout
+
+Use a Stage 20.14 UEFI test image and Linux QEMU with SDL OpenGL output and
+the VirGL renderer. This run used Ubuntu WSL, Xvfb, and Mesa llvmpipe.
+Run each CPU count sequentially on its own X11 display.
+
+```sh
+SDL_VIDEODRIVER=x11 SDL_VIDEO_X11_FORCE_EGL=1 LIBGL_ALWAYS_SOFTWARE=1 \
+GALLIUM_DRIVER=llvmpipe xvfb-run -a -s "-screen 0 1920x1200x24 -nolisten tcp" \
+python3 scripts/test-stage20-14-monitors.py --qemu /usr/bin/qemu-system-x86_64 \
+  --firmware /usr/share/OVMF/OVMF_CODE_4M.fd --image /path/to/stage20.14.img \
+  --virgl --capture-virgl-3d --x11-scanout --cpus 1
+```
+
+The harness validates the full 640×400 X11 window against the expected RGB
+values, the guest readback marker and the debug exit status. The Windows
+QMP texture capture reported no surface. The Windows VNC texture capture
+returned black pixels. Those results remain in the evidence directory.

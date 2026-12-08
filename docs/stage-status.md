@@ -16792,3 +16792,15 @@ pixels. Evidence is in D:/WovenHat-OS-output/g2-host-capture-20261208.
 The preassigned-BAR rejection and readmission regression also passed on all
 three CPU counts. The default build, workspace tests, host Clippy, and
 kernel Clippy for the default configuration and affected stage features passed.
+
+### P1 host-side VirGL scanout
+
+QEMU 10.2.1 with SDL OpenGL, software Mesa, and an isolated Linux X11 display
+captured the VirGL texture-backed scanout pixel for pixel on 1, 2 and 4 CPUs.
+The fixture independently checked the complete 640×400 host window, guest
+readback, and successful guest exit. The Windows QEMU 11.1 texture-capture
+attempts remain unqualified. Logs and host versions are in
+D:/WovenHat-OS-output/g2-host-capture-20261208.
+
+Independent PCIe device remove/add, physical GPU hotplug, IOMMU-backed DMA
+isolation, and interrupt-driven GPU completion remain open.

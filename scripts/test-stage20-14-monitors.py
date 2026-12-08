@@ -78,6 +78,85 @@ def free_port():
         return probe.getsockname()[1]
 
 
+def capture_x11(title, path):
+    """Read the host's SDL client window from an isolated X11 server."""
+    import ctypes as c
+
+    x11 = c.CDLL('libX11.so.6')
+    display_t, window_t = c.c_void_p, c.c_ulong
+
+    def bind(name, result, *arguments):
+        function = getattr(x11, name)
+        function.restype = result
+        function.argtypes = arguments
+        return function
+
+    open_display = bind('XOpenDisplay', display_t, c.c_char_p)
+    close_display = bind('XCloseDisplay', c.c_int, display_t)
+    root_window = bind('XDefaultRootWindow', window_t, display_t)
+    query = bind('XQueryTree', c.c_int, display_t, window_t, c.POINTER(window_t),
+                 c.POINTER(window_t), c.POINTER(c.POINTER(window_t)), c.POINTER(c.c_uint))
+    fetch_name = bind('XFetchName', c.c_int, display_t, window_t, c.POINTER(c.c_void_p))
+    free = bind('XFree', c.c_int, c.c_void_p)
+    geometry = bind('XGetGeometry', c.c_int, display_t, window_t, c.POINTER(window_t),
+                    c.POINTER(c.c_int), c.POINTER(c.c_int), *([c.POINTER(c.c_uint)] * 4))
+    get_image = bind('XGetImage', c.c_void_p, display_t, window_t, c.c_int, c.c_int,
+                     c.c_uint, c.c_uint, c.c_ulong, c.c_int)
+    destroy_image = bind('XDestroyImage', c.c_int, c.c_void_p)
+    pixel = bind('XGetPixel', c.c_ulong, c.c_void_p, c.c_int, c.c_int)
+    raise_window = bind('XRaiseWindow', c.c_int, display_t, window_t)
+    sync = bind('XSync', c.c_int, display_t, c.c_int)
+
+    display = open_display(None)
+    if not display:
+        raise RuntimeError('cannot connect to the X11 capture display')
+    try:
+        root, parent = window_t(), window_t()
+        windows, count = c.POINTER(window_t)(), c.c_uint()
+        if not query(display, root_window(display), c.byref(root), c.byref(parent), c.byref(windows), c.byref(count)):
+            raise RuntimeError('cannot enumerate SDL windows')
+        candidates = []
+        titles = []
+        try:
+            for i in range(count.value):
+                window, name = windows[i], c.c_void_p()
+                if fetch_name(display, window, c.byref(name)):
+                    try:
+                        found = c.string_at(name).decode('utf-8', 'replace')
+                        titles.append(found)
+                        if found == title:
+                            candidates.append(window)
+                    finally:
+                        free(name)
+        finally:
+            free(windows)
+        if len(candidates) != 1:
+            raise RuntimeError(f'expected one SDL window {title!r}; X11 windows: {titles!r}')
+        root = window_t()
+        x, y = c.c_int(), c.c_int()
+        width, height, border, depth = (c.c_uint() for _ in range(4))
+        if not geometry(display, candidates[0], *(c.byref(v) for v in (root, x, y, width, height, border, depth))):
+            raise RuntimeError('cannot read SDL window dimensions')
+        if (width.value, height.value, depth.value) != (WIDTH, HEIGHT, 24):
+            raise RuntimeError(f'unexpected SDL window format: {width.value}x{height.value} depth {depth.value}')
+        raise_window(display, candidates[0])
+        sync(display, 0)
+        image = get_image(display, candidates[0], 0, 0, WIDTH, HEIGHT, c.c_ulong(-1), 2)
+        if not image:
+            raise RuntimeError('cannot capture the SDL window')
+        try:
+            rgb = bytearray()
+            for row in range(HEIGHT):
+                for col in range(WIDTH):
+                    value = pixel(image, col, row)
+                    rgb.extend(((value >> 16) & 255, (value >> 8) & 255, value & 255))
+            path.write_bytes(f'P6\n{WIDTH} {HEIGHT}\n255\n'.encode('ascii') + rgb)
+        finally:
+            destroy_image(image)
+    finally:
+        close_display(display)
+
+
 def qmp_session(port, deadline):
     while True:
         try:
@@ -112,6 +191,8 @@ def main():
     parser.add_argument('--cpus', type=int, choices=(1, 2, 4), default=1)
     parser.add_argument('--qemu', default=shutil.which('qemu-system-x86_64') or r'C:\Program Files\qemu\qemu-system-x86_64.exe')
     parser.add_argument('--firmware', type=Path)
+    parser.add_argument('--image', type=Path, help='boot an already built Stage 20.14 image')
+    parser.add_argument('--x11-scanout', action='store_true', help='capture SDL output on a dedicated X11 display')
     parser.add_argument('--timeout', type=float, default=300)
     parser.add_argument('--virgl', action='store_true',
                         help='use QEMU virtio-gpu-gl-pci and exercise VIRGL discovery')
@@ -127,6 +208,8 @@ def main():
         parser.error('VirGL capture requires --virgl')
     if args.blob and not args.virgl:
         parser.error('--blob requires --virgl')
+    if args.x11_scanout and not args.capture_virgl_3d:
+        parser.error('--x11-scanout requires --capture-virgl-3d')
     if args.capture_virgl_3d and args.blob:
         parser.error('--capture-virgl-3d uses a conventional 3D resource')
     root = Path(__file__).resolve().parents[1]
@@ -136,26 +219,40 @@ def main():
         parser.error('QEMU and firmware files must exist')
     out = root / 'audit-artifacts' / f'stage20.14-{args.cpus}cpu-{time.time_ns()}'
     out.mkdir(parents=True)
-    build = subprocess.run(['cargo', 'run', '--quiet', '--features', 'stage20-14-test', '--', '--print-image'],
-                           cwd=root, text=True, capture_output=True)
-    (out / 'build.log').write_text(build.stdout + build.stderr, encoding='utf-8')
-    if build.returncode:
-        print(build.stderr, file=sys.stderr)
-        return 1
+    if args.image is None:
+        build = subprocess.run(['cargo', 'run', '--quiet', '--features', 'stage20-14-test', '--', '--print-image'],
+                               cwd=root, text=True, capture_output=True)
+        (out / 'build.log').write_text(build.stdout + build.stderr, encoding='utf-8')
+        if build.returncode:
+            print(build.stderr, file=sys.stderr)
+            return 1
+        image = (root / build.stdout.strip()).resolve()
+    else:
+        image = args.image.resolve(strict=True)
+        (out / 'build.log').write_text(str(image), encoding='utf-8')
     serial = out / 'serial.log'
     port = free_port()
     display = 'egl-headless' if args.virgl else 'none'
+    if args.x11_scanout:
+        display = 'sdl,gl=on'
     gpu_device = ('virtio-gpu-gl-pci,id=gpu0,max_outputs=2' + (',blob=true,hostmem=64M' if args.blob else '')
                   if args.virgl else 'virtio-gpu-pci,id=gpu0,max_outputs=2')
+    vga = 'std'
+    if args.x11_scanout:
+        vga = 'none'
+        gpu_device = 'virtio-vga-gl,id=gpu0,max_outputs=2'
     command = [str(qemu), '-accel', 'tcg,tb-size=128', '-machine', 'q35', '-m', '256M', '-smp', str(args.cpus),
                '-display', display, '-serial', f'file:{serial}', '-no-reboot',
                '-qmp', f'tcp:127.0.0.1:{port},server=on,wait=off',
                '-device', 'isa-debug-exit,iobase=0xf4,iosize=0x04',
                '-drive', f'if=pflash,format=raw,readonly=on,file={firmware}',
-               '-drive', f'if=none,id=boot,format=raw,readonly=on,file={build.stdout.strip()}',
+               '-drive', f'if=none,id=boot,format=raw,readonly=on,file={image}',
                '-device', 'virtio-blk-pci,drive=boot,bootindex=1',
-               '-vga', 'std',
+               '-vga', vga,
                '-device', gpu_device]
+    window_name = f'virgl-host-{port}'
+    if args.x11_scanout:
+        command += ['-name', window_name]
     flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
     errors = []
     captured = False
@@ -176,7 +273,9 @@ def main():
                     ready = VIRGL_3D_READY
                 if not captured and ready in log:
                     captured = True
-                    if not args.virgl or args.capture_virgl_2d or args.capture_virgl_3d:
+                    if args.x11_scanout:
+                        capture_x11(f'QEMU ({window_name}-0)', out / 'head0.ppm')
+                    elif not args.virgl or args.capture_virgl_2d or args.capture_virgl_3d:
                         for head in ((0,) if args.capture_virgl_3d else (0, 1)):
                             try:
                                 qmp('screendump', filename=str(out / f'head{head}.ppm'), device='gpu0', head=head)

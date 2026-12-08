@@ -5835,3 +5835,8 @@ For an unconfigured endpoint on a dedicated downstream bus, the HAL can
 reuse existing bridge windows to assign memory BARs while decoding and bus
 mastering are disabled. The HAL applies the same range and topology checks
 before publishing the device.
+
+The host-side VirGL test reads the QEMU SDL client window on an isolated
+X11 display. It uses the VirGL GPU as the primary VGA device so SDL can
+initialize the renderer against that display. A full RGB comparison checks
+the scanout independently of the guest readback and fence checks.

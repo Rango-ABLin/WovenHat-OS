@@ -108,7 +108,7 @@ Note: G2.1 Framework core complete. All 39+ functions implemented. All cargo che
 | G2.10 Display Scanout | Complete | virtio_gpu.rs extended | set_scanout, get_display_info, mode validation |
 | G2.11 Presentation | In Progress | virtio_gpu.rs extended | framebuffer flip, damage tracking, present |
 | G2.12 Hardware Cursor | In Progress | virtio_gpu.rs extended | software cursor fallback, hardware cursor support |
-| G2.13 Optional 3D Foundation | In Progress | virtio_gpu.rs, test-stage20-14-monitors.py | VirGL green render-target readback and scanout command acknowledgement passed on 1/2/4 CPUs. Texture-backed host capture remains open |
+| G2.13 Optional 3D Foundation | In Progress | virtio_gpu.rs, test-stage20-14-monitors.py | VirGL guest readback, scanout acknowledgement, and independent Linux SDL/X11 host capture verified pixel for pixel on 1/2/4 CPUs |
 | G2.14 Physical GPU Drivers | In Progress | docs/graphics | Intel/AMD/NVIDIA driver readiness documentation |
 | G2.15 GPU Security | In Progress | docs/graphics | DisplayIo gating and DMA isolation |
 | G2.16 Recovery | In Progress | docs/graphics | GPU reset and failure recovery protocols |
