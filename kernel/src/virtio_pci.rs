@@ -204,11 +204,12 @@ impl Queue {
     }
 }
 
-const GPU_IRQ_OWNER: u32 = u32::from_le_bytes(*b"VGPU");
+pub(crate) const GPU_IRQ_OWNER: u32 = u32::from_le_bytes(*b"VGPU");
 
 pub struct Transport {
     completion_irq: Option<pci::msix::MsixLease>,
     irq_wait_enabled: bool,
+    irq_setup_attempted: bool,
     common: Region,
     notify: Region,
     notify_multiplier: u32,
@@ -290,6 +291,7 @@ impl Transport {
         let transport = Self {
             completion_irq: None,
             irq_wait_enabled: false,
+            irq_setup_attempted: false,
             common: common.ok_or(Error::MissingCapability)?,
             notify: notify.ok_or(Error::MissingCapability)?,
             notify_multiplier: multiplier,
@@ -379,6 +381,9 @@ impl Transport {
     /// Install a single MSI-X vector for the already-configured control queue.
     pub fn install_completion_irq(&mut self, device: pci::Device, queue: &Queue) {
         use pci::msix::{self, LifecycleError};
+        if core::mem::replace(&mut self.irq_setup_attempted, true) {
+            return;
+        }
         let Some(function) = pci::topology_handle(pci::device_address(device)) else {
             return;
         };
@@ -410,6 +415,10 @@ impl Transport {
             self.common.write16(0x1a, lease.entry)?;
             self.common.read16(0x1a)
         })() == Ok(lease.entry);
+    }
+
+    pub(crate) fn uses_completion_irq(&self) -> bool {
+        self.irq_wait_enabled
     }
 
     /// Called only after a successful reset of the same live PCI function.

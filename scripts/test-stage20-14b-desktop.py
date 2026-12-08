@@ -19,6 +19,7 @@ import sys
 import time
 
 READY = '[S20.14B] ready for capture'
+IRQ_FRAME = '[S20.14B] desktop MSI-X frame presented'
 PASS_MARKER = '[S20.14B] desktop across monitors: PASSED'
 SAMPLE = re.compile(r'\[S20\.14B\] sample head=(\d) x=(\d+) y=(\d+) rgb=([0-9a-f]{6})')
 
@@ -166,8 +167,9 @@ def main():
     log = serial.read_text(errors='replace') if serial.exists() else ''
     if process.returncode != 33:
         errors.append(f'exit code {process.returncode}, expected 33')
-    if PASS_MARKER not in log:
-        errors.append(f'missing {PASS_MARKER!r}')
+    for marker in (PASS_MARKER, IRQ_FRAME):
+        if marker not in log:
+            errors.append(f'missing {marker!r}')
     if captured:
         if all((out / f'head{head}.ppm').exists() for head in (0, 1)):
             errors += sample_errors(log, out)

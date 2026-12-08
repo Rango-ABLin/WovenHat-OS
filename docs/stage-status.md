@@ -16837,3 +16837,22 @@ Evidence is in D:/WovenHat-OS-output/g2-msix-20261208.
 The GPU fault-recovery and automatic BAR readmission regressions also
 passed on 1, 2 and 4 CPUs. Default build, strict kernel and host Clippy and
 workspace tests passed.
+
+### G2.8 desktop interrupt-driven presentation
+
+WovenShell's normal presentation syscall now hands staged GPU damage to a
+kernel task. The task submits transfer and flush commands and waits for
+MSI-X with the compositor lock released. The compositor's damage and
+completion telemetry track the in-flight frame separately, and concurrent
+drawing remains pending for the next frame.
+
+Stage 20.14b required a desktop MSI-X frame, checked cross-monitor
+interaction and verified captured pixels on both heads on 1, 2 and 4 CPUs.
+This qualifies the VirtIO GPU desktop interrupt path in QEMU. Native GPU
+hotplug and platform IOMMU qualification remain separate G2 gates.
+
+GPU fault recovery and both automatic and preassigned changed-BAR regressions
+passed on 1, 2 and 4 CPUs. Both changed-BAR modes required an active MSI-X
+lease on the old GPU. Strict host and affected kernel Clippy, workspace tests,
+and the default build passed. The run logs are in
+D:/WovenHat-OS-output/g2-desktop-irq-20261208.

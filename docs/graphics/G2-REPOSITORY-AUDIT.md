@@ -255,3 +255,14 @@ scanout setup. The fixture now moves only the command exchange onto the
 worker. The failure evidence remains in
 audit-artifacts/stage20.14-1cpu-1796725519237741600 and
 audit-artifacts/stage20.14-1cpu-1796725565436006500.
+
+### Desktop MSI-X presentation
+
+Stage 20.14b now requires a desktop-frame MSI-X marker in addition to the
+existing multi-head pixel and cross-monitor interaction checks. The
+same-slot PCIe replacement fixture installs a real MSI-X lease before
+power-off, then checks observed absence, retained DMA, and the replacement
+frame at the new BAR. Initial desktop qualification hit a stack canary
+when the complete GPU attachment moved by value through presentation.
+Heap-owning the attachment removed that stack pressure. The first failure
+remains in audit-artifacts/stage20.14b-1cpu-1796726208812687900.

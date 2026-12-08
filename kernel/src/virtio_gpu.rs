@@ -453,6 +453,14 @@ impl Gpu {
             && crate::hal::pci::bars_match(self.pci_device)
     }
 
+    pub(crate) fn prepare_presentation_irq(&mut self) -> bool {
+        if !self.is_present() {
+            return false;
+        }
+        self.transport.install_completion_irq(self.pci_device, &self.control);
+        self.transport.uses_completion_irq()
+    }
+
     /// Confirm device quiescence and release every DMA page this GPU owns.
     ///
     /// If reset cannot be confirmed, retain the frames. PCI config-space

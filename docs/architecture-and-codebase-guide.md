@@ -5860,8 +5860,22 @@ blocks through the scheduler event latch, and retires the command stream
 if its deadline expires. Acknowledged reset precedes MSI-X and BAR release.
 Unconfirmed teardown retains the interrupt and DMA resources.
 
-The compositor still holds its preemption lock across GPU commands. Its
-presentation path and early-boot callers retain bounded polling. Stage
-20.14 runs the timed MSI-X exchange in a scheduler task with no compositor
-lock. The boot task configures and retires that temporary attachment and
-then runs the existing two-head pixel test.
+Stage 20.14 exercises the timed MSI-X exchange in a scheduler task
+with no compositor lock. The boot task configures and retires that
+temporary attachment and then runs the existing two-head pixel test.
+
+Desktop presentation transfers one GPU frame at a time to a kernel task.
+The compositor copies bounded damage into the GPU's owned backing, records
+the display ownership generation, and releases its preemption lock. The
+worker submits transfer and flush commands and waits for MSI-X through the
+scheduler. The presentation syscall receives the result after the worker
+returns the attachment. Draws that arrive during an in-flight frame remain
+in the damage list for the next frame.
+
+The worker rechecks display ownership between scanout rectangles. Console
+and owner handoffs invalidate pending work and request a full repaint.
+Hotplug and resize respect the in-flight attachment. On guest-observed
+PCIe removal, old DMA backing and its IRQ vector stay reserved until there
+is a quiescence guarantee. Same-slot readmission advances the PCI
+generation and retires the old BAR lease and software interrupt-mode claim.
+Early boot and hardware without usable MSI-X retain bounded fallback.

@@ -2562,7 +2562,7 @@ pub(crate) fn readmit_endpoint(
         let endpoint = published.topology.snapshot(old).ok()?;
         let parent = published.topology.snapshot(endpoint.parent?).ok()?;
         let route = parent.bridge?;
-        if endpoint.owner.is_some()
+        if endpoint.owner.is_some_and(|owner| owner != crate::virtio_pci::GPU_IRQ_OWNER)
             || route.secondary != address.bus
             || published.inventory.devices.iter().flatten().any(|entry| {
                 entry.segment == address.segment && entry.bus == address.bus && device_address(*entry) != address
@@ -2639,7 +2639,13 @@ pub(crate) fn readmit_endpoint(
     let index = published.inventory.devices.iter().position(|entry| *entry == Some(previous))?;
     let endpoint = published.topology.snapshot(old).ok()?;
     let mut candidate = published.topology.clone();
-    candidate.teardown(old, topology::NO_OWNER).ok()?;
+    let owner = endpoint.owner.unwrap_or(topology::NO_OWNER);
+    if owner != topology::NO_OWNER && owner != crate::virtio_pci::GPU_IRQ_OWNER {
+        return None;
+    }
+    // Removal invalidates the BAR lease. The old IRQ vector stays reserved
+    // because no reset acknowledged the end of its device-side ownership.
+    candidate.teardown(old, owner).ok()?;
     let handle = candidate
         .insert(topology::FunctionDescriptor {
             address: endpoint.address,
@@ -2648,6 +2654,9 @@ pub(crate) fn readmit_endpoint(
         .ok()?;
     published.topology = candidate;
     published.inventory.devices[index] = Some(device);
+    if owner == crate::virtio_pci::GPU_IRQ_OWNER {
+        let _ = msi::release_interrupt_mode(old, owner, msi::InterruptMode::Msix);
+    }
     Some((device, sizes, handle))
 }
 

@@ -150,7 +150,19 @@ struct State {
         feature = "stage20-14-test",
         feature = "stage20-14b-test"
     ))]
-    gpu: Option<GpuOutputs>,
+    gpu: Option<alloc::boxed::Box<GpuOutputs>>,
+    #[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+    gpu_worker: Option<crate::task::TaskId>,
+    #[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+    gpu_job: Option<GpuPresentJob>,
+    #[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+    gpu_in_flight: Option<(u32, u32, usize)>,
+    #[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+    gpu_ticket: u64,
+    #[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+    gpu_completion: Option<(u64, Result<usize, Error>)>,
+    #[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+    display_epoch: u64,
     #[cfg(any(
         not(feature = "qemu-test"),
         feature = "stage20-14-test",
@@ -188,6 +200,19 @@ struct GpuOutputs {
     height: u32,
 }
 
+#[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+type ScanoutDamage = alloc::vec::Vec<(usize, Rect)>;
+
+#[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+struct GpuPresentJob {
+    outputs: alloc::boxed::Box<GpuOutputs>,
+    damage: ScanoutDamage,
+    ticket: u64,
+    epoch: u64,
+    holder: u64,
+    waiter: crate::task::TaskId,
+}
+
 /// Monitors the compositor drives at most.
 pub const MAX_OUTPUTS: usize = 4;
 
@@ -221,6 +246,18 @@ impl State {
                 feature = "stage20-14b-test"
             ))]
             gpu: None,
+            #[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+            gpu_worker: None,
+            #[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+            gpu_job: None,
+            #[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+            gpu_in_flight: None,
+            #[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+            gpu_ticket: 0,
+            #[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+            gpu_completion: None,
+            #[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+            display_epoch: 0,
             #[cfg(any(
                 not(feature = "qemu-test"),
                 feature = "stage20-14-test",
@@ -364,6 +401,10 @@ pub fn deactivate_display() {
     let mut guard = STATE.lock();
     if let Some(state) = guard.as_mut() {
         if state.presenting {
+            #[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+            {
+                state.display_epoch = state.display_epoch.wrapping_add(1);
+            }
             state.presenting = false;
             crate::terminal::set_display_owned(false);
         }
@@ -494,7 +535,7 @@ fn frame_capabilities(state: &State) -> u32 {
         feature = "stage20-14-test",
         feature = "stage20-14b-test"
     ))]
-    if state.gpu.is_some() {
+    if has_gpu(state) {
         capabilities |= FRAME_CAPABILITY_GPU_ATTACHED;
     }
     // Physical presentation is reported only when a real panel/VBlank source
@@ -637,6 +678,10 @@ fn present_state(state: &mut State) -> Result<usize, Error> {
         feature = "stage20-14-test",
         feature = "stage20-14b-test"
     ))]
+    if state.gpu_in_flight.is_some() {
+        return Err(Error::Busy);
+    }
+    #[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
     if state.gpu.is_some() {
         // A transient device/queue failure must not strand the desktop with
         // an owned but unusable scanout. Reprobe and rebuild the bounded
@@ -676,6 +721,7 @@ fn detach_gpu(state: &mut State) {
             // The slot may now name a replacement. Retain the old DMA and
             // avoid writing reset through the old attachment.
             state.gpu_removed_endpoint = Some(endpoint);
+            state.gpu_readd_pending = true;
         } else {
             let _ = outputs.gpu.shutdown();
         }
@@ -688,7 +734,7 @@ fn detach_gpu(state: &mut State) {
     feature = "stage20-14b-test"
 ))]
 fn has_gpu(state: &State) -> bool {
-    state.gpu.is_some()
+    state.gpu.is_some() || state.gpu_in_flight.is_some()
 }
 
 #[cfg(not(any(
@@ -708,18 +754,35 @@ fn has_gpu(_state: &State) -> bool {
     feature = "stage20-14b-test"
 ))]
 fn present_gpu(state: &mut State) -> Result<usize, Error> {
-    let scale = state.scale.max(1);
     let Some(outputs) = state.gpu.as_mut() else {
         return Ok(0);
     };
+    if !outputs.gpu.is_present() {
+        return Err(Error::NoDisplay);
+    }
     #[cfg(feature = "stage20-14-recovery-test")]
     if INJECT_GPU_FAILURE.swap(false, Ordering::AcqRel) {
         return Err(Error::NoDisplay);
     }
+    let damage = stage_gpu_damage(outputs, &state.surface, &state.damage, state.scale)?;
+    flush_gpu_damage(outputs, &damage, || true)
+}
+
+#[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+fn stage_gpu_damage(
+    outputs: &mut GpuOutputs,
+    surface: &Surface,
+    damage: &Damage,
+    scale: u32,
+) -> Result<ScanoutDamage, Error> {
+    let scale = scale.max(1);
     let (head_width, head_height) = (outputs.width, outputs.height);
-    let mut written = 0usize;
-    let mut row = alloc::vec![0u32; head_width as usize];
-    for region in state.damage.regions() {
+    let mut staged = alloc::vec::Vec::new();
+    staged.try_reserve_exact(damage.len() * outputs.heads).map_err(|_| Error::OutOfMemory)?;
+    let mut row = alloc::vec::Vec::new();
+    row.try_reserve_exact(head_width as usize).map_err(|_| Error::OutOfMemory)?;
+    row.resize(head_width as usize, 0);
+    for region in damage.regions() {
         // The region in physical pixels across all heads.
         let x0 = (region.x.max(0) as u32).saturating_mul(scale);
         let y0 = (region.y.max(0) as u32).saturating_mul(scale);
@@ -747,7 +810,7 @@ fn present_gpu(state: &mut State) -> Result<usize, Error> {
             let mut py = y0;
             while py < y1 {
                 let rows = (scale - py % scale).min(y1 - py);
-                state.surface.scaled_row(
+                surface.scaled_row(
                     (py / scale) as usize,
                     hx0 as usize,
                     scale as usize,
@@ -758,12 +821,26 @@ fn present_gpu(state: &mut State) -> Result<usize, Error> {
                 }
                 py += rows;
             }
-            outputs
-                .gpu
-                .present_rect(head, hx0 - left, y0, hx1 - hx0, y1 - y0)
-                .map_err(|_| Error::NoDisplay)?;
-            written += ((hx1 - hx0) * (y1 - y0)) as usize;
+            staged.push((head, Rect::new((hx0 - left) as i32, y0 as i32, width, (y1 - y0) as usize)));
         }
+    }
+    Ok(staged)
+}
+
+#[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+fn flush_gpu_damage(
+    outputs: &mut GpuOutputs,
+    staged: &ScanoutDamage,
+    mut still_owner: impl FnMut() -> bool,
+) -> Result<usize, Error> {
+    let mut written = 0;
+    for &(head, rect) in staged {
+        if !still_owner() {
+            return Err(Error::NotPresenting);
+        }
+        outputs.gpu.present_rect(head, rect.x as u32, rect.y as u32, rect.width as u32, rect.height as u32)
+            .map_err(|_| Error::NoDisplay)?;
+        written += rect.width * rect.height;
     }
     Ok(written)
 }
@@ -851,7 +928,7 @@ fn recover_gpu_outputs_in_state(state: &mut State) -> Result<(), Error> {
         return Err(Error::NoDisplay);
     }
     let gpu = crate::virtio_gpu::Gpu::probe().map_err(|_| Error::NoDisplay)?;
-    state.gpu = Some(configured_gpu_outputs(gpu)?);
+    state.gpu = Some(alloc::boxed::Box::new(configured_gpu_outputs(gpu)?));
     state.gpu_generation = state.gpu_generation.wrapping_add(1);
     state.damage.add(state.surface.bounds());
     Ok(())
@@ -872,7 +949,7 @@ pub fn attach_gpu_outputs() -> Result<usize, Error> {
     // and reset. Verify ownership before the first device register write.
     let mut guard = STATE.lock();
     let state = guard.as_mut().ok_or(Error::NotReady)?;
-    if state.gpu.is_some() {
+    if has_gpu(state) {
         return Err(Error::AlreadyAttached);
     }
     let gpu = crate::virtio_gpu::Gpu::probe().map_err(|_| Error::NoDisplay)?;
@@ -894,7 +971,7 @@ fn install_gpu_outputs(state: &mut State, gpu: crate::virtio_gpu::Gpu) -> Result
     }
     state.damage.clear();
     state.damage.add(state.surface.bounds());
-    state.gpu = Some(outputs);
+    state.gpu = Some(alloc::boxed::Box::new(outputs));
     state.gpu_generation = state.gpu_generation.wrapping_add(1);
     state.gpu_recovery_attempted = false;
     state.gpu_readd_pending = false;
@@ -995,6 +1072,9 @@ pub fn poll_gpu_hotplug() -> bool {
     let Some(state) = guard.as_mut() else {
         return false;
     };
+    if state.gpu_in_flight.is_some() {
+        return false;
+    }
     if let Some(outputs) = state.gpu.as_ref() {
         if outputs.gpu.is_present() {
             return false;
@@ -1235,6 +1315,16 @@ pub fn single_output_self_test() -> bool {
 
 #[cfg(feature = "stage20-14-reinsert-test")]
 fn pcie_reinsert_self_test() -> bool {
+    {
+        let mut guard = STATE.lock();
+        let Some(outputs) = guard.as_mut().and_then(|state| state.gpu.as_mut()) else {
+            return false;
+        };
+        if !outputs.gpu.prepare_presentation_irq() {
+            return false;
+        }
+    }
+    crate::serial::write_line(format_args!("[S20.14H] old GPU MSI-X lease active"));
     let current_device = || {
         STATE.lock().as_ref()?.gpu.as_ref().map(|output| output.gpu.pci_device())
     };
@@ -1285,13 +1375,22 @@ fn pcie_reinsert_self_test() -> bool {
     true
 }
 
+#[cfg(any(feature = "stage20-14b-test", feature = "stage24-59-test", feature = "stage20-6-test"))]
+fn desktop_frame_complete(state: &State) -> bool {
+    #[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+    if state.gpu_in_flight.is_some() {
+        return false;
+    }
+    state.presenting && state.damage.is_empty()
+}
+
 /// Whether everything drawn has reached the display.
 #[cfg(any(feature = "stage20-14b-test", feature = "stage24-59-test"))]
 pub fn presented() -> bool {
     STATE
         .lock()
         .as_ref()
-        .is_some_and(|state| state.presenting && state.damage.is_empty())
+        .is_some_and(desktop_frame_complete)
 }
 
 /// Evaluate `check` against the surface only between frames: when everything
@@ -1301,10 +1400,15 @@ pub fn presented() -> bool {
 pub fn between_frames(check: impl Fn(&dyn Fn(i32, i32) -> Option<u32>) -> bool) -> Option<bool> {
     let guard = STATE.lock();
     let state = guard.as_ref()?;
-    if !state.presenting || !state.damage.is_empty() {
+    if !desktop_frame_complete(state) {
         return None;
     }
     Some(check(&|x, y| state.surface.pixel(x, y)))
+}
+
+#[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+fn gpu_geometry(state: &State) -> Option<(u32, u32, usize)> {
+    state.gpu.as_ref().map(|gpu| (gpu.width, gpu.height, gpu.heads)).or(state.gpu_in_flight)
 }
 
 /// The physical size of the display: all GPU heads, or the framebuffer.
@@ -1317,8 +1421,8 @@ fn display_size() -> Option<(u32, u32)> {
     if let Some(size) = STATE
         .lock()
         .as_ref()
-        .and_then(|state| state.gpu.as_ref())
-        .map(|outputs| (outputs.width * outputs.heads as u32, outputs.height))
+        .and_then(gpu_geometry)
+        .map(|(width, height, heads)| (width * heads as u32, height))
     {
         return Some(size);
     }
@@ -1339,13 +1443,13 @@ pub fn outputs_for(pid: u64) -> Result<([OutputRect; MAX_OUTPUTS], usize), Error
         feature = "stage20-14-test",
         feature = "stage20-14b-test"
     ))]
-    if let Some(gpu) = state.gpu.as_ref() {
+    if let Some((width, height, heads)) = gpu_geometry(state) {
         let scale = state.scale.max(1);
-        let (width, height) = (gpu.width / scale, gpu.height / scale);
-        for (head, output) in outputs.iter_mut().enumerate().take(gpu.heads) {
+        let (width, height) = (width / scale, height / scale);
+        for (head, output) in outputs.iter_mut().enumerate().take(heads) {
             *output = (head as u32 * width, 0, width, height);
         }
-        return Ok((outputs, gpu.heads));
+        return Ok((outputs, heads));
     }
     outputs[0] = (
         0,
@@ -1435,6 +1539,10 @@ fn rescale_to(scale: u32, holder: Option<u64>) -> Result<(u32, u32), Error> {
         if holder.is_some() && state.holder != holder {
             return Err(Error::NotHolder);
         }
+        #[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+        if state.gpu_in_flight.is_some() {
+            return Err(Error::Busy);
+        }
         core::mem::swap(&mut state.surface, &mut surface);
         state.scale = scale;
         state.damage.clear();
@@ -1503,6 +1611,10 @@ pub fn release_owner(pid: u64) {
     };
     if state.holder != Some(pid) {
         return;
+    }
+    #[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+    {
+        state.display_epoch = state.display_epoch.wrapping_add(1);
     }
     state.holder = None;
     crate::woven_input::release_focus(pid);
@@ -1739,6 +1851,126 @@ pub fn pixel_for(pid: u64, x: i32, y: i32) -> Result<u32, Error> {
     state.surface.pixel(x, y).ok_or(Error::OutOfRange)
 }
 
+#[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+fn queue_desktop_gpu(
+    state: &mut State,
+    holder: u64,
+) -> Option<(crate::task::TaskId, u64)> {
+    let waiter = crate::task::current_task_id_if_running().filter(|task| task.as_u64() != 0)?;
+    state.gpu.as_ref()?;
+    if state.damage.is_empty() {
+        return None;
+    }
+    let worker = match state.gpu_worker {
+        Some(worker) => worker,
+        None => {
+            let worker = crate::task::spawn("desktop-gpu", desktop_gpu_worker).ok()?;
+            state.gpu_worker = Some(worker);
+            worker
+        }
+    };
+    let outputs = state.gpu.as_mut()?;
+    let damage = stage_gpu_damage(outputs, &state.surface, &state.damage, state.scale).ok()?;
+    let outputs = state.gpu.take()?;
+    state.damage.clear();
+    state.last_submit_tick = ticks();
+    state.gpu_ticket = state.gpu_ticket.wrapping_add(1);
+    let ticket = state.gpu_ticket;
+    // The worker exclusively owns the GPU and its DMA backing until
+    // completion. Keep geometry available to concurrent desktop queries.
+    state.gpu_in_flight = Some((outputs.width, outputs.height, outputs.heads));
+    state.gpu_job = Some(GpuPresentJob {
+        outputs,
+        damage,
+        ticket,
+        epoch: state.display_epoch,
+        holder,
+        waiter,
+    });
+    Some((worker, ticket))
+}
+
+#[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+fn wait_desktop_gpu(ticket: u64) -> Result<usize, Error> {
+    loop {
+        {
+            let guard = STATE.lock();
+            let state = guard.as_ref().ok_or(Error::NotReady)?;
+            if let Some((finished, result)) = state.gpu_completion {
+                if finished == ticket {
+                    return result;
+                }
+            }
+            if state.gpu_ticket != ticket {
+                // A concurrent caller has already advanced presentation.
+                return Ok(0);
+            }
+        }
+        crate::task::wait_for_event();
+    }
+}
+
+#[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+fn desktop_gpu_worker() -> ! {
+    loop {
+        // Only the job handoff takes STATE. The queue's event wait and PCI
+        // register accesses are outside the compositor's preemption lock.
+        let pending = STATE.lock().as_mut().and_then(|state| state.gpu_job.take());
+        let Some(mut job) = pending else {
+            crate::task::wait_for_event();
+            continue;
+        };
+        let owns_display = |state: &State| {
+            state.presenting && !state.console
+                && state.holder == Some(job.holder) && state.display_epoch == job.epoch
+        };
+        let (result, irq) = if job.outputs.gpu.is_present() {
+            let irq = job.outputs.gpu.prepare_presentation_irq();
+            let result = flush_gpu_damage(&mut job.outputs, &job.damage, || {
+                STATE.lock().as_ref().is_some_and(owns_display)
+            });
+            (result, irq)
+        } else {
+            (Err(Error::NoDisplay), false)
+        };
+        let presented = {
+            let mut guard = STATE.lock();
+            let state = guard.as_mut().expect("compositor owns the GPU worker");
+            state.gpu = Some(job.outputs);
+            state.gpu_in_flight = None;
+            let result = if !owns_display(state) {
+                state.damage.add(state.surface.bounds());
+                Ok(0)
+            } else if let Ok(written) = result {
+                state.presentation_path = 1;
+                state.last_complete_tick = ticks();
+                state.last_present_tick = state.last_complete_tick;
+                state.last_damage_pixels = written as u64;
+                if written != 0 {
+                    state.frame_count = state.frame_count.saturating_add(1);
+                }
+                Ok(written)
+            } else {
+                state.damage.add(state.surface.bounds());
+                result
+            };
+            state.gpu_completion = Some((job.ticket, result));
+            irq && result.is_ok_and(|pixels| pixels != 0)
+        };
+        #[cfg(feature = "stage20-14b-test")]
+        {
+            static IRQ_FRAME_REPORTED: core::sync::atomic::AtomicBool =
+                core::sync::atomic::AtomicBool::new(false);
+            if presented && !IRQ_FRAME_REPORTED.swap(true, Ordering::AcqRel) {
+                crate::serial::write_line(format_args!("[S20.14B] desktop MSI-X frame presented"));
+            }
+        }
+        #[cfg(not(feature = "stage20-14b-test"))]
+        let _ = presented;
+        let _ = crate::task::signal_event(job.waiter);
+    }
+}
+
 /// Present on behalf of the lease holder, taking the display from the terminal
 /// on first use. Returns the number of pixels written.
 pub fn present_for(pid: u64) -> Result<usize, Error> {
@@ -1753,7 +1985,8 @@ pub fn present_for(pid: u64) -> Result<usize, Error> {
         }
     }
     let _ = poll_gpu_hotplug();
-    let (written, took_display) = {
+    #[cfg_attr(not(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test")), allow(unused_labels))]
+    let (written, took_display) = 'present: {
         let mut guard = STATE.lock();
         let state = guard.as_mut().ok_or(Error::NotReady)?;
         if state.holder != Some(pid) {
@@ -1775,10 +2008,41 @@ pub fn present_for(pid: u64) -> Result<usize, Error> {
             // are meant for it rather than for the hidden terminal.
             crate::woven_input::set_focus(Some(pid));
         }
+        #[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+        if state.gpu_in_flight.is_some() {
+            return Ok(0);
+        }
+
+        #[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+        let queued = queue_desktop_gpu(state, pid);
+        #[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+        if let Some((worker, ticket)) = queued {
+            drop(guard);
+            let _ = crate::task::signal_event(worker);
+            match wait_desktop_gpu(ticket) {
+                Ok(written) => break 'present (written, took_display),
+                Err(Error::NoDisplay) => {
+                    let mut guard = STATE.lock();
+                    let state = guard.as_mut().ok_or(Error::NotReady)?;
+                    if state.gpu_ticket != ticket
+                        || state.holder != Some(pid)
+                        || !state.presenting
+                        || state.console
+                    {
+                        return Ok(0);
+                    }
+                    let written = present_state(state)?;
+                    if written != 0 {
+                        state.last_present_tick = ticks();
+                    }
+                    state.damage.clear();
+                    break 'present (written, took_display);
+                }
+                Err(error) => return Err(error),
+            }
+        }
         let written = present_state(state)?;
         if written != 0 {
-            // This is a software completion timestamp, including the
-            // backend call, and does not imply physical scanout.
             state.last_present_tick = ticks();
         }
         state.damage.clear();
@@ -1804,6 +2068,10 @@ pub fn present_for(pid: u64) -> Result<usize, Error> {
 pub fn set_console(active: bool) {
     let mut guard = STATE.lock();
     let Some(state) = guard.as_mut() else { return };
+    #[cfg(any(not(feature = "qemu-test"), feature = "stage20-14-test", feature = "stage20-14b-test"))]
+    {
+        state.display_epoch = state.display_epoch.wrapping_add(1);
+    }
     state.console = active;
     if active {
         if state.presenting {
