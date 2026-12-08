@@ -12757,3 +12757,5 @@ Terminal focused job output and responsiveness passed isolated QEMU on 1/2/4 CPU
 Codex working on Terminal display mode, clipboard integration, and the existing file open contract for overwrite redirection.
 
 Codex reserved the QEMU lane for isolated Terminal alternate screen, clipboard and redirection verification. Evidence: D:/WovenHat-OS-output/terminal-screen-20261207-145245.
+
+2026-12-08: Prior authenticated clipboard run stopped at desktop image loading. Codex reserved QEMU for an isolated retry with the earlier shell ELF.

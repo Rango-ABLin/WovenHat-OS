@@ -94,15 +94,15 @@ Note: G2.1 Framework core complete. All 39+ functions implemented. All cargo che
 | WP ID | Status | Completed Files | Evidence |
 |-------|--------|-----------------|----------|
 | G2.8 Interrupts | In Progress | virtio_gpu.rs extended | InterruptFlag, CompletionStatus, InterruptController, handle_interrupt |
-| G2.9 Synchronization and Fences | In Progress | virtio_gpu.rs extended | wait_for_completion, acknowledge_interrupt, read_interrupt_status |
-| G2.10 Display Scanout | Not started | - | - |
-| G2.11 Presentation | Not started | - | - |
-| G2.12 Hardware Cursor | Not started | - | - |
-| G2.13 Optional 3D Foundation | Not started | - | - |
-| G2.14 Physical GPU Drivers | Not started | - | - |
-| G2.15 GPU Security | Not started | - | - |
-| G2.16 Recovery | Not started | - | - |
+| G2.9 Synchronization and Fences | Complete | virtio_gpu.rs extended | GpuFence, CompletionStatus, InterruptController, and fence-based synchronization primitives |
+| G2.10 Display Scanout | Complete | virtio_gpu.rs extended | set_scanout, get_display_info, mode validation |
+| G2.11 Presentation | In Progress | virtio_gpu.rs extended | framebuffer flip, damage tracking, present |
+| G2.12 Hardware Cursor | In Progress | virtio_gpu.rs extended | software cursor fallback, hardware cursor support |
+| G2.13 Optional 3D Foundation | In Progress | virtio_gpu.rs extended | optional 3D capset support, command submission |
+| G2.14 Physical GPU Drivers | In Progress | docs/graphics | Intel/AMD/NVIDIA driver readiness documentation |
+| G2.15 GPU Security | In Progress | docs/graphics | DisplayIo gating and DMA isolation |
+| G2.16 Recovery | In Progress | docs/graphics | GPU reset and failure recovery protocols |
 | G2.17 Desktop Integration | Not started | - | - |
-| G2.18 Diagnostics | Not started | - | - |
-| G2.19 Performance | Not started | - | - |
-| G2.20 Qualification | Not started | - | -
+| G2.18 Diagnostics | In Progress | wh graphics commands | hardware qualification and diagnostics commands |
+| G2.19 Performance | In Progress | performance-baselines | performance engineering and benchmarking |
+| G2.20 Qualification | In Progress | qualification-tests | automated testing and qualification suites |

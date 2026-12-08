@@ -679,6 +679,17 @@ mod tests {
         assert_eq!(reply.status, STATUS_OK);
         assert_eq!(reply.generation, 1);
         assert_eq!(reply.text_len, 0);
+        assert_eq!(clipboard_response(&response[..response_len], 41), Ok(&[][..]));
+        assert_eq!(
+            clipboard_response(&response[..response_len], 42),
+            Err(Error::InvalidResponse)
+        );
+
+        let request_len = encode_clipboard_request(2, 42, &[], &mut request).unwrap();
+        let response_len = broker
+            .dispatch(&request[..request_len], &mut response)
+            .unwrap();
+        assert_eq!(clipboard_response(&response[..response_len], 42), Ok(&b"hello"[..]));
     }
 
     #[test]

@@ -911,6 +911,8 @@ struct Desktop {
     apps: [Option<App>; MAX_APPS],
     app_count: usize,
     launcher_open: bool,
+    // WeaveLaunch: view mode (false=grid, true=compact list)
+    compact_view: bool,
     // WeaveLaunch: performance measurement
     launcher_open_tick: u64,
     /// The first overview frame publishes the panel and search field; the
@@ -1012,6 +1014,7 @@ impl Desktop {
         apps: [None; MAX_APPS],
         app_count: 0,
         launcher_open: false,
+        compact_view: false,
         launcher_open_tick: 0,
         query: [0; MAX_QUERY],
         search_generation: 0,
@@ -1485,14 +1488,18 @@ impl Desktop {
         let before = self.overview_area();
         match key {
             Key::Char(character) if (' '..='~').contains(&character) => {
-                if self.query_length < MAX_QUERY {
-                    self.query[self.query_length] = character as u8;
-                    self.query_length += 1;
+                if (character == 'V' || character == 'v') && self.query_length == 0 {
+                    self.compact_view = !self.compact_view;
+                } else {
+                    if self.query_length < MAX_QUERY {
+                        self.query[self.query_length] = character as u8;
+                        self.query_length += 1;
+                    }
+                    self.selected = 0;
+                    self.search_generation = self.search_generation.wrapping_add(1);
+                    self.refresh_semantic_search();
+                    self.log_search_latency();
                 }
-                self.selected = 0;
-                self.search_generation = self.search_generation.wrapping_add(1);
-                self.refresh_semantic_search();
-                self.log_search_latency();
             }
             Key::Backspace => {
                 self.query_length = self.query_length.saturating_sub(1);
@@ -2445,15 +2452,31 @@ impl Desktop {
                 }
             }
         }
-        for (index, &app) in found[..count]
-            .iter()
-            .enumerate()
-            .skip(start)
-            .take(page_size)
-        {
-            let cell = self.overview_cell_area(grid_top, index - start);
-            if !visible.intersect(cell).is_empty() {
-                self.paint_overview_app(canvas, cell, app, index == self.selected);
+        if self.compact_view {
+            // Compact list view: one row per app
+            for (i, &app) in found[..count].iter().enumerate().skip(start).take(page_size) {
+                let row_y = grid_top + (i - start) as i32 * 24;
+                let cell = Area::new(search.x, row_y, search.width, 22);
+                if !visible.intersect(cell).is_empty() {
+                    if let Some(a) = self.apps[app] {
+                        let icon = app_icon(a.name());
+                        draw_app_icon(canvas, cell.x + 4, cell.y + 3, icon, 16, i == self.selected);
+                        let name = core::str::from_utf8(a.name()).unwrap_or("?");
+                        canvas.draw_text_system(cell.x + 28, cell.y + 6, name, if i == self.selected { theme_accent() } else { theme_text() });
+                    }
+                }
+            }
+        } else {
+            for (index, &app) in found[..count]
+                .iter()
+                .enumerate()
+                .skip(start)
+                .take(page_size)
+            {
+                let cell = self.overview_cell_area(grid_top, index - start);
+                if !visible.intersect(cell).is_empty() {
+                    self.paint_overview_app(canvas, cell, app, index == self.selected);
+                }
             }
         }
 
