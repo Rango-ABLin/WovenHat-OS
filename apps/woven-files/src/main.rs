@@ -1423,6 +1423,9 @@ fn run_gui(shell: Option<&[u8]>) -> ! {
                 }
                 if pointer_pressed {
                     refresh_pressed = refresh_hit(xi, yi);
+                    if refresh_pressed {
+                        let _ = libwoven::print("WovenFiles: refresh pressed\n");
+                    }
                     if let Some(btn) = toolbar_button_at(xi, yi) {
                         let tab = if dual_pane { if active_pane == 0 { &mut left_pane } else { &mut right_pane } } else { &mut tabs[active_tab] };
                         match btn {

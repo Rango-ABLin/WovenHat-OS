@@ -12786,3 +12786,7 @@ Codex completed WEX source audit at bf3d1b89. Release build passed; warning-deny
 - Blocks: QEMU PCIe hotplug test evidence collection
 - Dependencies: P1.1 (AlreadyAttached validation), P1.2 (DMA reclamation model), P1.3 (command generation tracking)
 - Evidence: D:/WovenHat-OS-output/g2-p1-20261208-hotplug
+
+Codex checking G2 source and archived acceptance evidence. No QEMU lane reserved.
+
+Codex checked G2 at 787dc3b8. P1.4 hotplug draft blocks recovery-feature compilation and does not wire slot/BAR/replacement checks into reattachment. No QEMU run. Evidence: D:/WovenHat-OS-output/g2-current-check-787dc3b8.
